@@ -39,7 +39,7 @@ flowchart TB
 | AWS | aws CLI with SSO logins; Claude Code reads, can't change | [aws](docs/aws.md) |
 | Google Cloud | gcloud, bq, gsutil on work Macs; Claude Code reads, can't change | [gcloud](docs/gcloud.md) |
 | Containers | podman in a VM as `docker` and `docker compose`, no Docker Desktop | [podman](docs/podman.md) |
-| Mail | himalaya CLI for Gmail, read and written in nvim (`inbox`, `;@`), scripted from the shell | [himalaya](docs/himalaya.md) |
+| Mail | himalaya CLI for Gmail and Posteo, read and written in nvim (`inbox`, `;@`), scripted from the shell | [himalaya](docs/himalaya.md) |
 | Kubernetes deploys | argocd CLI: what's deployed, healthy, in sync | [argocd](docs/argocd.md) |
 | GitHub | a watcher: notifications and a tmux mark for your pull requests' checks and reviews, mentions, comments | [github](docs/github.md) |
 | Debugging | VS Code next to nvim (`,vo`), for backends and the web | [debugging](docs/debugging.md) |
@@ -120,7 +120,7 @@ prepare-zsh-install.sh    first-run bootstrap (bash, before zsh exists)
 zsh/                      shell config, aliases, functions/<tool>.zsh (setup_dotfiles: functions/setup.zsh), bin/ (agent_ask)
 config/atuin/             shell history search
 config/btop/              btop: vim keys, the terminal's colours
-config/himalaya/          mail: the Gmail account's shared settings (addresses and logins are per Mac)
+config/himalaya/          mail: the Gmail and Posteo accounts' shared settings (addresses and logins are per Mac)
 config/readline/          vi mode in REPLs (inputrc for GNU readline, editrc for libedit)
 config/fzf/               fzf.zsh: fzf and fzf-tab configuration, the zsh pickers; fzfrc: the look and keys every fzf reads
 config/glow/              mdv's Markdown style

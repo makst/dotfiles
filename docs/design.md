@@ -109,7 +109,7 @@ hand the job to it instead of doing it their own way.
 | Coding agents | the agent layer (`zsh/functions/agent.zsh`), running the tool `git config agent.tool` names (Claude Code by default) | `agent`, `agent_ci` from the GitHub inbox, nvim's review comments (`;n`), the tmux marks and `cmd+shift+j`; each tool plugs in through the interface in [agent](agent.md#one-layer-any-tool) |
 | Telling you something happened elsewhere | a macOS notification (terminal-notifier) you can click, and a mark in tmux's status line | the agent tools' hooks for agents that wait or finish, the GitHub watcher for pull requests ([github](github.md)) |
 | Files to open | nvim-tree inside nvim, yazi in the shell, both on `,e` | one key, the tool depends on where you are ([nvim](nvim.md#decisions)) |
-| Mail | himalaya, the CLI, with Gmail over IMAP and SMTP | nvim's mail (`;@`, `inbox`) and scripts run its commands with `--json`; an agent gets it as `himalaya mcp` ([himalaya](himalaya.md)) |
+| Mail | himalaya, the CLI, with Gmail and Posteo over IMAP and SMTP | nvim's mail (`;@`, `inbox`) and scripts run its commands with `--json`; an agent gets it as `himalaya mcp` ([himalaya](himalaya.md)) |
 | Formatting | the formatter the project configures (prettier, ruff, stylua, shfmt, gofmt, …) | conform in nvim on save, Claude Code's format hook after its edits; neither brings a style of its own |
 | Language versions | fnm for node, uv for python | `setup_node` and `setup_python`; fnm installs a project's pinned node on `cd`; Homebrew's node, which nvim's language servers run on, stays off `PATH` ([nvim](nvim.md#decisions)) |
 | Containers | podman in its VM | `docker` and `docker compose` are podman ([podman](podman.md)) |

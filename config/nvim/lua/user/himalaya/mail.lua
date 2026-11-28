@@ -1,6 +1,6 @@
 -- Mail in nvim over the himalaya CLI (docs/himalaya.md): a list of a mailbox, a message to read below it and a
 -- buffer to write in, all three from `himalaya --json`, so whatever accounts config/himalaya/config.toml and
--- ~/.himalayarc set up (Gmail over IMAP and SMTP here) are what nvim shows. Each list belongs to one
+-- ~/.himalayarc set up (Gmail and Posteo over IMAP and SMTP here) are what nvim shows. Each list belongs to one
 -- account and everything done from it (reading, writing, moving) goes through that account (`-a`). Used by user/himalaya/keymaps (the
 -- keys, which call the M. functions below) and user/himalaya/config (:Mail). Relies on `himalaya` 3 on PATH and
 -- the JSON its commands print; textutil (macOS) turns an HTML-only message into text, the rest is plain Lua.

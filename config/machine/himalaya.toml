@@ -16,3 +16,15 @@
 # smtp.server = "smtps://smtp.gmail.com:465"
 # smtp.sasl.plain.username = "you@example.com"
 # smtp.sasl.plain.password.command = "security find-generic-password -s himalaya-gmail -w"
+
+# Posteo, with the account's password:
+#   security add-generic-password -s himalaya-posteo -a <your address> -w
+# [accounts.posteo]
+# email = "you@example.com"
+# display-name = "Your Name"
+# imap.server = "imaps://posteo.de:993"
+# imap.sasl.plain.username = "you@example.com"
+# imap.sasl.plain.password.command = "security find-generic-password -s himalaya-posteo -w"
+# smtp.server = "smtps://posteo.de:465"
+# smtp.sasl.plain.username = "you@example.com"
+# smtp.sasl.plain.password.command = "security find-generic-password -s himalaya-posteo -w"

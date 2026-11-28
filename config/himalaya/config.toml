@@ -14,3 +14,12 @@ mailbox.alias.sent = "[Gmail]/Sent Mail"
 mailbox.alias.drafts = "[Gmail]/Drafts"
 mailbox.alias.trash = "[Gmail]/Trash"
 mailbox.alias.archive = "[Gmail]/All Mail"
+
+[accounts.posteo]
+downloads-dir = "~/Downloads"
+envelope.list.page-size = 50
+# Posteo marks its Sent, Drafts and Trash itself (IMAP special-use), so they need no alias. It doesn't file
+# what is sent over SMTP: himalaya saves the copy to Sent. Archive (e) is a mailbox of that name, made once
+# with `himalaya -a posteo mailbox create Archive`.
+message.send.save-copy = true
+mailbox.alias.archive = "Archive"

@@ -1,13 +1,13 @@
 himalaya
 ===
 
-Mail from the terminal: Gmail read and written in nvim, and scripted from the shell, both through the himalaya
-CLI.
+Mail from the terminal: Gmail and Posteo read and written in nvim, and scripted from the shell, all through the
+himalaya CLI.
 
 What it is
 ---
 - **himalaya is the mail tool.** One command per action (`himalaya envelope list`, `message read 42`,
-  `message reply 42 --send`), talking to each account over IMAP and SMTP, `--json` on every command; `-a <name>`
+  `message reply 42 --send`), talking to each account over IMAP and SMTP, `--json` on every command; `-a posteo`
   picks an account, the default one answers without it. Scripts, agents (`himalaya mcp`) and nvim all use it,
   so each account is set up and logged in to once.
 - **nvim is where you read and write.** `:Mail`, `inbox` in the shell or `;@` opens a mailbox as a list in a
@@ -18,10 +18,10 @@ What it is
 - **Writing is a buffer.** It starts with `To`, `Cc`, `Bcc`, `Subject` and `Attach` lines, then the body (a
   reply's quote under it). `:w` asks Send, Draft or Cancel. himalaya builds the message: the encoding, the
   thread's headers, the answered flag and a forward's attachments. It goes out from the account of the list
-  you started it in; `,@` outside a list asks which account, when there are several. Gmail files the sent
-  copy itself.
+  you started it in; `,@` outside a list asks which account. Gmail files the sent copy itself, for Posteo
+  himalaya saves it to Sent.
 - **Two config files, merged.** `config/himalaya/config.toml` holds what every Mac shares about each account
-  (Gmail's mailbox names, page size); this Mac's accounts, their addresses and logins and
+  (Gmail's mailbox names, Posteo's sent copy, page size); this Mac's accounts, their addresses and logins and
   which is the default, are in `~/.config/dotfiles/himalaya.toml`, out of the repo. The passwords are in the
   macOS Keychain and himalaya asks `security` for them. An account without logins on this Mac is left out.
 
@@ -30,12 +30,15 @@ Once per Mac
 1. `setup_himalaya`, which `setup_dotfiles` runs: the two links (see [Config](#config)).
 2. Gmail: turn on 2-Step Verification, then make an app password (Google Account → Security → App passwords)
    and store it: `security add-generic-password -s himalaya-gmail -a <your address> -w` (it asks for it).
-3. In `~/.config/dotfiles/himalaya.toml`, put in the address and your name and uncomment the lines.
-4. `himalaya -a gmail account check`: `imap: OK` and `smtp: OK`.
+3. Posteo: store the account's password the same way, as `himalaya-posteo`.
+4. In `~/.config/dotfiles/himalaya.toml`, put in the addresses and your name, uncomment the blocks of the
+   accounts you use and keep `default = true` on the one to open first.
+5. `himalaya -a gmail account check` and `himalaya -a posteo account check`: `imap: OK` and `smtp: OK`.
+6. Posteo has no archive mailbox at first: `himalaya -a posteo mailbox create Archive`, for `e`.
 
 Reading mail
 ---
-1. `inbox` in the shell, `:Mail` in nvim (the default account's inbox; `inbox <account>` for another), or `;@` to
+1. `inbox` in the shell, `:Mail` in nvim (the default account's inbox; `inbox posteo` for another), or `;@` to
    pick any account's mailbox (Gmail's labels are mailboxes too).
 2. `j`/`k` and Enter: the message opens below the list and is marked read; `]]` / `[[` in it go to the next
    / previous one.
@@ -98,7 +101,7 @@ Config
 | Part | Where | What it does |
 |---|---|---|
 | `himalaya` formula | `Brewfile` | the CLI |
-| shared settings | `config/himalaya/config.toml`, linked as `~/.config/himalaya/config.toml` | per account: Gmail's special mailboxes (`[Gmail]/Sent Mail`, `Drafts`, `Trash`, `All Mail` as the archive); 50 messages a page, attachments to `~/Downloads` |
+| shared settings | `config/himalaya/config.toml`, linked as `~/.config/himalaya/config.toml` | per account: Gmail's special mailboxes (`[Gmail]/Sent Mail`, `Drafts`, `Trash`, `All Mail` as the archive); Posteo's sent copy and `Archive`; 50 messages a page, attachments to `~/Downloads` |
 | this Mac's accounts | `~/.config/dotfiles/himalaya.toml` (from `config/machine/himalaya.toml`), linked as `~/.himalayarc` | which accounts, the default, addresses, name, IMAP and SMTP servers and logins; the passwords come from the Keychain (`security find-generic-password -s himalaya-<account> -w`) |
 | `setup_himalaya`, `inbox` | `zsh/functions/himalaya.zsh` | the links; `nvim +Mail` |
 | nvim's mail | `config/nvim/lua/user/himalaya/` | `mail.lua` the lists, reader and writing; `keymaps.lua` the keys; `config.lua` `:Mail` and the colours |
@@ -114,6 +117,8 @@ To look out for
   `~/.config/dotfiles/himalaya.toml` overrides the shared ones.
 - An HTML-only message is shown as text, through macOS's `textutil`; `go` opens the original in the browser.
 - A list doesn't update by itself: `R` asks again.
+- Posteo: if `e` says the mailbox `Archive` doesn't exist, make it (step 6 of "Once per Mac"). If Sent,
+  Drafts or Trash isn't found, `himalaya -a posteo mailbox list` shows the names to set as `mailbox.alias.*`.
 - Moving a message to another account isn't possible: `M` lists the same account's mailboxes only.
 - A draft saved with `d` opens in the reader, not for writing; to send it, reply or forward it, or send it
   from Gmail.
@@ -126,8 +131,8 @@ Decisions
   change in the CLI shows in one place.
 - **himalaya, not aerc or neomutt**: one CLI serves nvim, scripts and agents with one login. aerc is the better
   reader (new mail pushed to it, HTML filters) and stays the fallback if reading in nvim falls short.
-- **Accounts named for the provider, `gmail`**: what is the same for everyone using one (Gmail's mailbox
-  names) is shared by that name; only the address and logins differ per
+- **Accounts named for the provider, `gmail` and `posteo`**: what is the same for everyone using one (Gmail's
+  mailbox names, Posteo not filing sent mail) is shared by that name; only the address and logins differ per
   Mac.
 - **IMAP and an app password, not the Gmail API**: no Google Cloud project or OAuth token to keep. Labels are
   mailboxes over IMAP; Gmail's own search syntax and categories need the API (`gmail.*` in himalaya).
