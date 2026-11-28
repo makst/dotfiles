@@ -225,6 +225,11 @@
           {
             "type": "command",
             "command": "~/.claude/hooks/tmux-state.sh done"
+          },
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/gate.sh stop",
+            "timeout": 600
           }
         ]
       }
@@ -235,6 +240,10 @@
           {
             "type": "command",
             "command": "~/.claude/hooks/tmux-state.sh working"
+          },
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/gate.sh start"
           }
         ]
       }

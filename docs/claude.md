@@ -244,7 +244,7 @@ sequenceDiagram
   participant H as config/agent/hooks
   participant T as tmux
   You->>C: a prompt
-  C->>H: UserPromptSubmit: tmux-state.sh working
+  C->>H: UserPromptSubmit: tmux-state.sh working, gate.sh start
   H->>T: marks the window working
   C->>H: PreToolUse on Bash: no-recursive-rm.sh
   H-->>C: blocks a recursive rm, allows the rest
@@ -252,7 +252,8 @@ sequenceDiagram
   C->>H: PermissionRequest: tmux-state.sh waiting, notify.sh
   H->>T: marks the window waiting
   You->>C: allow
-  C->>H: Stop: tmux-state.sh done, answer.sh, bell.sh
+  C->>H: Stop: gate.sh stop, tmux-state.sh done, answer.sh, bell.sh
+  H-->>C: the checks failed: carry on with their output
   H->>T: marks the window done
 ```
 
@@ -264,6 +265,7 @@ Every hook, by event:
 | PostToolUse on Edit, Write | `format.sh` |
 | SessionStart, UserPromptSubmit, PostToolUse, PermissionRequest, Notification, Stop, SessionEnd | `tmux-state.sh working`, `waiting`, `done`, `idle` or `off`, as the event says |
 | Stop (listed first; Claude Code runs an event's hooks in parallel, so the order doesn't matter) | `answer.sh`: hands the answer back to the agent that asked, when `agent_ask` started this session; nothing otherwise |
+| UserPromptSubmit, Stop | `gate.sh start` / `gate.sh stop`: the [check gate](agent.md#the-check-gate); at Stop it runs `agent.check` after a turn that changed the repo and keeps Claude going while they fail (timeout 600 s) |
 | PermissionRequest, Notification (a question), Stop | `bell.sh` (Notification and Stop), `notify.sh` (PermissionRequest and the question) |
 
 The scripts need zsh and jq; a formatter, tmux or terminal-notifier that isn't there is skipped.

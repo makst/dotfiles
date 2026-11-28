@@ -854,6 +854,42 @@ run_agent_answer() {
   [[ $(<$d/turn) == 2 ]] || print "answer.sh wrote without AGENT_ASK_DIR"
 }
 
+# config/agent/hooks/gate.sh, in a throwaway repo whose agent.check fails while a file named bad exists: a turn
+# that changed nothing passes quietly; a change that fails the check blocks with the check's output; ending the
+# turn again without a change passes with a warning; a fix passes quietly; 4 failing tries in a row block 3
+# times, then pass with a warning; agent.gate false and an agent_ask child are left alone
+run_agent_gate() {
+  local t=$tmp/gate hook=$PWD/config/agent/hooks/gate.sh got i
+  local -a seen
+  mkdir -p $t && git init -q $t/r && git -C $t/r commit -q --allow-empty -m init || return
+  git -C $t/r config agent.check 'test ! -e bad || { print bad file found; exit 1 }'
+  local json='{"session_id":"s1","cwd":"'$t/r'"}'
+  gate() { print -r -- $json | XDG_STATE_HOME=$t/state PATH=$minimal_path $hook $1 2>&1 }
+  # what=<what a stop printed>: block, warn or nothing
+  what() { jq -r 'if .decision == "block" then "block" elif .systemMessage then "warn" else "?" end' <<< $1 }
+  gate start > /dev/null
+  [[ -z $(gate stop) ]] || print "gate.sh: a turn that changed nothing didn't pass quietly"
+  gate start > /dev/null; touch $t/r/bad; got=$(gate stop)
+  [[ $(what $got) == block && $got == *"bad file found"* ]] ||
+    print "gate.sh: a failing change didn't block with the check's output: $got"
+  got=$(gate stop)
+  [[ $(what $got) == warn ]] || print "gate.sh: ending again without a change didn't pass with a warning: $got"
+  gate start > /dev/null; mv $t/r/bad $t/r/good
+  [[ -z $(gate stop) ]] || print "gate.sh: a fix didn't pass quietly"
+  gate start > /dev/null
+  for i in 1 2 3 4; do
+    print $i > $t/r/bad
+    got=$(gate stop)
+    seen+=(${${got:+$(what $got)}:-nothing})
+  done
+  [[ $seen == 'block block block warn' ]] || print "gate.sh: 4 failing tries gave '$seen', not 3 blocks and a warning"
+  git -C $t/r config agent.gate false; print 5 > $t/r/bad
+  [[ -z $(gate stop) ]] || print "gate.sh: ran with agent.gate false"
+  git -C $t/r config --unset agent.gate; print 6 > $t/r/bad
+  got=$(print -r -- $json | AGENT_ASK_DIR=$t/x XDG_STATE_HOME=$t/state PATH=$minimal_path $hook stop 2>&1)
+  [[ -z $got ]] || print "gate.sh: ran for an agent_ask child"
+}
+
 # each early run's problems, as a check: the promise is the label below
 check_agent_done() { early_result agent_done "7 cases"; }
 check_agent_resume() { early_result agent_resume "5 cases"; }
@@ -864,6 +900,7 @@ check_github_watch() { early_result github_watch "4 runs and the inbox"; }
 check_agent_state() { early_result agent_state "hook, list, next-agent"; }
 check_agent_ask() { early_result agent_ask "ask, follow-up, refusals, exits, limit, close"; }
 check_agent_answer_hook() { early_result agent_answer "2 turns, 2 refusals"; }
+check_agent_gate_hook() { early_result agent_gate "7 cases"; }
 
 agent_helpers
 early agent_done run_agent_done
@@ -875,6 +912,7 @@ early github_watch run_github_watch
 early agent_state run_agent_state
 early agent_ask run_agent_ask
 early agent_answer run_agent_answer
+early agent_gate run_agent_gate
 
 group "Behaviour: the scripts that run on their own do what they should"
 check "zsh starts without errors" check_zsh_start
@@ -896,3 +934,4 @@ check "the GitHub watcher notices what changed and nothing else" check_github_wa
 check "the agents' state and the order the lists show it in" check_agent_state
 check "agent_ask hands a task to another tool and brings the answer back" check_agent_ask
 check "answer.sh writes a child's answers only into agent_ask's state" check_agent_answer_hook
+check "gate.sh blocks a turn's end while its change fails the checks, 3 times at most" check_agent_gate_hook

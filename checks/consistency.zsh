@@ -230,6 +230,22 @@ check_agent_answer() {
   note=$(count $n tool)
 }
 
+# the check gate in every tool's hooks: the file _agent_<t>_hooks names runs gate.sh start when a prompt comes
+# in and gate.sh stop at Stop (docs/agent.md, "The check gate"). This one warns: without it that tool's turns can
+# end with the checks failing, as they could before; a tool without hooks says so in its doc
+check_agent_gate() {
+  local tool file mode
+  local -i n=0
+  while read -r tool file; do
+    n+=1
+    for mode in start stop; do
+      grep -qE "gate\.sh $mode\b" -- $file 2> /dev/null ||
+        print -r -- "$file: the hooks of $tool never run gate.sh $mode, so its turns can end with the checks failing"
+    done
+  done < <(agent_hook_files)
+  note=$(count $n tool)
+}
+
 # agent_ask's permissions: Claude Code runs it outside its sandbox (the tmux server starts the child), asks
 # before agent_ask_edit and lets plain questions through, and Codex's rules say the same
 # (config/codex/rules/agent.rules; `codex execpolicy check` runs when Codex is installed). This one fails:
@@ -485,6 +501,7 @@ check -w "every TUI in the Brewfile has its vim keys in docs/vim-keys.md" check_
 check "every agent tool has the whole interface" check_agent_tools
 check "every agent tool's hooks run the rm guard" check_agent_rm_guard
 check "every agent tool's hooks hand back agent_ask's answer" check_agent_answer
+check -w "every agent tool's hooks run the check gate" check_agent_gate
 check "agent_ask is outside the sandbox, and agent_ask_edit asks first" check_agent_ask_rules
 check -w "every agent tool's hooks set every mark, and tmux knows its pane" check_agent_states
 check -w "Codex knows every item of its status line" check_codex_status_line

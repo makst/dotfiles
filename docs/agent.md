@@ -88,9 +88,30 @@ preview of the selected agent's screen. List and preview update within a second,
 waiting moves up while you look, and the cursor stays on the agent it was on; only what changed is redrawn,
 so nothing flickers. For every window, agents or not, use `cmd+j` (`C-a w`).
 
+### The check gate
+
+An agent's turn that changed the repo doesn't end while the repo's checks fail. When a turn ends, the hook
+`gate.sh` runs the checks set in `git config agent.check` ([Once per project](#once-per-project)), the same ones
+`agent_land` runs, and on a failure tells the tool to carry on, with the checks' last 60 lines as the next
+prompt. Claude Code and Codex both take that the same way, so one script serves every tool.
+
+| The turn ends after | What happens |
+|---|---|
+| no change to the tree (HEAD, tracked changes, untracked files) | it ends; nothing runs |
+| a change that was already checked | it ends; if the checks failed, with a warning *the checks still fail* |
+| a change the checks pass | it ends |
+| a change the checks fail | the agent keeps going with the failure in front of it |
+| a 4th failing change in a row | it ends, with a warning that the checks still fail after 3 tries |
+
+An agent told about a failure that isn't its own can say so and end its turn without changing more; that
+ends with the warning, so you see it. In a repo without `agent.check` nothing runs; `git config agent.gate
+false` turns the gate off for one clone with checks set. A child of `agent_ask` isn't gated: its answer has
+already gone back when its turn ends.
+
 Once per project
 ---
-Tell `agent_land` which checks to run before it merges an agent, in the project's main checkout:
+Tell `agent_land` and [the check gate](#the-check-gate) which checks to run, in the project's main
+checkout:
 
 ```sh
 git config agent.check 'checks/check_dotfiles'   # this repo
@@ -98,7 +119,8 @@ git config agent.check 'npm test'                # e.g. a Node project
 ```
 
 It goes in the clone's `.git/config`, not into the project, so set it again in a new clone and on each Mac.
-Pick what's fast and local, the checks you'd run before a commit.
+Pick what's fast and local, the checks you'd run before a commit: the gate runs them at the end of every turn
+that changed something (this repo's take about 12 s).
 
 Using another tool
 ---
@@ -360,9 +382,10 @@ Adding a tool
    (`codex.zsh` is the shortest model; `setup_<tool>` goes into `setup_dotfiles` and [setup](setup.md)).
 2. Wire its hooks in a file in `config/<tool>/` that runs the scripts of `config/agent/hooks`, as
    `config/codex/hooks.json` does: `no-recursive-rm.sh` before a shell command, `tmux-state.sh` with
-   `idle`, `working`, `waiting`, `done` and `off`, and `answer.sh` on Stop (listed first; Claude Code runs an
-   event's hooks in parallel, so the order doesn't
-   matter). `_agent_<tool>_hooks` prints that file. A tool that has no hooks
+   `idle`, `working`, `waiting`, `done` and `off`, `gate.sh start` when a prompt comes in and `gate.sh stop`
+   on Stop (a tool whose Stop hook can't block the turn's end says so in its doc), and `answer.sh` on Stop
+   (listed first; Claude Code runs an event's hooks in parallel, so the order doesn't matter).
+   `_agent_<tool>_hooks` prints that file. A tool that has no hooks
    (a plain CLI, an open model's) can't use `answer.sh`. `_agent_<tool>_ask` quotes each reply word, and
    `{prompt}` must be a whole word, so no shell syntax can be put in the command line: the tool's command is a
    small script that runs the tool and writes `$AGENT_ASK_DIR/answer.<n>` and then `<n>` to
@@ -375,7 +398,8 @@ Adding a tool
    read-only wrapper option; Codex: its read-only sandbox), and put `{prompt}` where the prompt goes;
    `agent_ask` finds the tool by that function, nothing else to register.
 5. `checks/check_dotfiles`: it fails for a missing function or hooks file and a hooks file without the `rm`
-   guard or `answer.sh`, and warns for a missing mark or an `@agent-pane` that doesn't name the tool.
+   guard or `answer.sh`, and warns for a missing mark, a missing `gate.sh` or an `@agent-pane` that doesn't name
+   the tool.
 
 Keys
 ---
@@ -420,6 +444,7 @@ Config
   | `bell.sh` | the agent needs input or has finished: rings the bell in its tmux pane, so the window turns yellow and Ghostty bounces in the Dock; does nothing outside tmux |
   | `notify.sh [tool name]` | the agent asks for permission or a question: a macOS notification titled with the tool's name (default Claude Code) unless you're looking at the agent's tmux window; clicking it jumps there ([Noticing an agent that waits](#noticing-an-agent-that-waits)); does nothing outside tmux or off macOS |
   | `answer.sh` | on Stop: for a child started by `agent_ask` (it has `AGENT_ASK_DIR`), writes the turn's last message, the hook's `last_assistant_message`, to the child's state directory for `agent_ask` to print (each file written whole and moved into place); does nothing in any other session or for a state directory that is a symlink or outside `~/.local/state/agent-ask`. `bell.sh` and `tmux-state.sh` are quiet at Stop for such a child, so a child that has only answered doesn't ring the bell or turn green: nobody is waiting for it but the agent that asked |
+  | `gate.sh start\|stop` | the [check gate](#the-check-gate): `start` when a prompt comes in notes the tree's fingerprint; `stop` at Stop runs `agent.check` if the turn changed the tree and that state isn't checked yet, and blocks the turn's end on a failure (`{"decision":"block"}`, at most 3 times in a row). State per session in `~/.local/state/agent-gate/<session>` |
   | `tmux-state.sh <state>` | records the agent's state (working, waiting, done) in its tmux pane for the marks in [Noticing an agent that waits](#noticing-an-agent-that-waits); for Claude Code it also watches the screen to see whether you approved a permission prompt (other tools stay waiting until their next hook) |
 - **`config/agent/skills/`**: the skills every tool gets, one folder with a `SKILL.md` each. `link_agent_skills
   <dir>` links them into a tool's skills directory (`setup_claude` and the `claude` wrapper do it for
@@ -469,6 +494,16 @@ To look out for
   ask of Codex gets no answer. In tmux the `codex` wrapper passes `--no-daemon`, or the shared server's hooks
   would miss `AGENT_ASK_DIR` ([codex](codex.md#to-look-out-for)). A Codex child of `agent_ask_edit` isn't
   verified.
+- **The gate makes a turn longer by the checks' time** when it changed something: pick fast checks for
+  `agent.check`. A check that hangs holds the turn until the hook's timeout, 10 minutes.
+- **The gate trusts the tree, not the agent**: you editing files while the agent works counts as the turn's
+  change, and a change the checks fail for counts as the agent's to fix (it can say it isn't and end).
+- **A gated turn's continuation**: Codex makes the block's reason a new prompt, which fires UserPromptSubmit;
+  `gate.sh start` keeps the fingerprint of the turn being fixed while blocks are counted, so the fix is still
+  checked. Claude Code continues without that hook.
+- **A gated turn marks the window done for a moment**: the tools run an event's hooks side by side, so
+  `tmux-state.sh done` and `bell.sh` fire while `gate.sh` decides; the next tool the agent runs marks it
+  working again.
 - **`agent_land` rebases the agent's branch under it**: when the agent is still working, let it finish its
   turn first, or its next edit lands on the rebased files.
 
@@ -509,5 +544,10 @@ Decisions
 - **No flags pass through, no nesting, 4 children** (soft limits, see "To look out for"): the caller is an
   agent that may have been told something by a file it read; it must not be able to start a child with a looser
   sandbox, start a tree of them, or fill the session with windows.
+- **The check gate runs at Stop, not before a commit**: a commit hook only catches what gets committed, and
+  an agent often ends a turn with its work uncommitted. At Stop it catches every turn that leaves the repo red,
+  in every tool, with one script ("A rule has a check", for agents).
+- **The gate gives up after 3 blocks**, and lets an unchanged tree end with a warning: neither tool limits a
+  Stop hook's blocks, and a check that can't pass (a flaky test, a failure from before the turn) mustn't loop.
 - **One `agent_ask` for every direction**, not a script per pair of tools: a tool is added by the interface
   function and the hooks wiring, and every tool can ask and be asked ("One tool per job").
