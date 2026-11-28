@@ -62,6 +62,7 @@ brew "ast-grep"                    # search and rewrite code by syntax, not text
 brew "just"                        # project task runner: `just <recipe>` from a justfile
 brew "xh"                          # HTTP requests, httpie-compatible syntax
 brew "argocd"                      # Argo CD from the command line: deploys, health, sync (docs/argocd.md)
+brew "himalaya"                    # mail from the command line, and nvim's mail (;@, user/himalaya); setup_himalaya
 brew "btop"                        # TUI: processes, CPU, memory, network; config/btop, setup_btop
 brew "yazi"                        # TUI: file manager with previews; ,e in zsh's normal mode (config/fzf/fzf.zsh)
 brew "chafa"                       # images in the terminal, `img`

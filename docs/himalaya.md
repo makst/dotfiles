@@ -1,0 +1,139 @@
+himalaya
+===
+
+Mail from the terminal: Gmail read and written in nvim, and scripted from the shell, both through the himalaya
+CLI.
+
+What it is
+---
+- **himalaya is the mail tool.** One command per action (`himalaya envelope list`, `message read 42`,
+  `message reply 42 --send`), talking to each account over IMAP and SMTP, `--json` on every command; `-a <name>`
+  picks an account, the default one answers without it. Scripts, agents (`himalaya mcp`) and nvim all use it,
+  so each account is set up and logged in to once.
+- **nvim is where you read and write.** `:Mail`, `inbox` in the shell or `;@` opens a mailbox as a list in a
+  tab of its own (`;@` lists every account's mailboxes); Enter opens a message in the reader below it, and
+  `r`, `a` or `f` open a buffer to write the reply in. `config/nvim/lua/user/himalaya` is a thin layer: every
+  list, message and action is a `himalaya --json` command, so nvim shows whatever the CLI sees and nothing is
+  stored in between.
+- **Writing is a buffer.** It starts with `To`, `Cc`, `Bcc`, `Subject` and `Attach` lines, then the body (a
+  reply's quote under it). `:w` asks Send, Draft or Cancel. himalaya builds the message: the encoding, the
+  thread's headers, the answered flag and a forward's attachments. It goes out from the account of the list
+  you started it in; `,@` outside a list asks which account, when there are several. Gmail files the sent
+  copy itself.
+- **Two config files, merged.** `config/himalaya/config.toml` holds what every Mac shares about each account
+  (Gmail's mailbox names, page size); this Mac's accounts, their addresses and logins and
+  which is the default, are in `~/.config/dotfiles/himalaya.toml`, out of the repo. The passwords are in the
+  macOS Keychain and himalaya asks `security` for them. An account without logins on this Mac is left out.
+
+Once per Mac
+---
+1. `setup_himalaya`, which `setup_dotfiles` runs: the two links (see [Config](#config)).
+2. Gmail: turn on 2-Step Verification, then make an app password (Google Account → Security → App passwords)
+   and store it: `security add-generic-password -s himalaya-gmail -a <your address> -w` (it asks for it).
+3. In `~/.config/dotfiles/himalaya.toml`, put in the address and your name and uncomment the lines.
+4. `himalaya -a gmail account check`: `imap: OK` and `smtp: OK`.
+
+Reading mail
+---
+1. `inbox` in the shell, `:Mail` in nvim (the default account's inbox; `inbox <account>` for another), or `;@` to
+   pick any account's mailbox (Gmail's labels are mailboxes too).
+2. `j`/`k` and Enter: the message opens below the list and is marked read; `]]` / `[[` in it go to the next
+   / previous one.
+3. `e` archives, `dd` deletes, `s` stars, `M` moves to another mailbox. In the list, `V` selects several
+   messages for the same keys.
+4. `g/` searches the mailbox: `from:alice is:unread has:attachment date:2w "a phrase"`; an empty search lists
+   everything again.
+
+Writing mail
+---
+1. `,@` (or `c` in the list) for a new message, `r` / `a` / `f` to reply, reply to everyone or forward.
+2. Fill in `To:` (several, comma-separated), write the body; one `Attach: <file>` line per attachment.
+3. `:w` and `s` sends it, `d` saves it to the drafts. Sent, the buffer closes. `:q!` drops it.
+
+Keys
+---
+Everywhere in nvim:
+
+| Key | Does |
+|---|---|
+| `;@` | pick a mailbox of any account and list it |
+| `,@` | write a new message (asks the account, outside a list) |
+
+In a list and in the reader (`;?` lists them):
+
+| Key | Does |
+|---|---|
+| `Enter` | read the message (list) |
+| `]]` / `[[` | next / previous page (list), next / previous message (reader) |
+| `r` / `a` / `f` | reply / reply to everyone / forward |
+| `c` | write a new message from the list's account |
+| `e` | archive: out of the inbox, still in All Mail |
+| `dd` (`d` on a selection) | delete: to the trash, for good when it's there already |
+| `M` | move to a mailbox of the same account, picked from the list (Gmail: a label) |
+| `s` / `U` | star or unstar / mark read or unread |
+| `g/` | search the mailbox |
+| `R` | reload the list |
+| `ga` / `go` | save the attachments to `~/Downloads` / open the HTML in the browser (reader) |
+| `q` | close the reader, or the list and its tab |
+
+In a write buffer, `:w` sends or saves it to the drafts.
+
+Commands
+---
+| Command | What it does |
+|---|---|
+| `inbox [<account>] [<mailbox>]` | the default account's inbox, or another account or mailbox, in nvim |
+| `:Mail [<account>] [<mailbox>]` | the same inside nvim |
+| `himalaya -a <account> …` | any command for that account; without `-a`, the default one |
+| `himalaya envelope list [-m <mailbox>]` | the newest messages; `--json` for scripts |
+| `himalaya envelope search <query>` | messages matching a query, as `g/` takes it |
+| `himalaya message read <id>` | a message's headers and text |
+| `himalaya message reply <id> --body <text> --send` | reply from a script |
+| `himalaya mailbox list` | the mailboxes, Gmail's labels included |
+| `himalaya account check` | whether the login to IMAP and SMTP works |
+| `himalaya mcp` | the account as an MCP server for an agent, read-only; `--allow-write`, `--allow-send` for more |
+
+Config
+---
+| Part | Where | What it does |
+|---|---|---|
+| `himalaya` formula | `Brewfile` | the CLI |
+| shared settings | `config/himalaya/config.toml`, linked as `~/.config/himalaya/config.toml` | per account: Gmail's special mailboxes (`[Gmail]/Sent Mail`, `Drafts`, `Trash`, `All Mail` as the archive); 50 messages a page, attachments to `~/Downloads` |
+| this Mac's accounts | `~/.config/dotfiles/himalaya.toml` (from `config/machine/himalaya.toml`), linked as `~/.himalayarc` | which accounts, the default, addresses, name, IMAP and SMTP servers and logins; the passwords come from the Keychain (`security find-generic-password -s himalaya-<account> -w`) |
+| `setup_himalaya`, `inbox` | `zsh/functions/himalaya.zsh` | the links; `nvim +Mail` |
+| nvim's mail | `config/nvim/lua/user/himalaya/` | `mail.lua` the lists, reader and writing; `keymaps.lua` the keys; `config.lua` `:Mail` and the colours |
+
+To look out for
+---
+- `No configuration found at …/Library/Application Support/himalaya/config.toml`: himalaya names its first
+  path, but reads `~/.config/himalaya/config.toml` too; run `setup_himalaya`.
+- `Parse TOML config … error`: himalaya refuses a file with one key it doesn't know, so a typo or a key from
+  an older himalaya stops every command. `himalaya account list` shows the error.
+- Gmail in another language names its special mailboxes in that language (`[Gmail]/Gesendet`, …):
+  `himalaya mailbox list` shows them, and setting the `mailbox.alias.*` lines again in
+  `~/.config/dotfiles/himalaya.toml` overrides the shared ones.
+- An HTML-only message is shown as text, through macOS's `textutil`; `go` opens the original in the browser.
+- A list doesn't update by itself: `R` asks again.
+- Moving a message to another account isn't possible: `M` lists the same account's mailboxes only.
+- A draft saved with `d` opens in the reader, not for writing; to send it, reply or forward it, or send it
+  from Gmail.
+
+Decisions
+---
+- **Our own nvim layer, not himalaya-vim**: the plugin (now `pimalaya/himalaya-vim9`, looking for
+  maintainers) still calls himalaya 1's commands (`--output json`, `template write`, `folder list`), which
+  himalaya 2 and 3 removed. The layer here is one file over `himalaya --json`, which himalaya documents, so a
+  change in the CLI shows in one place.
+- **himalaya, not aerc or neomutt**: one CLI serves nvim, scripts and agents with one login. aerc is the better
+  reader (new mail pushed to it, HTML filters) and stays the fallback if reading in nvim falls short.
+- **Accounts named for the provider, `gmail`**: what is the same for everyone using one (Gmail's mailbox
+  names) is shared by that name; only the address and logins differ per
+  Mac.
+- **IMAP and an app password, not the Gmail API**: no Google Cloud project or OAuth token to keep. Labels are
+  mailboxes over IMAP; Gmail's own search syntax and categories need the API (`gmail.*` in himalaya).
+- **Gmail's keys in the list and reader**: `r`, `a`, `f`, `c`, `e`, `s`, `U` are Gmail's shortcuts, taking
+  letters whose vim meaning edits text, which a read-only buffer can't. Motion keys, `/`, `v` and `q` stay
+  vim's; `dd` deletes as it deletes a line; `]]` / `[[` are next / previous. `f`, `e` and `M` give up find,
+  end of word and the middle of the window there.
+- **`@` for mail, not a letter**: `,m` / `;m` were harpoon's marks; `@` is the mail sign.
+- **`:w` asks before it sends**: writing is where you save; a send that can't be taken back gets a question.

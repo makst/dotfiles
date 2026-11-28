@@ -1,0 +1,54 @@
+-- Mail's keys: ;@ and ,@ everywhere, and the keys of the list and reader buffers, which user/himalaya/mail sets
+-- through list_keys and read_keys when it makes one. Loaded by user/himalaya/init.lua. ;? shows them all.
+--
+-- In the list and the reader the letters are Gmail's own shortcuts where vim's would edit text, which these
+-- read-only buffers don't: r reply, a reply all, f forward, c compose, e archive, s star, U unread. vim keeps
+-- j/k, gg/G, ctrl-d/u, / and v; dd deletes, as it deletes a line. ]] / [[ are next / previous (a page in the
+-- list, a message in the reader), q closes. f, e and M give up vim's find, end-of-word and middle-of-window.
+local M = {}
+
+local function mail() return require('user.himalaya.mail') end
+
+-- shared(buf): the actions the list and the reader both have
+local function shared(buf)
+  local function map(mode, lhs, rhs, desc) vim.keymap.set(mode, lhs, rhs, { buffer = buf, desc = 'Mail: ' .. desc }) end
+  map('n', 'r', function() mail().write('reply') end, 'reply')
+  map('n', 'a', function() mail().write('reply', true) end, 'reply to everyone')
+  map('n', 'f', function() mail().write('forward') end, 'forward')
+  map('n', 'c', function() mail().write('compose') end, 'write a new message')
+  map({ 'n', 'x' }, 'e', function() mail().move('archive') end, 'archive (out of the inbox, in All Mail)')
+  map({ 'n', 'x' }, 'M', function() mail().move() end, 'move to a mailbox (Gmail: a label)')
+  map({ 'n', 'x' }, 's', function() mail().toggle('flagged') end, 'star / unstar')
+  map({ 'n', 'x' }, 'U', function() mail().toggle('seen') end, 'mark read / unread')
+  map('n', 'dd', function() mail().delete() end, 'delete (to the trash)')
+  map('x', 'd', function() mail().delete() end, 'delete the selected (to the trash)')
+  map('n', 'R', function() mail().reload() end, 'reload the list')
+  map('n', 'g/', function() mail().search() end, 'search (from:, is:unread, has:attachment, date:2w …)')
+  map('n', 'q', function() mail().close() end, 'close')
+end
+
+-- list_keys(buf): the keys of a list buffer
+function M.list_keys(buf)
+  shared(buf)
+  vim.keymap.set('n', '<CR>', function() mail().read() end, { buffer = buf, desc = 'Mail: read the message' })
+  vim.keymap.set('n', ']]', function() mail().page(1) end, { buffer = buf, desc = 'Mail: next page' })
+  vim.keymap.set('n', '[[', function() mail().page(-1) end, { buffer = buf, desc = 'Mail: previous page' })
+end
+
+-- read_keys(buf): the keys of a reader buffer
+function M.read_keys(buf)
+  shared(buf)
+  vim.keymap.set('n', ']]', function() mail().step(1) end, { buffer = buf, desc = 'Mail: next message' })
+  vim.keymap.set('n', '[[', function() mail().step(-1) end, { buffer = buf, desc = 'Mail: previous message' })
+  vim.keymap.set('n', 'ga', function() mail().attachments() end,
+    { buffer = buf, desc = 'Mail: save the attachments to ~/Downloads' })
+  vim.keymap.set('n', 'go', function() mail().browser() end, { buffer = buf, desc = 'Mail: open the HTML in the browser' })
+end
+
+-- ;@: pick a mailbox and list it (Gmail: the labels too)
+vim.keymap.set('n', ';@', function() mail().pick_mailbox() end, { desc = 'Mail: pick a mailbox and list it' })
+
+-- ,@: write a new message
+vim.keymap.set('n', '<leader>@', function() mail().write('compose') end, { desc = 'Mail: write a new message' })
+
+return M

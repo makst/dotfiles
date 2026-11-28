@@ -1,0 +1,16 @@
+# himalaya's shared settings (docs/himalaya.md, "Config"), linked as ~/.config/himalaya/config.toml by
+# setup_himalaya: what each account looks like on every Mac. himalaya merges ~/.himalayarc on top: this Mac's
+# accounts, their addresses and logins and which is the default, linked from ~/.config/dotfiles/himalaya.toml
+# (made from config/machine/himalaya.toml). An account here without logins there has no backend, and nvim's
+# mail (config/nvim/lua/user/himalaya) leaves it out. An unknown key makes himalaya refuse the whole file.
+
+[accounts.gmail]
+downloads-dir = "~/Downloads"
+envelope.list.page-size = 50
+# Gmail's special mailboxes, as an English Gmail names them over IMAP; another language names them differently
+# (`himalaya -a gmail mailbox list`), and ~/.himalayarc can set these again. Archive is All Mail: moving a
+# message there from the inbox only takes the inbox label off. Sent mail needs no copy: Gmail files it itself.
+mailbox.alias.sent = "[Gmail]/Sent Mail"
+mailbox.alias.drafts = "[Gmail]/Drafts"
+mailbox.alias.trash = "[Gmail]/Trash"
+mailbox.alias.archive = "[Gmail]/All Mail"

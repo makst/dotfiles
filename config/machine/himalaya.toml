@@ -1,0 +1,18 @@
+# This Mac's mail accounts (docs/himalaya.md, "Once per Mac"): setup_machine copies this file to
+# ~/.config/dotfiles/himalaya.toml, setup_himalaya links that as ~/.himalayarc, and himalaya merges it on top of
+# config/himalaya/config.toml. For each account you use, fill in your address, put its password in the Keychain
+# (the command above it, which asks for the password) and uncomment its lines. Passwords never go in a file.
+# One account is the default: the one `himalaya` uses without -a and nvim's mail opens first.
+
+# Gmail, with an app password (Google Account, Security, App passwords; needs 2-Step Verification):
+#   security add-generic-password -s himalaya-gmail -a <your address> -w
+# [accounts.gmail]
+# default = true
+# email = "you@example.com"
+# display-name = "Your Name"
+# imap.server = "imaps://imap.gmail.com:993"
+# imap.sasl.plain.username = "you@example.com"
+# imap.sasl.plain.password.command = "security find-generic-password -s himalaya-gmail -w"
+# smtp.server = "smtps://smtp.gmail.com:465"
+# smtp.sasl.plain.username = "you@example.com"
+# smtp.sasl.plain.password.command = "security find-generic-password -s himalaya-gmail -w"

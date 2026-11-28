@@ -281,6 +281,7 @@ directory in the link's place (not a link) to the Trash, as `<name>-<time>`, and
 | `setup_fzf` | moves the `~/.fzf.zsh` link an earlier setup made to the Trash; zsh sources `config/fzf/fzf.zsh` from the checkout, no link |
 | `setup_atuin` | links `~/.atuin/config.toml`, imports the zsh history the first time, if there is one |
 | `setup_btop` | links `~/.config/btop/btop.conf` |
+| `setup_himalaya` | links himalaya's shared settings and this Mac's mail accounts, which it copies from `config/machine` when missing (see [himalaya](himalaya.md#config)) |
 | `setup_readline` | links `~/.inputrc` and `~/.editrc`: vi mode in REPLs (see [vim-keys](vim-keys.md#config)) |
 | `setup_node` | installs the latest node LTS with fnm, makes it the default, installs global `typescript` into it |
 | `setup_python` | installs the latest python with uv as `python` / `python3` in `~/.local/bin` |
@@ -323,6 +324,7 @@ overwrites them:
 | `zshrc` | `~/.zshrc`, sourced last | exports, aliases and tokens only this Mac needs |
 | `Brewfile` | the repo's Brewfile, read at its end | packages only this Mac needs |
 | `claude.json` | the `claude` wrapper, as `--settings` | Claude Code plugins and settings only this Mac uses, see [claude](claude.md#this-machine) |
+| `himalaya.toml` | `~/.himalayarc`, merged on top of `config/himalaya/config.toml` | the mail accounts (Gmail): addresses, name, logins, the default; the passwords stay in the Keychain, see [himalaya](himalaya.md#once-per-mac) |
 | `arrangements` | `alt+w`'s `windows --apply` | which apps go on which workspace and display, in what shape, for each number of displays, see [aerospace](aerospace.md#saved-arrangements) |
 | `forbidden` | `check_dotfiles` | words that must never reach the repo from this Mac, one per line: the company, the work email's domain, work hosts. The checks fail on any of them, in any case, in the repo's files and in the messages of commits not yet pushed. The words stay on this Mac, so the list itself can't leak |
 
@@ -347,59 +349,65 @@ flowchart LR
     r8["config/ghostty"]
     r9["config/git"]
     r10["config/github"]
-    r11["config/ideavim"]
-    r12["config/nvim"]
-    r13["config/readline"]
-    r14["config/tmux"]
-    r15["config/vscode"]
-    r16["the whole repo"]
-    r17["zsh/bin"]
+    r11["config/himalaya"]
+    r12["config/ideavim"]
+    r13["config/nvim"]
+    r14["config/readline"]
+    r15["config/tmux"]
+    r16["config/vscode"]
+    r17["the whole repo"]
+    r18["zsh/bin"]
   end
   subgraph home ["this Mac"]
-    h18["/etc/codex"]
-    h19["~/.atuin"]
-    h20["~/.claude"]
-    h21["~/.codex"]
-    h22["~/.config/aerospace"]
-    h23["~/.config/btop"]
-    h24["~/.config/ghostty"]
-    h25["~/.config/git"]
-    h26["~/.config/github"]
-    h27["~/.config/nvim"]
-    h28["~/.config/tmux"]
-    h29["~/.editrc"]
-    h30["~/.gitconfig"]
-    h31["~/.ideavimrc"]
-    h32["~/.inputrc"]
-    h33["~/.local/bin"]
-    h34["~/.zshrc"]
-    h35["~/bin"]
-    h36["~/dotfiles"]
-    h37["~/Library/Application Support/Code/User"]
+    h19["/etc/codex"]
+    h20["~/.atuin"]
+    h21["~/.claude"]
+    h22["~/.codex"]
+    h23["~/.config/aerospace"]
+    h24["~/.config/btop"]
+    h25["~/.config/ghostty"]
+    h26["~/.config/git"]
+    h27["~/.config/github"]
+    h28["~/.config/himalaya"]
+    h29["~/.config/nvim"]
+    h30["~/.config/tmux"]
+    h31["~/.editrc"]
+    h32["~/.gitconfig"]
+    h33["~/.himalayarc"]
+    h34["~/.ideavimrc"]
+    h35["~/.inputrc"]
+    h36["~/.local/bin"]
+    h37["~/.zshrc"]
+    h38["~/bin"]
+    h39["~/dotfiles"]
+    h40["~/Library/Application Support/Code/User"]
   end
-  o38["/opt/homebrew/bin"]
-  r1 --> h34
-  o38 --> h35
-  r2 --> h22
-  r3 --> h20
+  o41["/opt/homebrew/bin"]
+  o42["~/.config/dotfiles"]
+  r1 --> h37
+  o41 --> h38
+  o42 --> h33
+  r2 --> h23
   r3 --> h21
-  r4 --> h19
-  r5 --> h23
-  r6 --> h20
-  r7 --> h18
-  r7 --> h21
-  r8 --> h24
-  r9 --> h25
-  r9 --> h30
-  r10 --> h26
-  r11 --> h31
-  r12 --> h27
+  r3 --> h22
+  r4 --> h20
+  r5 --> h24
+  r6 --> h21
+  r7 --> h19
+  r7 --> h22
+  r8 --> h25
+  r9 --> h26
+  r9 --> h32
+  r10 --> h27
+  r11 --> h28
+  r12 --> h34
   r13 --> h29
-  r13 --> h32
-  r14 --> h28
-  r15 --> h37
-  r16 --> h36
-  r17 --> h33
+  r14 --> h31
+  r14 --> h35
+  r15 --> h30
+  r16 --> h40
+  r17 --> h39
+  r18 --> h36
 ```
 <!-- end links_diagram -->
 
@@ -409,6 +417,8 @@ flowchart LR
 | `~/.zshrc` | `.zshrc` |
 | `~/.atuin/config.toml` | `config/atuin/config.toml` |
 | `~/.config/btop/btop.conf` | `config/btop/btop.conf` |
+| `~/.config/himalaya/config.toml` | `config/himalaya/config.toml` |
+| `~/.himalayarc` | `~/.config/dotfiles/himalaya.toml`, this Mac's mail accounts (not in the repo) |
 | `~/.inputrc`, `~/.editrc` | `config/readline/inputrc`, `config/readline/editrc` |
 | `~/.gitconfig` | `config/git/.gitconfig` |
 | `~/.config/git/ignore` | `config/git/ignore` |
