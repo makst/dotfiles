@@ -21,7 +21,7 @@ What it is
   you started it in; `,@` outside a list asks which account. Gmail files the sent copy itself, for Posteo
   himalaya saves it to Sent.
 - **Two config files, merged.** `config/himalaya/config.toml` holds what every Mac shares about each account
-  (Gmail's mailbox names, Posteo's sent copy, page size); this Mac's accounts, their addresses and logins and
+  (Gmail's archive, Posteo's sent copy, page size); this Mac's accounts, their addresses and logins and
   which is the default, are in `~/.config/dotfiles/himalaya.toml`, out of the repo. The passwords are in the
   macOS Keychain and himalaya asks `security` for them. An account without logins on this Mac is left out.
 
@@ -101,7 +101,7 @@ Config
 | Part | Where | What it does |
 |---|---|---|
 | `himalaya` formula | `Brewfile` | the CLI |
-| shared settings | `config/himalaya/config.toml`, linked as `~/.config/himalaya/config.toml` | per account: Gmail's special mailboxes (`[Gmail]/Sent Mail`, `Drafts`, `Trash`, `All Mail` as the archive); Posteo's sent copy and `Archive`; 50 messages a page, attachments to `~/Downloads` |
+| shared settings | `config/himalaya/config.toml`, linked as `~/.config/himalaya/config.toml` | per account: Gmail's archive (`[Gmail]/All Mail`; its sent, drafts and trash are found by the roles Gmail gives them, in any language); Posteo's sent copy and `Archive`; 50 messages a page, attachments to `~/Downloads` |
 | this Mac's accounts | `~/.config/dotfiles/himalaya.toml` (from `config/machine/himalaya.toml`), linked as `~/.himalayarc` | which accounts, the default, addresses, name, IMAP and SMTP servers and logins; the passwords come from the Keychain (`security find-generic-password -s himalaya-<account> -w`) |
 | `setup_himalaya`, `inbox` | `zsh/functions/himalaya.zsh` | the links; `nvim +Mail` |
 | nvim's mail | `config/nvim/lua/user/himalaya/` | `mail.lua` the lists, reader and writing; `keymaps.lua` the keys; `config.lua` `:Mail` and the colours |
@@ -112,9 +112,11 @@ To look out for
   path, but reads `~/.config/himalaya/config.toml` too; run `setup_himalaya`.
 - `Parse TOML config … error`: himalaya refuses a file with one key it doesn't know, so a typo or a key from
   an older himalaya stops every command. `himalaya account list` shows the error.
-- Gmail in another language names its special mailboxes in that language (`[Gmail]/Gesendet`, …):
-  `himalaya mailbox list` shows them, and setting the `mailbox.alias.*` lines again in
-  `~/.config/dotfiles/himalaya.toml` overrides the shared ones.
+- Gmail names its special mailboxes in the account's language (`[Gmail]/Bin` in British English,
+  `[Gmail]/Papierkorb` in German); himalaya finds sent, drafts and trash by the role Gmail gives them, so that
+  doesn't matter. The archive alias names `[Gmail]/All Mail` as English Gmail (British too) calls it; in
+  another language, set `mailbox.alias.archive` again in `~/.config/dotfiles/himalaya.toml` (`himalaya -a
+  gmail mailbox list` shows the name).
 - An HTML-only message is shown as text, through macOS's `textutil`; `go` opens the original in the browser.
 - A list doesn't update by itself: `R` asks again.
 - Posteo: if `e` says the mailbox `Archive` doesn't exist, make it (step 6 of "Once per Mac"). If Sent,

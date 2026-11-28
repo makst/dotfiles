@@ -7,12 +7,10 @@
 [accounts.gmail]
 downloads-dir = "~/Downloads"
 envelope.list.page-size = 50
-# Gmail's special mailboxes, as an English Gmail names them over IMAP; another language names them differently
-# (`himalaya -a gmail mailbox list`), and ~/.himalayarc can set these again. Archive is All Mail: moving a
-# message there from the inbox only takes the inbox label off. Sent mail needs no copy: Gmail files it itself.
-mailbox.alias.sent = "[Gmail]/Sent Mail"
-mailbox.alias.drafts = "[Gmail]/Drafts"
-mailbox.alias.trash = "[Gmail]/Trash"
+# Gmail marks its special mailboxes itself (IMAP special-use), whatever the account's language calls them
+# (`[Gmail]/Trash` or `[Gmail]/Bin`), and himalaya finds sent, drafts and trash by that, so they have no alias.
+# Archive does: himalaya 3 lists All Mail with the archive role but doesn't look `-m archive` up by it. Moving
+# a message there only takes the inbox label off. Sent mail needs no copy: Gmail files it itself.
 mailbox.alias.archive = "[Gmail]/All Mail"
 
 [accounts.posteo]
