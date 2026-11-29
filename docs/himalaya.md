@@ -163,8 +163,6 @@ To look out for
   loses its grid: `go` opens the original in the browser.
 - A list doesn't update by itself: `R` asks again. The sidebar's counts are asked when it opens, on `R` in it
   and after a list reloads, at most once a minute per account.
-- The sidebar reads the counts from `himalaya --json mailbox list --counts` as a number named `unseen` or
-  `unread` (or `3/120` text); if himalaya names them otherwise the badges stay empty (`unread_of` in `mail.lua`).
 - Posteo: if `e` says the mailbox `Archive` doesn't exist, make it (step 6 of "Once per Mac"). If Sent,
   Drafts or Trash isn't found, `himalaya -a posteo mailbox list` shows the names to set as `mailbox.alias.*`.
 - Moving a message to another account isn't possible: `M` lists the same account's mailboxes only.

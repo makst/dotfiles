@@ -889,21 +889,6 @@ local function box_of(account)
   return boxes[account]
 end
 
--- unread_of(mb): the unread count in a mailbox of `mailbox list --counts`: a number under unseen, unread or the
--- like (also inside a counts table), or the text "3/120" himalaya's table prints; nil when it has none
-local function unread_of(mb)
-  local function from(t)
-    for _, k in ipairs({ 'unseen', 'unread', 'unread_count', 'unseen_count', 'unread_messages' }) do
-      if type(t[k]) == 'number' then return t[k] end
-      if type(t[k]) == 'string' and t[k]:match('^%d+') then return tonumber(t[k]:match('^%d+')) end
-    end
-  end
-  local n = from(mb)
-  if n then return n end
-  if type(mb.counts) == 'table' then return from(mb.counts) end
-  if type(mb.counts) == 'string' then return tonumber(mb.counts:match('^(%d+)/')) end
-end
-
 -- ask_counts(account[, force]): `mailbox list --counts`, unless asked less than a minute ago (force: R)
 local function ask_counts(account, force)
   local b = box_of(account)
@@ -912,7 +897,7 @@ local function ask_counts(account, force)
   run(account, { 'mailbox', 'list', '--counts' }, function(data)
     b.counting, b.failed = false, nil
     b.unread = {}
-    for _, mb in ipairs(data.mailboxes or {}) do b.unread[(mb.name or ''):lower()] = unread_of(mb) or 0 end
+    for _, mb in ipairs(data.mailboxes or {}) do b.unread[(mb.name or ''):lower()] = tonumber(mb.unread) or 0 end
     sidebar.refresh()
   end, { quiet = true, on_fail = function()
     b.counting = false
