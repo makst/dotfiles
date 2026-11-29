@@ -257,7 +257,7 @@ function check_mac() {
     # a link outside the home (/etc/codex) is made with sudo, by hand, so --scripted leaves it out
     (( ! by_hand )) && [[ $dst != \~* ]] && continue
     link=${dst/#\~/$HOME}
-    target=${${src/#./$repo}/#$repo\//$repo/}
+    target=${${${src/#./$repo}/#\~/$HOME}/#$repo\//$repo/}
     [[ -L $link && -e $link && $link -ef $target ]] && continue
     step=prepare-zsh-install.sh
     [[ $where == zsh/functions/*:* ]] &&
