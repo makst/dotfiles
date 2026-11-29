@@ -24,7 +24,8 @@
 --                        info.busy() says a call is running. Call it again after the rows change.
 --   look.paint(buf)      draws the bar again in the windows of buf, after the cursor was moved from outside
 --   look.failed(key[, message])
---                        the last call of that account failed with message, or (without) worked
+--                        the last call of that account failed with message, or (without) worked; key ..
+--                        ':sync' is the account's syncing (mail's neverest), shown when its calls are fine
 --   look.redraw()        the status line again, after a busy state changed
 -- A window is let go (its options reset) when another buffer comes into it or it closes. The readers' filetype
 -- is markdown.slack or markdown.himalaya: markdown for treesitter and its ftplugin, the second part for lualine.
@@ -131,7 +132,7 @@ local function state()
   local w = entry()
   if not w then return '' end
   if w.info.busy and w.info.busy() then return 'refreshing…' end
-  local err = w.info.key and failures[w.info.key]
+  local err = w.info.key and (failures[w.info.key] or failures[w.info.key .. ':sync'])
   if err then return (vim.fn.strcharpart(err, 0, 80):gsub('%s+', ' ')) end
   return '● ok'
 end
