@@ -51,6 +51,7 @@ local function run(ws, args, on_done, opts)
   opts = opts or {}
   if vim.fn.executable('slackcli') == 0 then
     vim.notify('slackcli is not installed: brew bundle (Brewfile)', vim.log.levels.ERROR)
+    if opts.on_fail then opts.on_fail() end
     return
   end
   if not opts.quiet then vim.api.nvim_echo({ { 'slackcli ' .. args[1] .. ' ' .. (args[2] or '') .. '…' } }, false, {}) end
@@ -221,7 +222,10 @@ local function close_reader(list)
   local state = lists[list]
   local reader = state and state.reader
   if reader and vim.api.nvim_buf_is_valid(reader) then vim.api.nvim_buf_delete(reader, { force = true }) end
-  if state then state.reader = nil end
+  if state then
+    state.reader = nil
+    state.reading = (state.reading or 0) + 1 -- an answer for the reader still on its way is no longer wanted
+  end
 end
 
 -- conversations[ws] = { at, entries }: the conversations you're in ({ id, name }), for ;# and ,#. Listing them
@@ -412,7 +416,7 @@ local function forget(ws, channel)
   sidebar.refresh()
   return function()
     local now = summary[ws]
-    if now then now.convs[channel] = conv end
+    if now and not now.convs[channel] then now.convs[channel] = conv end
     sidebar.refresh()
   end
 end
@@ -532,6 +536,10 @@ function M.reload(buf, on_done, quiet)
   local function fail()
     state.loading = false
     if vim.api.nvim_buf_is_valid(buf) then render(buf) end
+    if state.again then
+      state.again = nil
+      M.reload(buf, nil, true)
+    end
   end
   local function done(rows, more)
     state.loading = false
@@ -800,17 +808,25 @@ function M.prefetch()
       local key = result_key(state)
       pending[key] = {}
       fetch(state, function(rows, more)
-        table.sort(rows, function(a, b) return (tonumber(a.ts) or 0) > (tonumber(b.ts) or 0) end)
-        local waiting = pending[key]
-        pending[key] = nil
-        if #waiting > 0 then
-          for _, w in ipairs(waiting) do w[1](rows, more) end -- the lists' own reload keeps it
-        else
-          local open = false
-          for _, st in pairs(lists) do
-            open = open or (st.ws == item.ws and st.kind == item.kind and st.key == item.key)
+        local ok, err = pcall(function()
+          table.sort(rows, function(a, b) return (tonumber(a.ts) or 0) > (tonumber(b.ts) or 0) end)
+          local waiting = pending[key]
+          pending[key] = nil
+          if #waiting > 0 then
+            for _, w in ipairs(waiting) do w[1](rows, more) end -- the lists' own reload keeps it
+          else
+            local open = false
+            for _, st in pairs(lists) do
+              open = open or (st.ws == item.ws and st.kind == item.kind and st.key == item.key)
+            end
+            if not open then remember(state, rows, more) end
           end
-          if not open then remember(state, rows, more) end
+        end)
+        if not ok then
+          -- one that threw leaves nothing waiting and the lock let go
+          pending[key] = nil
+          vim.notify('Slack prefetch: ' .. tostring(err), vim.log.levels.ERROR)
+          return finish()
         end
         nxt()
       end, function()
@@ -1287,7 +1303,10 @@ function M.done()
       { on_fail = undo })
   end
   if state.kind == 'search' then return after(ctx) end
-  if state.kind == 'threads' then return after(ctx, function(r) return row_id(r) == here end) end
+  if state.kind == 'threads' then
+    local _, settle = after(ctx, function(r) return row_id(r) == here end)
+    return settle() -- nothing is asked of Slack, so nothing is in flight
+  end
   local ts = row.ts
   local inbox = sources[state.kind] and sources[state.kind].unread
   if inbox then
@@ -1417,7 +1436,15 @@ local function change_reaction(ctx, name, uid, add)
   return function()
     m.reactions = old
     redraw(buf, msgs)
-  end, function() save_thread(ctx.ws, row, msgs) end
+  end, function()
+    -- the reader may show the thread again by now (asked for anew): its copy is newer than this one
+    local now = readers[buf]
+    if now and now.msgs ~= msgs and thread_key(now.row) == thread_key(row) then
+      cache.remove('slack', ctx.ws, thread_key(row))
+    else
+      save_thread(ctx.ws, row, msgs)
+    end
+  end
 end
 
 -- unreact(): -, one of your reactions taken off the message: Slack is asked for the message's reactions (the
