@@ -17,7 +17,22 @@
 # smtp.sasl.plain.username = "you@example.com"
 # smtp.sasl.plain.password.command = "security find-generic-password -s himalaya-gmail -w"
 
-# Posteo, with the account's password:
+# Posteo, read from the local store neverest syncs (docs/neverest.md; set that up first, so that a store exists).
+# himalaya reads the folder, and its writes are queued for neverest's next sync, so it has no IMAP or SMTP login
+# of its own: those are in ~/.config/dotfiles/neverest.toml. The aliases name the mailboxes by their id in the
+# store, and the archive one replaces the shared file's `Archive`, which is the name on the server.
+# [accounts.posteo]
+# email = "you@example.com"
+# display-name = "Your Name"
+# pimdir.root = "~/.local/state/neverest/posteo"
+# pimdir.account = "posteo"
+# mailbox.alias.sent = "posteo/imap/Sent"
+# mailbox.alias.drafts = "posteo/imap/Drafts"
+# mailbox.alias.trash = "posteo/imap/Trash"
+# mailbox.alias.archive = "posteo/imap/Archive"
+
+# Posteo over live IMAP instead (every command asks the server: slow, and older mail than the store keeps is
+# there), with the account's password:
 #   security add-generic-password -s himalaya-posteo -a <your address> -w
 # [accounts.posteo]
 # email = "you@example.com"

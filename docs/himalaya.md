@@ -13,8 +13,8 @@ What it is
 - **nvim is where you read and write.** `:Mail`, `inbox` in the shell or `;@` opens a mailbox as a list in a
   tab of its own (`;@` lists every account's mailboxes); Enter opens a message in the reader below it, and
   `r`, `a` or `f` open a buffer to write the reply in. `config/nvim/lua/user/himalaya` is a thin layer: every
-  list, message and action is a `himalaya --json` command, so nvim shows whatever the CLI sees and nothing is
-  stored in between. Each sender has an avatar (two initials on a colour picked from the name, the name in the
+  list, message and action is a `himalaya --json` command, so nvim shows whatever the CLI sees and keeps no
+  copy of its own. Each sender has an avatar (two initials on a colour picked from the name, the name in the
   same colour) and each day a line above its first message (`── Today ──`, `── Yesterday ──`, then `24 Nov`).
   The message under the cursor has a green bar in the sign column, the status line shows the mode, the
   mailbox and `● ok`, `refreshing…` or himalaya's last error, and the focused window's bar is in the accent,
@@ -41,11 +41,14 @@ Once per Mac
 1. `setup_himalaya`, which `setup_dotfiles` runs: the two links (see [Config](#config)).
 2. Gmail: turn on 2-Step Verification, then make an app password (Google Account → Security → App passwords)
    and store it: `security add-generic-password -s himalaya-gmail -a <your address> -w` (it asks for it).
-3. Posteo: store the account's password the same way, as `himalaya-posteo`.
+3. Posteo: store the account's password the same way, as `himalaya-posteo`. Posteo is read from a local store
+   that [neverest](neverest.md) syncs, so set that up first ([Reading from a store](#reading-from-a-store)).
 4. In `~/.config/dotfiles/himalaya.toml`, put in the addresses and your name, uncomment the blocks of the
    accounts you use and keep `default = true` on the one to open first.
-5. `himalaya -a gmail account check` and `himalaya -a posteo account check`: `imap: OK` and `smtp: OK`.
-6. Posteo has no archive mailbox at first: `himalaya -a posteo mailbox create Archive`, for `e`.
+5. `himalaya -a gmail account check`: `imap: OK` and `smtp: OK`. (A store account has no login to check:
+   `neverest account check -a posteo` does it.)
+6. Posteo has no archive mailbox at first: `himalaya -a posteo mailbox create Archive`, for `e`
+   (on the server: do it before the first sync, while the account still reads IMAP).
 
 Reading mail
 ---
@@ -88,6 +91,23 @@ A view is a mailbox with a search, saved under a name. Each Mac has its own set,
 2. To save one: in a list, `g/` and the search, then `gS` and a name. It's added to this Mac's
    `himalaya-views.lua` as a line.
 3. To change or drop one, edit that line: name, account, mailbox, search.
+
+Reading from a store
+---
+An account either asks its server over IMAP for every command (Gmail), or reads a folder on this Mac that
+[neverest](neverest.md) keeps level with the server (Posteo): lists in about 5 ms instead of 0.3 to 8 s. Which
+one is set per Mac, in `~/.config/dotfiles/himalaya.toml`.
+1. Set up neverest first ([neverest](neverest.md#once-per-mac)), up to its first sync.
+2. In `himalaya.toml`, use the template's first Posteo block: `pimdir.root` and `pimdir.account` name the store
+   and the `mailbox.alias.*` lines the mailboxes in it. It has no IMAP or SMTP login: those are neverest's.
+3. `himalaya -a posteo envelope list` shows the inbox from the store.
+4. What you do on it is queued: `himalaya -a posteo pimdir queue list` shows what waits for the next sync.
+5. To go back to live IMAP, swap the block for the template's second Posteo block (logins and servers, no
+   `pimdir`). Nothing else changes; the store stays where it is and can be used again.
+
+On a store, mailboxes are named by their id (`posteo/imap/Archive`); `INBOX` still works for reading, and the
+aliases (`archive`, `sent`, `drafts`, `trash`) cover the rest. `himalaya -a posteo mailbox list` shows the ids,
+and only the folders neverest synced.
 
 Keys
 ---
@@ -139,8 +159,8 @@ Config
 | Part | Where | What it does |
 |---|---|---|
 | `himalaya` formula | `Brewfile` | the CLI |
-| shared settings | `config/himalaya/config.toml`, linked as `~/.config/himalaya/config.toml` | per account: Gmail's archive (`[Gmail]/All Mail`; its sent, drafts and trash are found by the roles Gmail gives them, in any language); Posteo's sent copy and `Archive`; 50 messages a page, attachments to `~/Downloads` |
-| this Mac's accounts | `~/.config/dotfiles/himalaya.toml` (from `config/machine/himalaya.toml`), linked as `~/.himalayarc` | which accounts, the default, addresses, name, IMAP and SMTP servers and logins; the passwords come from the Keychain (`security find-generic-password -s himalaya-<account> -w`) |
+| shared settings | `config/himalaya/config.toml`, linked as `~/.config/himalaya/config.toml` | per account: Gmail's archive (`[Gmail]/All Mail`; its sent, drafts and trash are found by the roles Gmail gives them, in any language); Posteo's sent copy and, over IMAP, `Archive`; 50 messages a page, attachments to `~/Downloads` |
+| this Mac's accounts | `~/.config/dotfiles/himalaya.toml` (from `config/machine/himalaya.toml`), linked as `~/.himalayarc` | which accounts, the default, addresses, name, and for each either IMAP and SMTP servers and logins (the passwords come from the Keychain, `security find-generic-password -s himalaya-<account> -w`) or the neverest store it reads ([Reading from a store](#reading-from-a-store)) |
 | `pandoc` formula, the HTML filter | `Brewfile`, `config/himalaya/html.lua` | an HTML body as Markdown for the reader: layout tables flattened, pictures as their alt text, hidden text and spacers gone; without pandoc the reader falls back to macOS's `textutil` (text, no links) |
 | `setup_himalaya`, `inbox` | `zsh/functions/himalaya.zsh` | the links; `nvim +Mail` |
 | nvim's mail | `config/nvim/lua/user/himalaya/` | `mail.lua` the lists, reader and writing; `keymaps.lua` the keys; `config.lua` `:Mail` and the colours (`MailHeaderBlock` behind the reader's headers, `MailSubject`, the rest links to the theme's groups) |
@@ -181,6 +201,9 @@ Decisions
 - **Accounts named for the provider, `gmail` and `posteo`**: what is the same for everyone using one (Gmail's
   mailbox names, Posteo not filing sent mail) is shared by that name; only the address and logins differ per
   Mac.
+- **A store per Mac, not in the shared file**: a Mac that hasn't set up neverest must still read Posteo, so
+  whether an account reads a store is that Mac's choice, next to its logins; the shared file keeps what holds
+  either way.
 - **IMAP and an app password, not the Gmail API**: no Google Cloud project or OAuth token to keep. Labels are
   mailboxes over IMAP; Gmail's own search syntax and categories need the API (`gmail.*` in himalaya).
 - **Gmail's keys in the list and reader**: `r`, `a`, `f`, `c`, `e`, `s`, `U` are Gmail's shortcuts, taking

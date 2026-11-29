@@ -17,7 +17,7 @@ What it is
   at once and answer `queued`; the next sync carries them to the server (a sent message is delivered then, and
   its copy lands in Sent). `himalaya pimdir queue list` shows what is waiting.
 - **One account at a time, Posteo first.** Gmail stays on live IMAP for now; himalaya
-  ([himalaya](himalaya.md#config)) says which accounts read a store.
+  ([himalaya](himalaya.md#reading-from-a-store)) says which accounts read a store.
 - **Two config files, merged**, as himalaya's: `config/neverest/config.toml` holds what every Mac shares about
   an account (where its store is, how much mail, the servers); this Mac's logins are in
   `~/.config/dotfiles/neverest.toml`, out of the repo. The passwords are in the macOS Keychain and neverest
@@ -35,7 +35,7 @@ Once per Mac
    refused.
 6. `neverest sync -a posteo`: the first sync, the last 365 days of every folder (a minute or so for a big
    account; the next ones take about a second). `neverest sync -a posteo --dry-run` says what it would do.
-7. himalaya's side, so it reads the store: [himalaya](himalaya.md#config).
+7. himalaya's side, so it reads the store: [himalaya](himalaya.md#reading-from-a-store).
 
 Commands
 ---
@@ -67,7 +67,7 @@ To look out for
 - The store holds your mail unencrypted, as a folder of files. It is readable by you only and stays on this
   Mac; FileVault is what protects it at rest.
 - Only the last 365 days are on this Mac. Older mail is on the server: point the account back at IMAP to
-  find it ([himalaya](himalaya.md#config)).
+  find it ([himalaya](himalaya.md#reading-from-a-store)).
 
 Decisions
 ---
