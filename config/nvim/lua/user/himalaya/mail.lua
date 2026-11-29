@@ -16,7 +16,14 @@
 -- A sidebar on the left of the tab (user/messages/sidebar) lists this Mac's views and each account's mailboxes
 -- with their unread counts: the names from `mailbox list` at once, the counts from `mailbox list --counts` (one
 -- IMAP STATUS per mailbox, so slow) in the background, when the sidebar opens, on R there, and after a list
--- reloads, at most once a minute per account.
+-- reloads, at most once a minute per account (a store's counts: whenever a sync changed something).
+--
+-- Accounts that read a store (an account whose `account list` backends include pimdir: config/himalaya/config.toml
+-- and the machine file, docs/himalaya.md "Reading from a store") are kept level with the server by neverest
+-- (docs/neverest.md): `neverest sync -a <account>` runs every minute while a list of the account is open, and
+-- about a second after each action; a sync that changed something reloads the account's open lists. Their
+-- mailboxes are addressed by the id `mailbox list` gives (box()), not the name. Accounts not on a store ask the
+-- server for each command and are never synced.
 local M = {}
 
 local ns = vim.api.nvim_create_namespace('user.himalaya')
@@ -31,6 +38,33 @@ local lists, readers, writes = {}, {}, {}
 
 -- sidebar: the sidebar's provider (user/messages/sidebar), made at the end, once views and open exist
 local sidebar = {}
+
+-- stores[account] = true for an account that reads a neverest store (set by M.accounts, the one place that
+-- decides it); ids[account][lower-case name | id | 'inbox'] = the mailbox's id in the store; sync: the neverest
+-- sync (functions at the end of the file, which uses what they need)
+local stores, ids = {}, {}
+local sync = {}
+
+-- learn(account, mailboxes): remembers the ids of a store account's mailboxes, from a `mailbox list`
+local function learn(account, mailboxes)
+  if not stores[account] then return end
+  local map = ids[account] or {}
+  for _, mb in ipairs(mailboxes or {}) do
+    if mb.id then
+      map[mb.id:lower()] = mb.id
+      map[(mb.name or ''):lower()] = mb.id
+      if mb.role == 'inbox' then map.inbox = mb.id end
+    end
+  end
+  ids[account] = map
+end
+
+-- box(account, name): the mailbox as a command takes it: its id on a store (which needs it for everything but
+-- reading the inbox), else the name as it is
+local function box(account, name)
+  local map = ids[account]
+  return map and map[name:lower()] or name
+end
 
 -- run(account, args, on_done[, opts]): runs `himalaya --json [-a <account>] <args>` without blocking nvim and calls on_done(data) with its
 -- decoded output. A failure is shown and on_done isn't called; exit 3 (some messages failed, the rest done) shows
@@ -189,17 +223,17 @@ local function render(buf)
   end
 end
 
--- reload(buf[, page, on_done]): asks himalaya for the list buffer's mailbox again (its search when it has one),
--- keeping the cursor's line, then calls on_done()
-function M.reload(buf, page, on_done)
+-- reload(buf[, page, on_done, quiet]): asks himalaya for the list buffer's mailbox again (its search when it
+-- has one), then calls on_done(); quiet (a background reload) shows neither the command nor "refreshing…"
+function M.reload(buf, page, on_done, quiet)
   buf = buf or vim.api.nvim_get_current_buf()
   local state = lists[buf]
   if not state then return end
   state.page = page or state.page
   local args = state.query and { 'envelope', 'search', '--sort', 'newest-first' } or { 'envelope', 'list' }
-  vim.list_extend(args, { '-m', state.mailbox, '--page', tostring(state.page) })
+  vim.list_extend(args, { '-m', box(state.account, state.mailbox), '--page', tostring(state.page) })
   if state.query then table.insert(args, state.query) end
-  state.loading = true
+  state.loading = not quiet
   render(buf)
   run(state.account, args, function(data)
     state.loading = false
@@ -209,7 +243,7 @@ function M.reload(buf, page, on_done)
     render(buf)
     sidebar.listed(state.account)
     if on_done then on_done() end
-  end, { on_fail = function()
+  end, { quiet = quiet, on_fail = function()
     state.loading = false
     look.redraw()
   end })
@@ -265,6 +299,8 @@ end
 
 -- accounts(on_done): calls on_done(names) with the accounts that have a backend set up on this Mac, the default
 -- first; asked once per nvim. An account in the shared config without this Mac's logins has none and is left out.
+-- It also finds out which of them read a store: the pimdir backend of `account list`, which is what himalaya
+-- reads the account from, so there is no second list of them to keep.
 local account_names
 function M.accounts(on_done)
   if account_names then return on_done(account_names) end
@@ -273,14 +309,33 @@ function M.accounts(on_done)
     for _, a in ipairs(data.accounts or {}) do
       if a.backends and #a.backends > 0 then
         if a.default then table.insert(names, 1, a.name) else table.insert(names, a.name) end
+        stores[a.name] = vim.tbl_contains(a.backends, 'pimdir') or nil
       end
     end
     if #names == 0 then
       vim.notify('No mail account set up: ~/.config/dotfiles/himalaya.toml (docs/himalaya.md)', vim.log.levels.ERROR)
       return
     end
-    account_names = names
-    on_done(names)
+    -- a store's mailbox ids, before anything is opened: every command on it needs them
+    local left = 0
+    for _, name in ipairs(names) do
+      if stores[name] then left = left + 1 end
+    end
+    local function done()
+      account_names = names
+      on_done(names)
+    end
+    if left == 0 then return done() end
+    for _, name in ipairs(names) do
+      if stores[name] then
+        local function got(mailboxes)
+          learn(name, mailboxes)
+          left = left - 1
+          if left == 0 then done() end
+        end
+        run(name, { 'mailbox', 'list' }, function(d) got(d.mailboxes) end, { quiet = true, on_fail = function() got({}) end })
+      end
+    end
   end, { quiet = true })
 end
 
@@ -329,6 +384,7 @@ function M.open(account, mailbox, search)
   lists[buf].query = search
   sidebar.show()
   M.reload(buf, 1)
+  if stores[account] then sync.start() end
 end
 
 -- context(): what an action acts on: { list = list buffer, account, mailbox, ids, envelopes, reader = reader
@@ -406,7 +462,7 @@ function M.read(env, list)
   end
   local state = lists[list]
   if state.drafts then return M.edit(list, env) end
-  run(state.account, { 'message', 'read', '-m', state.mailbox, '--seen', env.id }, function(msg)
+  run(state.account, { 'message', 'read', '-m', box(state.account, state.mailbox), '--seen', env.id }, function(msg)
     if not vim.api.nvim_buf_is_valid(list) then return end
     local h = msg.headers or {}
     local from = addresses(h.from)
@@ -484,6 +540,7 @@ function M.read(env, list)
       env.flags = env.flags or {}
       table.insert(env.flags, { iana = 'seen' })
       render(list)
+      sync.later(state.account)
     end
   end)
 end
@@ -507,6 +564,7 @@ end
 -- was on other messages), a message moved or deleted (removes) closes the reader, and one starred or marked
 -- stays in it.
 local function after(ctx, removes)
+  sync.later(ctx.account)
   local state = lists[ctx.list]
   local shown = ctx.reader and readers[ctx.reader]
   local next_id
@@ -533,7 +591,7 @@ end
 function M.delete()
   local ctx = context()
   if not ctx then return end
-  run(ctx.account, vim.list_extend({ 'message', 'delete', '-m', ctx.mailbox }, ctx.ids), function() after(ctx, true) end)
+  run(ctx.account, vim.list_extend({ 'message', 'delete', '-m', box(ctx.account, ctx.mailbox) }, ctx.ids), function() after(ctx, true) end)
 end
 
 -- move([to]): moves the messages to a mailbox of their account: to, or the one picked from its mailboxes
@@ -541,7 +599,7 @@ function M.move(to)
   local ctx = context()
   if not ctx then return end
   local function go(dest)
-    run(ctx.account, vim.list_extend({ 'message', 'move', '--from', ctx.mailbox, '--to', dest }, ctx.ids),
+    run(ctx.account, vim.list_extend({ 'message', 'move', '--from', box(ctx.account, ctx.mailbox), '--to', box(ctx.account, dest) }, ctx.ids),
       function() after(ctx, true) end)
   end
   if to then go(to) else M.pick_mailbox('move to', function(_, mailbox) go(mailbox) end, ctx.account) end
@@ -554,7 +612,7 @@ function M.toggle(flag)
   if not ctx then return end
   local all = true
   for _, env in ipairs(ctx.envelopes) do all = all and has_flag(env, flag) end
-  run(ctx.account, vim.list_extend({ 'flag', all and 'remove' or 'add', '-m', ctx.mailbox, '-f', flag }, ctx.ids),
+  run(ctx.account, vim.list_extend({ 'flag', all and 'remove' or 'add', '-m', box(ctx.account, ctx.mailbox), '-f', flag }, ctx.ids),
     function() after(ctx) end)
 end
 
@@ -639,7 +697,7 @@ end
 function M.attachments()
   local ctx = context()
   if not ctx then return end
-  run(ctx.account, { 'attachment', 'download', '-m', ctx.mailbox, ctx.ids[1] }, function(data)
+  run(ctx.account, { 'attachment', 'download', '-m', box(ctx.account, ctx.mailbox), ctx.ids[1] }, function(data)
     local paths = vim.tbl_map(function(a) return a.path end, data.attachments or {})
     vim.notify(#paths > 0 and 'Saved ' .. table.concat(paths, ', ') or 'No attachments', vim.log.levels.INFO)
   end)
@@ -700,7 +758,7 @@ function M.write(kind, all, account)
   end
   if kind == 'compose' then ctx = nil end
   local args = { 'message', kind }
-  if ctx then vim.list_extend(args, { '-m', ctx.mailbox, ctx.ids[1] }) end
+  if ctx then vim.list_extend(args, { '-m', box(account, ctx.mailbox), ctx.ids[1] }) end
   if all then table.insert(args, '--all') end
   vim.list_extend(args, { '--body', '' })
   run(account, args, function(t)
@@ -722,7 +780,7 @@ end
 function M.edit(list, env)
   local state = lists[list]
   local account, mailbox = state.account, state.mailbox
-  run(account, { 'message', 'read', '-m', mailbox, env.id }, function(msg)
+  run(account, { 'message', 'read', '-m', box(account, mailbox), env.id }, function(msg)
     local h = msg.headers or {}
     local function open(files)
       local lines = { 'To: ' .. addresses(h.to), 'Cc: ' .. addresses(h.cc), 'Bcc: ' .. addresses(h.bcc),
@@ -740,7 +798,7 @@ function M.edit(list, env)
     if not has_files then return open({}) end
     local dir = vim.fn.tempname()
     vim.fn.mkdir(dir, 'p')
-    run(account, { 'attachment', 'download', '-m', mailbox, '-d', dir, env.id }, function(data)
+    run(account, { 'attachment', 'download', '-m', box(account, mailbox), '-d', dir, env.id }, function(data)
       open(vim.tbl_map(function(a) return a.path end, data.attachments or {}))
     end)
   end)
@@ -791,7 +849,7 @@ function M.finish(buf)
 
   local draft = state.kind == 'draft'
   local args = { 'message', draft and 'compose' or state.kind }
-  if state.id and not draft then vim.list_extend(args, { '-m', state.mailbox, state.id, '-P', 'none' }) end
+  if state.id and not draft then vim.list_extend(args, { '-m', box(state.account, state.mailbox), state.id, '-P', 'none' }) end
   for _, field in ipairs({ { 'To', '--to' }, { 'Cc', '--cc' }, { 'Bcc', '--bcc' } }) do
     for _, a in ipairs(split_addresses(headers[field[1]] or '')) do vim.list_extend(args, { field[2], a }) end
   end
@@ -810,6 +868,7 @@ function M.finish(buf)
   local function done()
     vim.fn.delete(body_file)
     vim.notify(choice == 1 and 'Sent' or 'Saved to the drafts', vim.log.levels.INFO)
+    sync.later(state.account)
     if vim.api.nvim_buf_is_valid(buf) then
       vim.bo[buf].modified = false
       for _, w in ipairs(vim.fn.win_findbuf(buf)) do
@@ -823,10 +882,10 @@ function M.finish(buf)
   end
   if not draft then return run(state.account, args, done) end
   run(state.account, args, function(raw)
-    local put = choice == 1 and { 'message', 'send' } or { 'message', 'add', '-m', state.mailbox, '-f', 'seen', '-f', 'draft' }
+    local put = choice == 1 and { 'message', 'send' } or { 'message', 'add', '-m', box(state.account, state.mailbox), '-f', 'seen', '-f', 'draft' }
     run(state.account, put, function()
       -- sent or saved anew: the old draft goes, and the buffer closes even if that fails
-      run(state.account, { 'message', 'delete', '-m', state.mailbox, state.id }, done, { quiet = true, on_fail = done })
+      run(state.account, { 'message', 'delete', '-m', box(state.account, state.mailbox), state.id }, done, { quiet = true, on_fail = done })
     end, { stdin = with_thread(raw, state.thread) })
   end, { raw = true })
 end
@@ -892,11 +951,13 @@ end
 -- ask_counts(account[, force]): `mailbox list --counts`, unless asked less than a minute ago (force: R)
 local function ask_counts(account, force)
   local b = box_of(account)
-  if b.counting or (not force and os.time() - (b.at or 0) < counts_every) then return end
+  -- a store's counts are a file read, so no wait between them
+  if b.counting or (not force and not stores[account] and os.time() - (b.at or 0) < counts_every) then return end
   b.counting, b.at = true, os.time()
   run(account, { 'mailbox', 'list', '--counts' }, function(data)
     b.counting, b.failed = false, nil
     b.unread = {}
+    learn(account, data.mailboxes)
     for _, mb in ipairs(data.mailboxes or {}) do b.unread[(mb.name or ''):lower()] = tonumber(mb.unread) or 0 end
     sidebar.refresh()
   end, { quiet = true, on_fail = function()
@@ -912,6 +973,7 @@ local function ask_names(account)
   b.asking = true
   run(account, { 'mailbox', 'list' }, function(data)
     b.asking, b.names = false, {}
+    learn(account, data.mailboxes)
     for _, mb in ipairs(data.mailboxes or {}) do
       if mb.role == 'inbox' then table.insert(b.names, 1, mb.name) else table.insert(b.names, mb.name) end
     end
@@ -1004,5 +1066,127 @@ end
 
 -- sidebar(): ,e in a list or reader: shows the sidebar and moves into it, or hides it
 function M.sidebar() sidebar.show(true) end
+
+-- The neverest sync of the accounts that read a store (docs/neverest.md): states[account] = { running, again,
+-- timer, error }: running while neverest does, again when another was asked meanwhile, error the last message
+-- shown (the same one isn't shown every minute).
+local states = {}
+local ticker
+local warned = false
+
+local function state_of(account)
+  states[account] = states[account] or {}
+  return states[account]
+end
+
+-- sync.reload(buf): a background reload of a list that keeps the cursor on the message it was on (by id). In
+-- visual mode the list isn't touched (the lines would move under the selection): it is marked stale, and the
+-- next tick reloads it.
+function sync.reload(buf)
+  local state = lists[buf]
+  if not state then return end
+  if state.loading or (vim.api.nvim_get_current_buf() == buf and vim.fn.mode():match('^[vV\22]')) then
+    state.stale = true
+    return
+  end
+  state.stale = nil
+  local want = {}
+  for _, w in ipairs(vim.fn.win_findbuf(buf)) do
+    local env = state.envelopes[vim.api.nvim_win_get_cursor(w)[1]]
+    want[w] = env and env.id
+  end
+  M.reload(buf, nil, function()
+    for w, id in pairs(want) do
+      if id and vim.api.nvim_win_is_valid(w) then
+        for i, env in ipairs(state.envelopes) do
+          if env.id == id then pcall(vim.api.nvim_win_set_cursor, w, { i, 0 }) end
+        end
+      end
+    end
+  end, true)
+end
+
+-- sync_now(account): `neverest sync -a <account>` in the background, never two at once for an account (one asked
+-- meanwhile runs after). Quiet unless it fails, then neverest's error line is shown. When it changed something
+-- ("synchronized: N hunks", N above 0) the account's open lists and the sidebar's counts are read again.
+local function sync_now(account)
+  local s = state_of(account)
+  if s.running then
+    s.again = true
+    return
+  end
+  if vim.fn.executable('neverest') == 0 then
+    if not warned then
+      warned = true
+      vim.notify('neverest is not installed: mail is read from the store but not synced (Brewfile, docs/neverest.md)',
+        vim.log.levels.WARN)
+    end
+    return
+  end
+  s.running = true
+  vim.system({ 'neverest', 'sync', '-a', account }, { text = true }, function(res)
+    vim.schedule(function()
+      s.running = false
+      local out = (res.stdout or '') .. '\n' .. (res.stderr or '')
+      if res.code ~= 0 then
+        local msg = out:match('(Error:[^\n]*)') or vim.trim(out):match('[^\n]*$')
+        msg = msg ~= '' and msg or ('exit ' .. res.code)
+        if s.error ~= msg then
+          s.error = msg
+          vim.notify('neverest (' .. account .. '): ' .. msg, vim.log.levels.ERROR)
+        end
+        look.failed('mail:' .. account, msg)
+      else
+        s.error = nil
+        look.failed('mail:' .. account)
+        if (tonumber(out:match('synchronized: (%d+) hunk')) or 0) > 0 then
+          for buf, st in pairs(lists) do
+            if st.account == account then sync.reload(buf) end
+          end
+          if boxes[account] and boxes[account].names and require('user.messages.sidebar').shown('mail') then
+            ask_counts(account, true)
+          end
+        end
+      end
+      if s.again then
+        s.again = false
+        sync_now(account)
+      end
+    end)
+  end)
+end
+
+-- sync.later(account): a sync about a second from now (each call pushes it back, so a run of actions is one
+-- sync), after something changed that the server doesn't know yet; nothing for an account not on a store
+function sync.later(account)
+  if not stores[account] then return end
+  local s = state_of(account)
+  s.timer = s.timer or vim.uv.new_timer()
+  s.timer:stop()
+  s.timer:start(1000, 0, vim.schedule_wrap(function() sync_now(account) end))
+end
+
+-- sync.start(): the minute timer, running while a list of a store account is open: it syncs each such account
+-- (the first time at once) and reloads a list left stale; it stops itself when the last list is closed
+function sync.start()
+  if ticker then return end
+  ticker = vim.uv.new_timer()
+  ticker:start(0, 60000, vim.schedule_wrap(function()
+    local open = {}
+    for buf, st in pairs(lists) do
+      if stores[st.account] then
+        open[st.account] = true
+        if st.stale then sync.reload(buf) end
+      end
+    end
+    if next(open) == nil then
+      ticker:stop()
+      ticker:close()
+      ticker = nil
+      return
+    end
+    for account in pairs(open) do sync_now(account) end
+  end))
+end
 
 return M

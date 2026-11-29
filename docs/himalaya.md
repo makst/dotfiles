@@ -105,6 +105,19 @@ one is set per Mac, in `~/.config/dotfiles/himalaya.toml`.
 5. To go back to live IMAP, swap the block for the template's second Posteo block (logins and servers, no
    `pimdir`). Nothing else changes; the store stays where it is and can be used again.
 
+nvim finds out which accounts read a store itself (`himalaya account list` names each account's backends; a
+`pimdir` one is a store). For those accounts only:
+- **It syncs while mail is open.** Opening a list runs `neverest sync -a <account>` at once, and again every
+  minute while a list of the account is open; about a second after each action (read, archive, delete, move,
+  star, send) it runs once more, so a run of keys is one sync. Never two at the same time for an account. It
+  says nothing unless it fails; then neverest's error line is shown once. With no list open nothing runs.
+- **A sync that changed something reloads the open lists**, the cursor staying on its message, and the
+  sidebar's counts. A list in the middle of a visual selection waits for the next minute. `R` reloads from the
+  store at any time; to sync by hand, `neverest sync -a posteo` in a shell, then `R`.
+- **Mailboxes are named by their store id** in every command nvim runs (`posteo/imap/Archive`); the lists, the
+  sidebar and the pickers still show the names.
+- Without neverest installed the store is still read, and a warning says it isn't synced.
+
 On a store, mailboxes are named by their id (`posteo/imap/Archive`); `INBOX` still works for reading, and the
 aliases (`archive`, `sent`, `drafts`, `trash`) cover the rest. `himalaya -a posteo mailbox list` shows the ids,
 and only the folders neverest synced.
@@ -182,7 +195,8 @@ To look out for
   wall of links. A mail laid out in columns reads top to bottom, column after column, and a table of figures
   loses its grid: `go` opens the original in the browser.
 - A list doesn't update by itself: `R` asks again. The sidebar's counts are asked when it opens, on `R` in it
-  and after a list reloads, at most once a minute per account.
+  and after a list reloads, at most once a minute per account. On a store account the list reloads after each
+  sync that changed something (a minute at most after mail arrives) and the counts with it.
 - Posteo: if `e` says the mailbox `Archive` doesn't exist, make it (step 6 of "Once per Mac"). If Sent,
   Drafts or Trash isn't found, `himalaya -a posteo mailbox list` shows the names to set as `mailbox.alias.*`.
 - Moving a message to another account isn't possible: `M` lists the same account's mailboxes only.
@@ -201,6 +215,9 @@ Decisions
 - **Accounts named for the provider, `gmail` and `posteo`**: what is the same for everyone using one (Gmail's
   mailbox names, Posteo not filing sent mail) is shared by that name; only the address and logins differ per
   Mac.
+- **nvim runs the sync, not a daemon**: mail is only read while nvim's mail is open, so a sync that runs only
+  then (every minute, and right after what you did) costs nothing the rest of the time. Mail that arrives
+  while nvim's mail is closed comes in with the first sync on opening.
 - **A store per Mac, not in the shared file**: a Mac that hasn't set up neverest must still read Posteo, so
   whether an account reads a store is that Mac's choice, next to its logins; the shared file keeps what holds
   either way.

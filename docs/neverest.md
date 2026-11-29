@@ -16,6 +16,9 @@ What it is
 - **Writes are queued.** On a synced account, `flag add`, `message move` and `message send` change the store
   at once and answer `queued`; the next sync carries them to the server (a sent message is delivered then, and
   its copy lands in Sent). `himalaya pimdir queue list` shows what is waiting.
+- **nvim's mail runs the sync.** While a list of a synced account is open, nvim runs `neverest sync` every
+  minute and about a second after each action, and reloads the lists when it brought something in
+  ([himalaya](himalaya.md#reading-from-a-store)). Nothing runs while mail is closed, so there is no daemon.
 - **One account at a time, Posteo first.** Gmail stays on live IMAP for now; himalaya
   ([himalaya](himalaya.md#reading-from-a-store)) says which accounts read a store.
 - **Two config files, merged**, as himalaya's: `config/neverest/config.toml` holds what every Mac shares about
