@@ -386,11 +386,16 @@ local function absorb(ws, data, partial)
   sidebar.refresh()
 end
 
--- forget(ws, channel): a conversation marked read leaves the summary, so the sidebar needn't ask again
+-- forget(ws, channel): a conversation marked read leaves the summary, so the sidebar needn't ask again; returns
+-- what puts it back (e failed)
 local function forget(ws, channel)
   local s = summary[ws]
-  if s and s.convs[channel] then
-    s.convs[channel] = nil
+  local conv = s and s.convs[channel]
+  if not conv then return function() end end
+  s.convs[channel] = nil
+  sidebar.refresh()
+  return function()
+    s.convs[channel] = conv
     sidebar.refresh()
   end
 end
@@ -1118,7 +1123,9 @@ end
 
 -- after(ctx, drop): what follows an action on a row: the rows drop(row) is true for leave the list (without
 -- asking slackcli again, which for what's unread is one call per conversation), and when the action was on
--- the row the reader shows, the reader goes on to the next row left; without one, it closes
+-- the row the reader shows, the reader goes on to the next row left; without one, it closes. Actions are done
+-- on screen first and sent to Slack after (docs/slack.md, "To look out for"), so it returns undo(), which
+-- puts the rows back (and the reader on its row) when slackcli refuses.
 local function after(ctx, drop)
   local state = lists[ctx.list]
   local shown = ctx.reader and readers[ctx.reader]
@@ -1131,19 +1138,35 @@ local function after(ctx, drop)
       end
     end
   end
+  local before, newly = state.rows, {}
   if drop then
     for _, r in ipairs(state.rows) do
-      if drop(r) then state.dropped[r.channel .. '/' .. r.ts] = true end
+      if drop(r) then
+        local id = r.channel .. '/' .. r.ts
+        if not state.dropped[id] then table.insert(newly, id) end
+        state.dropped[id] = true
+      end
     end
     state.rows = vim.tbl_filter(function(r) return not drop(r) end, state.rows)
     local key = result_key(state)
     if key and results[key] then remember(state, state.rows, results[key].more) end
   end
+  local function undo()
+    if lists[ctx.list] ~= state then return end
+    for _, id in ipairs(newly) do state.dropped[id] = nil end
+    if drop then
+      state.rows = before
+      local key = result_key(state)
+      if key and results[key] then remember(state, before, results[key].more) end
+    end
+    render(ctx.list)
+    if on_shown then M.read(ctx.row, ctx.list) end
+  end
   render(ctx.list)
-  if not on_shown then return end
+  if not on_shown then return undo end
   if not next_row then
     if drop then close_reader(ctx.list) end
-    return
+    return undo
   end
   for i, row in ipairs(state.rows) do
     if row == next_row then
@@ -1151,9 +1174,11 @@ local function after(ctx, drop)
     end
   end
   M.read(next_row, ctx.list)
+  return undo
 end
 
--- done(): e, the message dealt with. In what's unread (and the unread DMs), the whole conversation is: Slack keeps one read cursor
+-- done(): e, the message dealt with, on screen at once and then sent to Slack; if slackcli fails, it comes back
+-- (after) and slackcli's error is shown. In what's unread (and the unread DMs), the whole conversation is: Slack keeps one read cursor
 -- per channel, so marking one message marks every older one too, and in a newest-first list those are below
 -- it, unseen; so the cursor goes to the conversation's newest message and all its rows leave the list. In a
 -- channel, it's marked read up to this message; in the saved items, it's completed. Then the next one. Thread
@@ -1164,8 +1189,9 @@ function M.done()
   local state = lists[ctx.list]
   local row = ctx.row
   if state.kind == 'saved' then
-    return run(ctx.ws, { 'saved', 'complete', '--channel-id', row.channel, '--timestamp', row.ts },
-      function() after(ctx, function(r) return r == row end) end)
+    local undo = after(ctx, function(r) return r == row end)
+    return run(ctx.ws, { 'saved', 'complete', '--channel-id', row.channel, '--timestamp', row.ts }, function() end,
+      { on_fail = undo })
   end
   if state.kind == 'search' then return after(ctx) end
   if state.kind == 'threads' then return after(ctx, function(r) return r == row end) end
@@ -1176,10 +1202,14 @@ function M.done()
       if r.channel == row.channel and tonumber(r.ts) > tonumber(ts) then ts = r.ts end
     end
   end
+  local restore = inbox and forget(ctx.ws, row.channel) or function() end
+  local undo = after(ctx, inbox and function(r) return r.channel == row.channel end or nil)
   run(ctx.ws, { 'conversations', 'mark-read', row.channel, '--ts', ts, '--yes' }, function()
-    forget(ctx.ws, row.channel)
-    after(ctx, inbox and function(r) return r.channel == row.channel end or nil)
-  end)
+    if not inbox then forget(ctx.ws, row.channel) end
+  end, { on_fail = function()
+    restore()
+    undo()
+  end })
 end
 
 -- unread(): U, the channel marked unread from this message on (its read cursor set just before it)
@@ -1244,55 +1274,113 @@ local function pick_emoji(ws, on_pick)
   end, { quiet = true, on_fail = show })
 end
 
--- unreact(): -, one of your reactions taken off the message: the message is asked again (so a reaction just
--- added counts), then the only one of yours goes at once, or you pick it when there are more
+-- find_msg(ctx): the message ctx.msg is in the reader's thread, and the reader's state; nil when no reader shows it
+local function find_msg(ctx)
+  local reader = ctx.reader and readers[ctx.reader]
+  for _, m in ipairs(reader and reader.msgs or {}) do
+    if m.ts == ctx.msg.ts then return m, reader end
+  end
+end
+
+-- redraw(reader_buf, msgs): the reader again from its messages, where the cursor was, unless it shows another
+-- thread by now
+local function redraw(reader_buf, msgs)
+  local reader = readers[reader_buf]
+  if reader and reader.msgs == msgs then show(reader.list, reader.row, msgs, true) end
+end
+
+-- change_reaction(ctx, name, uid, add): your reaction :name: added (or taken away) on the message in the reader,
+-- at once, before Slack is asked; returns undo(), which puts it back as it was. Without a reader showing the
+-- message there is nothing on screen to change.
+local function change_reaction(ctx, name, uid, add)
+  local m, reader = find_msg(ctx)
+  if not m then return function() end end
+  local old = vim.deepcopy(m.reactions)
+  local reactions = m.reactions or {}
+  local at
+  for i, r in ipairs(reactions) do if r.name == name then at = i end end
+  if add then
+    if not at then
+      table.insert(reactions, { name = name, count = 1, users = { uid } })
+    elseif not vim.tbl_contains(reactions[at].users or {}, uid) then
+      reactions[at].users = reactions[at].users or {}
+      table.insert(reactions[at].users, uid)
+      reactions[at].count = (reactions[at].count or 0) + 1
+    end
+  elseif at then
+    local r = reactions[at]
+    r.users = vim.tbl_filter(function(u) return u ~= uid end, r.users or {})
+    r.count = (r.count or 1) - 1
+    if r.count <= 0 then table.remove(reactions, at) end
+  end
+  m.reactions = reactions
+  local buf, msgs = ctx.reader, reader.msgs
+  redraw(buf, msgs)
+  return function()
+    m.reactions = old
+    redraw(buf, msgs)
+  end
+end
+
+-- keep_thread(ctx): the thread as the reader shows it after a change that Slack took, kept in the cache
+local function keep_thread(ctx)
+  local reader = ctx.reader and readers[ctx.reader]
+  if reader then save_thread(ctx.ws, reader.row, reader.msgs) end
+end
+
+-- unreact(): -, one of your reactions taken off the message at once, then in Slack (and back, with slackcli's
+-- error, when it refuses). The reactions are the reader's, which this nvim keeps up to date; with no reader
+-- showing the message they're asked for, and the only one of yours goes, or you pick it when there are more
 function M.unreact()
   local ctx = context()
   if not ctx then return end
   local msg = ctx.msg
-  local function refresh()
-    if ctx.reader and readers[ctx.reader] then M.read(ctx.row, ctx.list, true) end
-  end
-  local function remove(name)
+  local function remove(name, uid)
+    local undo = change_reaction(ctx, name, uid, false)
     run(ctx.ws, { 'messages', 'unreact', '--channel-id', msg.channel, '--timestamp', msg.ts, '--emoji', name },
       function()
         vim.notify('Took :' .. name .. ': away', vim.log.levels.INFO)
-        refresh()
-      end)
+        keep_thread(ctx)
+      end, { on_fail = undo })
   end
-  local function choose(id)
+  local function offer(reactions, uid)
+    local mine = vim.tbl_filter(function(r) return vim.tbl_contains(r.users or {}, uid) end, reactions or {})
+    if #mine == 0 then return vim.notify('No reaction of yours on this message', vim.log.levels.INFO) end
+    if #mine == 1 then return remove(mine[1].name, uid) end
+    emoji_names = emoji_names or require('user.slack.emoji')
+    local entries = vim.tbl_map(function(r)
+      return string.format('%s\t%s  :%s:', r.name, emoji_names[r.name] or '··', r.name)
+    end, mine)
+    require('fzf-lua').fzf_exec(entries, require('user.fzf-lua.config').picker('unreact', {
+      fzf_opts = { ['--no-multi'] = true, ['--delimiter'] = '\t', ['--with-nth'] = '2..' },
+      actions = {
+        enter = function(selected)
+          local name = selected[1] and selected[1]:match('^([^\t]+)\t')
+          if name then remove(name, uid) end
+        end,
+      },
+    }))
+  end
+  whoami(ctx.ws, function(uid)
+    local m = find_msg(ctx)
+    if m then return offer(m.reactions, uid) end
     run(ctx.ws, { 'conversations', 'get', msg.channel, msg.ts, '--fields', 'reactions' }, function(data)
-      local mine = vim.tbl_filter(function(r) return vim.tbl_contains(r.users or {}, id) end,
-        data.message and data.message.reactions or {})
-      if #mine == 0 then return vim.notify('No reaction of yours on this message', vim.log.levels.INFO) end
-      if #mine == 1 then return remove(mine[1].name) end
-      emoji_names = emoji_names or require('user.slack.emoji')
-      local entries = vim.tbl_map(function(r)
-        return string.format('%s\t%s  :%s:', r.name, emoji_names[r.name] or '··', r.name)
-      end, mine)
-      require('fzf-lua').fzf_exec(entries, require('user.fzf-lua.config').picker('unreact', {
-        fzf_opts = { ['--no-multi'] = true, ['--delimiter'] = '\t', ['--with-nth'] = '2..' },
-        actions = {
-          enter = function(selected)
-            local name = selected[1] and selected[1]:match('^([^\t]+)\t')
-            if name then remove(name) end
-          end,
-        },
-      }))
+      offer(data.message and data.message.reactions, uid)
     end, { quiet = true })
-  end
-  whoami(ctx.ws, choose)
+  end)
 end
 
--- react(): +, an emoji reaction to the message, picked by name (pick_emoji)
+-- react(): +, an emoji reaction to the message, picked by name (pick_emoji); shown as a chip at once, sent to
+-- Slack after, and taken back (with slackcli's error) when it refuses
 function M.react()
   local ctx = context()
   if not ctx then return end
   pick_emoji(ctx.ws, function(name)
-    run(ctx.ws, { 'messages', 'react', '--channel-id', ctx.msg.channel, '--timestamp', ctx.msg.ts, '--emoji', name },
-      function()
-        if ctx.reader and readers[ctx.reader] then M.read(ctx.row, ctx.list, true) end
-      end)
+    whoami(ctx.ws, function(uid)
+      local undo = change_reaction(ctx, name, uid, true)
+      run(ctx.ws, { 'messages', 'react', '--channel-id', ctx.msg.channel, '--timestamp', ctx.msg.ts, '--emoji', name },
+        function() keep_thread(ctx) end, { on_fail = undo })
+    end)
   end)
 end
 
@@ -1410,6 +1498,7 @@ end
 -- open_write(state, title, split): a buffer to write a message in, opened with split (an Ex command); its
 -- winbar says where it goes, and :w hands it to finish
 local function open_write(state, title, split)
+  state.title, state.split = title, split
   vim.cmd(split)
   local buf = vim.api.nvim_create_buf(true, false)
   vim.api.nvim_win_set_buf(0, buf)
@@ -1439,10 +1528,51 @@ function M.write(kind, ws, channel)
   end
 end
 
+-- close_write(buf): the write buffer and its windows closed
+local function close_write(buf)
+  if not vim.api.nvim_buf_is_valid(buf) then return end
+  vim.bo[buf].modified = false
+  for _, w in ipairs(vim.fn.win_findbuf(buf)) do
+    if #vim.api.nvim_tabpage_list_wins(vim.api.nvim_win_get_tabpage(w)) > 1 or #vim.api.nvim_list_tabpages() > 1 then
+      vim.api.nvim_win_close(w, true)
+    end
+  end
+  if vim.api.nvim_buf_is_valid(buf) then vim.api.nvim_buf_delete(buf, { force = true }) end
+end
+
+-- show_sent(state, body): the message just sent, on screen before Slack has it: as the thread's newest reply in
+-- the reader, or, for a new message in a channel's list, as its newest row; returns undo(), which takes it away
+local function show_sent(state, body)
+  local sent = { ts = string.format('%d.000000', os.time()), user = me[state.ws], username = 'you', text = body }
+  local reader = state.reader and readers[state.reader]
+  if state.thread_ts and reader and (reader.row.thread_ts or reader.row.ts) == state.thread_ts then
+    local msgs, buf = reader.msgs, state.reader
+    table.insert(msgs, sent)
+    redraw(buf, msgs)
+    return function()
+      for i, m in ipairs(msgs) do if m == sent then table.remove(msgs, i) break end end
+      redraw(buf, msgs)
+    end
+  end
+  local list = state.list and lists[state.list]
+  if not state.thread_ts and list and list.kind == 'channel' and list.channel == state.channel and #list.latest == 0 then
+    local row = row_of(sent, state.channel, list.name)
+    table.insert(list.rows, 1, row)
+    render(state.list)
+    return function()
+      for i, r in ipairs(list.rows) do if r == row then table.remove(list.rows, i) break end end
+      if vim.api.nvim_buf_is_valid(state.list) then render(state.list) end
+    end
+  end
+  return function() end
+end
+
 -- finish(buf): asks Send, Draft or Cancel for the write buffer, as mail's :w does, then posts its text (messages
 -- send, the text on stdin) or makes it a Slack draft (messages draft), which waits in Slack's composer, in the
--- app's Drafts, to be sent from there; either way the buffer closes, and sent, the reader showing the thread
--- reads it again
+-- app's Drafts, to be sent from there. A draft closes the buffer once Slack has it. A message is sent on screen
+-- first: the buffer closes and the message shows as the thread's newest reply, or the channel's newest message,
+-- and slackcli is asked after; when it refuses, the message goes from the screen and the buffer opens again with
+-- its text, with slackcli's error. Sent, the reader showing the thread reads it again.
 function M.finish(buf)
   local state = writes[buf]
   if not state then return end
@@ -1454,20 +1584,24 @@ function M.finish(buf)
   local draft = choice == 2
   local args = { 'messages', draft and 'draft' or 'send', '--recipient-id', state.channel, '--message-file', '-' }
   if state.thread_ts then vim.list_extend(args, { '--thread-ts', state.thread_ts }) end
+  if draft then
+    return run(state.ws, args, function()
+      vim.notify('Saved as a draft in Slack', vim.log.levels.INFO)
+      close_write(buf)
+    end, { stdin = body })
+  end
+  local undo = show_sent(state, body)
+  close_write(buf)
   run(state.ws, args, function()
-    vim.notify(draft and 'Saved as a draft in Slack' or 'Sent', vim.log.levels.INFO)
-    if vim.api.nvim_buf_is_valid(buf) then
-      vim.bo[buf].modified = false
-      for _, w in ipairs(vim.fn.win_findbuf(buf)) do
-        if #vim.api.nvim_tabpage_list_wins(vim.api.nvim_win_get_tabpage(w)) > 1 or #vim.api.nvim_list_tabpages() > 1 then
-          vim.api.nvim_win_close(w, true)
-        end
-      end
-      if vim.api.nvim_buf_is_valid(buf) then vim.api.nvim_buf_delete(buf, { force = true }) end
-    end
+    vim.notify('Sent', vim.log.levels.INFO)
     local reader = state.reader and readers[state.reader]
-    if reader and state.thread_ts and not draft then M.read(reader.row, reader.list, true) end
-  end, { stdin = body })
+    if reader and state.thread_ts then M.read(reader.row, reader.list, true) end
+    if state.list and lists[state.list] and not state.thread_ts then M.reload(state.list, nil, true) end
+  end, { stdin = body, on_fail = function()
+    undo()
+    open_write(state, state.title, state.split)
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.split(body, '\n', { plain = true }))
+  end })
 end
 
 -- list_all(ws, types, on_done, on_fail): every page of `conversations list --types <types>`, then
