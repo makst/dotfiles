@@ -306,6 +306,10 @@ do
     if cache.lock('slack', 'prefetch') then problem('cache', 'a held lock is taken a second time') end
     vim.fn.writefile({ '999999999 ' .. os.time() }, root .. '/slack/prefetch.lock')
     if not cache.lock('slack', 'prefetch') then problem('cache', 'a lock of a dead process is not taken over') end
+    -- a lock another nvim took over is not ours to remove
+    vim.fn.writefile({ '1 ' .. os.time() }, root .. '/slack/prefetch.lock')
+    cache.unlock('slack', 'prefetch')
+    if not vim.uv.fs_stat(root .. '/slack/prefetch.lock') then problem('cache', 'unlock removed a lock of another process') end
     -- a write to a deleted cache directory makes it again
     cache.clear()
     cache.put('slack', 'acme', 'again', { 1 })

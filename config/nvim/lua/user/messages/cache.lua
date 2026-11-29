@@ -102,9 +102,15 @@ local counter = 0
 -- value asked for meanwhile
 local writing, waiting = {}, {}
 
+-- epoch (bumped by clear) and gens[path] (bumped by remove) stamp a value when put asks for its write; a write
+-- whose stamp is out of date is dropped, so a write already going (or retrying) can't bring back what was
+-- cleared or removed meanwhile
+local epoch, gens = 0, {}
+local function stamp_of(path) return epoch .. ':' .. (gens[path] or 0) end
+
 -- write(path, text, folder, base): text to path through a temporary file; when the directory is gone (the cache
 -- was deleted while nvim runs) it is made again once. Then the value waiting for the file, if any, is written.
-local function write(path, text, folder, base, retried)
+local function write(path, text, folder, base, stamp, retried)
   writing[path] = true
   counter = counter + 1
   local tmp = ('%s.%d.%d.tmp'):format(path, uv.os_getpid(), counter)
@@ -112,20 +118,21 @@ local function write(path, text, folder, base, retried)
     writing[path] = nil
     local next = waiting[path]
     waiting[path] = nil
-    if next then write(path, next[1], next[2], next[3]) end
+    if next then write(path, next[1], next[2], next[3], next[4]) end
   end
+  if stamp ~= stamp_of(path) then return finish() end
   uv.fs_open(tmp, 'w', MODE_FILE, function(err, fd)
     if err or not fd then
-      if not retried then
+      if not retried and stamp == stamp_of(path) then
         private = {}
         ensure(folder, base)
-        return write(path, text, folder, base, true)
+        return write(path, text, folder, base, stamp, true)
       end
       return finish()
     end
     uv.fs_write(fd, text, 0, function(werr)
       uv.fs_close(fd, function()
-        if werr then
+        if werr or stamp ~= stamp_of(path) then
           uv.fs_unlink(tmp)
           return finish()
         end
@@ -145,15 +152,16 @@ function M.put(tool, account, key, value)
   if not ok then return end
   local path = folder .. '/' .. file_name(key)
   if writing[path] then
-    waiting[path] = { text, folder, base }
+    waiting[path] = { text, folder, base, stamp_of(path) }
   else
-    write(path, text, folder, base)
+    write(path, text, folder, base, stamp_of(path))
   end
 end
 
 function M.remove(tool, account, key)
   local path = dir(tool, account) .. '/' .. file_name(key)
   waiting[path] = nil
+  gens[path] = (gens[path] or 0) + 1
   uv.fs_unlink(path)
 end
 
@@ -178,6 +186,7 @@ end
 
 function M.clear(tool)
   waiting = {}
+  epoch = epoch + 1
   if tool then remove_tree(root() .. '/' .. safe(tool)) else remove_tree(root()) end
   private = {}
   for name, fns in pairs(hooks) do
@@ -204,53 +213,76 @@ local function alive(pid)
   return ok == 0 or (err or ''):match('^EPERM') ~= nil
 end
 
+-- read_file(path): the file's text, or nil
+local function read_file(path)
+  local fd = uv.fs_open(path, 'r', MODE_FILE)
+  if not fd then return nil end
+  local stat = uv.fs_fstat(fd)
+  local text = stat and uv.fs_read(fd, stat.size, 0) or ''
+  uv.fs_close(fd)
+  return text
+end
+
 -- held[path] is true for the locks this nvim holds
 local held = {}
+
+-- lock_path(tool, name): the lock's file
+local function lock_path(tool, name) return root() .. '/' .. safe(tool) .. '/' .. safe(name) .. '.lock' end
+
+-- release(path): the lock file removed, if it is ours: another nvim may have taken it over since
+local function release(path)
+  held[path] = nil
+  local pid = (read_file(path) or ''):match('^(%d+) ')
+  if pid and tonumber(pid) == uv.os_getpid() then uv.fs_unlink(path) end
+end
 
 function M.lock(tool, name, max_age)
   max_age = max_age or 900
   local base = root()
   local folder = base .. '/' .. safe(tool)
   ensure(folder, base)
-  local path = folder .. '/' .. safe(name) .. '.lock'
+  local path = lock_path(tool, name)
+  -- take(): the lock made whole (pid and time) in a file of its own, then linked into place, which fails when
+  -- the lock exists, so nobody ever reads a lock half written and only one nvim gets it
   local function take()
-    local fd = uv.fs_open(path, 'wx', MODE_FILE)
+    local tmp = ('%s.%d.lck'):format(path, uv.os_getpid())
+    local fd = uv.fs_open(tmp, 'w', MODE_FILE)
     if not fd then return false end
     uv.fs_write(fd, ('%d %d'):format(uv.os_getpid(), os.time()), 0)
     uv.fs_close(fd)
-    held[path] = true
-    return true
+    local linked = uv.fs_link(tmp, path)
+    uv.fs_unlink(tmp)
+    if linked then held[path] = true end
+    return linked and true or false
   end
   if take() then return true end
-  local fd = uv.fs_open(path, 'r', MODE_FILE)
-  local text = ''
-  if fd then
-    local stat = uv.fs_fstat(fd)
-    text = stat and uv.fs_read(fd, stat.size, 0) or ''
-    uv.fs_close(fd)
-  end
+  local text = read_file(path)
+  if not text then return take() end
   local pid, at = text:match('^(%d+) (%d+)%s*$')
-  if pid and alive(tonumber(pid)) and os.time() - tonumber(at) <= max_age then return false end
-  -- stale or unreadable: the one that renames it away first takes over
-  local gone = ('%s.%d.stale'):format(path, uv.os_getpid())
-  if uv.fs_rename(path, gone) then
-    uv.fs_unlink(gone)
-    return take()
+  if pid then
+    if alive(tonumber(pid)) and os.time() - tonumber(at) <= max_age then return false end
+  else
+    local stat = uv.fs_stat(path)
+    if stat and os.time() - stat.mtime.sec <= 5 then return false end -- somebody's, still being made
   end
-  return false
+  -- stale: the one that renames it away first takes over, unless what it renamed is not what it read (the lock
+  -- was taken over meanwhile), which it puts back
+  local gone = ('%s.%d.stale'):format(path, uv.os_getpid())
+  if not uv.fs_rename(path, gone) then return false end
+  if read_file(gone) ~= text then
+    uv.fs_link(gone, path)
+    uv.fs_unlink(gone)
+    return false
+  end
+  uv.fs_unlink(gone)
+  return take()
 end
 
-function M.unlock(tool, name)
-  local path = root() .. '/' .. safe(tool) .. '/' .. safe(name) .. '.lock'
-  if held[path] then
-    held[path] = nil
-    uv.fs_unlink(path)
-  end
-end
+function M.unlock(tool, name) release(lock_path(tool, name)) end
 
 -- a lock this nvim still holds when it exits goes with it
 vim.api.nvim_create_autocmd('VimLeavePre', { callback = function()
-  for path in pairs(held) do uv.fs_unlink(path) end
+  for path in pairs(held) do release(path) end
 end })
 
 return M
