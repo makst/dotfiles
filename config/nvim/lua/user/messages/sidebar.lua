@@ -8,7 +8,7 @@
 --                        the sidebar in this tab, left of every window, unless it was hidden here with toggle;
 --                        focus: also moves into it. kind ('slack', 'mail') names the tool, provider is what it
 --                        shows, a table of functions the tool owns:
---                          title()     the bar above it
+--                          title()     the bar above it, asked again at each refresh
 --                          sections()  { { name, note, entries = { { id, text, badge, mentions, unread,
 --                                      current, open } } } }: note a dim line under the header (loading…),
 --                                      badge the count as text, mentions true to colour it as a mention,
@@ -58,6 +58,7 @@ end
 -- render(b): writes the sidebar's lines, its extmarks and its folds
 local function render(b)
   if not (vim.api.nvim_buf_is_valid(b.buf) and vim.api.nvim_win_is_valid(b.win)) then return end
+  vim.wo[b.win].winbar = ' ' .. b.provider.title() .. '   ,e hides'
   -- what to put back: the folded sections, the entry under the cursor
   if b.rows then
     vim.api.nvim_win_call(b.win, function()
@@ -183,7 +184,6 @@ function M.show(kind, provider, focus)
   wo.foldtext = "v:lua.require'user.messages.sidebar'.foldtext()"
   wo.fillchars, wo.list, wo.spell, wo.statuscolumn = 'fold: ,eob: ', false, false, ''
   wo.winhighlight = 'WinBar:MessagesWinBar,WinBarNC:MessagesWinBarNC,Folded:MessagesSideHead'
-  wo.winbar = ' ' .. provider.title() .. '   ,e hides'
   require('user.messages.keymaps').sidebar_keys(b.buf)
   render(b)
 end

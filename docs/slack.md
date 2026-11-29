@@ -178,7 +178,7 @@ Config
 |---|---|---|
 | `slackcli` formula | `Brewfile`, from the `shaharia-lab/tap` tap | the CLI, a native arm64 binary |
 | this Mac's views | `~/.config/dotfiles/slack-views.lua` (from `config/machine/slack-views.lua`) | the views, one `{ name, workspace, source }` per line, read by nvim's Slack each time and added to by `gS`; until it's there, nvim reads the repo's starting set |
-| `;#`'s conversations | the messages cache, `~/.cache/nvim/messages/slack/<workspace>/` | written by `chat.lua` through `user/messages/cache.lua`, directories mode 700, files 600, one file per key: `conversations` (what `;#` lists, kept a day), `list:<kind>:<key>` (each list's last answer, first page), `names` (who the user ids are) and `thread:<channel>:<ts>` (each thread read, with the reply count and newest reply the list knew); `:Messages clear-cache slack` empties it, and so does deleting the directory |
+| `;#`'s conversations | the messages cache, `~/.cache/nvim/messages/slack/<workspace>/` | written by `chat.lua` through `user/messages/cache.lua`, directories mode 700, files 600, one file per key: `conversations` (what `;#` lists, kept a day), `list:<kind>:<key>` (each list's last answer, first page), `names` (who the user ids are), `summary` (the sidebar's counts) and `thread:<channel>:<ts>` (each thread read, with the reply count and newest reply the list knew); `:Messages clear-cache slack` empties it, and so does deleting the directory |
 | prefetch | `config/nvim/lua/user/slack/config.lua`, `vim.g.slack_prefetch` | `true` (the default) asks Slack for this Mac's views in the background five seconds after nvim starts or opens its first list (with `slackcli` installed and a workspace logged in), in the nvims that [To look out for](#to-look-out-for) lists; `false` only asks when a list is opened |
 | the logins | the macOS Keychain (service `slackcli`) with `--secret-backend keychain`, else `~/.config/slackcli/workspaces.json` | each workspace's session and which is the default, written by `slackcli auth`; not in the repo, and nothing to link |
 | `slack` | `zsh/functions/slack.zsh` | `nvim +Slack` |
@@ -206,7 +206,8 @@ To look out for
   with the mention.
 - The sidebar's counts are as old as the last unread list or the last 5-minute ask; only the conversations an
   unread list read (the first 15) have a number, the others a `•`. `e` takes a conversation off the sidebar
-  at once.
+  at once. Right after starting nvim they are the last ones it saw, read from the messages cache, and its
+  bar says `as of 20:37` until Slack answers (10 s for the counts, up to a minute with an unread list).
 - A list updates by itself only while it's on screen, every 5 minutes; `R` asks at once. `;#`'s
   conversations are kept a day: a channel you joined or a DM started since shows after the next listing (or
   after `:Messages clear-cache slack`).
@@ -253,7 +254,9 @@ Decisions
   list here uses ([design](design.md#one-tool-per-job)). The counts are the last answer of any unread list,
   so the sidebar asks Slack for nothing while one is on screen; a channel's or a search's tab asks once, for
   the names and counts without the messages, and again every 5 minutes and on `R`. A view's badge counts
-  conversations (what its list would hold), a conversation's counts messages.
+  conversations (what its list would hold), a conversation's counts messages. The counts are kept in the
+  messages cache too, since asking for them takes 10 s and an empty sidebar on every start was the slowest
+  part of opening Slack.
 - **Views per Mac, as mail's**: a work Mac and a home Mac want different views, and a view of one workspace
   would name it, which the repo can't; so the views are a file in `~/.config/dotfiles` next to mail's, and the
   repo only has the starting set, every view of every workspace (`'*'`).

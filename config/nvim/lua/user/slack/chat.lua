@@ -376,11 +376,33 @@ local function save_names(ws)
   cache.put('slack', ws, 'names', names[ws])
 end
 
--- summary[ws] = { at, convs, threads, asking, failed }: what's unread in the workspace as the last unread answer
+-- summary[ws] = { at, saved, convs, threads, failed }: what's unread in the workspace as the last unread answer
 -- listed it, for the sidebar: convs[id] = { id, name, dm, mentions, count, more, unread }. count is the number
 -- of unread messages the answer carries (an app token's unread_count, else the messages read: `more` says there
 -- are more), nil when the conversation was only listed. threads is the answer's { has_unreads, mention_count }.
+-- It is kept in the messages cache too (key summary), so the sidebar shows the last counts at once after a
+-- start (saved = when they were asked) while slackcli asks again (10 s for the counts, a minute for an unread
+-- list); at is set only by an answer of this nvim, so nothing takes cached counts for fresh ones.
 local summary = {}
+
+cache.on_clear('slack', function() for k in pairs(summary) do summary[k] = nil end end)
+
+-- restore(ws): the workspace's summary, from the cache when this nvim has none yet; nil when neither has one
+local function restore(ws)
+  if summary[ws] then return summary[ws] end
+  local saved, at = cache.get('slack', ws, 'summary')
+  if type(saved) ~= 'table' or type(saved.convs) ~= 'table' then return nil end
+  summary[ws] = { convs = saved.convs, threads = saved.threads, saved = saved.at or at }
+  return summary[ws]
+end
+
+-- save_summary(ws): the summary to the cache, after an answer or a conversation marked read
+local function save_summary(ws)
+  local s = summary[ws]
+  if s and (s.at or s.saved) then
+    cache.put('slack', ws, 'summary', { convs = s.convs, threads = s.threads, at = s.at or s.saved })
+  end
+end
 
 -- sidebar: the sidebar's provider (user/messages/sidebar), made below, once views and open_source exist
 local sidebar = {}
@@ -388,7 +410,7 @@ local sidebar = {}
 -- absorb(ws, data, partial): takes an unread answer into summary. An answer of every type replaces it; one of
 -- some types (partial) only adds and updates, as it can't tell what the others' state is.
 local function absorb(ws, data, partial)
-  local s = summary[ws] or { convs = {} }
+  local s = restore(ws) or { convs = {} }
   summary[ws] = s
   if not partial then s.convs = {} end
   for _, c in ipairs(data.unread_channels or {}) do
@@ -403,6 +425,7 @@ local function absorb(ws, data, partial)
   if data.threads then s.threads = data.threads end
   if not partial then s.at = os.time() end
   s.failed = nil
+  save_summary(ws)
   sidebar.refresh()
 end
 
@@ -413,10 +436,12 @@ local function forget(ws, channel)
   local conv = s and s.convs[channel]
   if not conv then return function() end end
   s.convs[channel] = nil
+  save_summary(ws)
   sidebar.refresh()
   return function()
     local now = summary[ws]
     if now and not now.convs[channel] then now.convs[channel] = conv end
+    save_summary(ws)
     sidebar.refresh()
   end
 end
@@ -892,8 +917,16 @@ function sidebar.tick()
   end
 end
 
+-- title(): the sidebar's top line; "as of 14:02" while the counts are the cached ones and slackcli asks again
 function sidebar.title()
   local _, cur = tab_list()
+  local old
+  for _, ws in ipairs(ws_names or (cur and { cur.ws }) or {}) do
+    local s = restore(ws)
+    if s and s.saved and not s.at then old = math.min(old or s.saved, s.saved) end
+  end
+  -- the sidebar is 30 columns: the time takes the workspace's place
+  if old then return 'Slack: as of ' .. os.date('%H:%M', old) end
   return 'Slack' .. (cur and #(ws_names or {}) < 2 and (': ' .. cur.ws) or '')
 end
 
@@ -905,10 +938,10 @@ local function badge(c)
   return text or '•'
 end
 
--- view_badge(s, kind, key): the unread count of a view, from the summary s: the conversations it would list;
--- nil where it isn't known (a search, saved) or is none
+-- view_badge(s, kind, key): the unread count of a view, from the summary s (fresh or cached): the conversations
+-- it would list; nil where it isn't known (a search, saved) or is none
 local function view_badge(s, kind, key)
-  if not s or not s.at then return nil end
+  if not s or not (s.at or s.saved) then return nil end
   if kind == 'threads' then
     local t = s.threads or {}
     if (t.mention_count or 0) > 0 then return '@' .. t.mention_count, true end
@@ -931,7 +964,7 @@ function sidebar.sections()
   local found = ws_names or (cur and { cur.ws }) or {}
   local out = {}
   for _, ws in ipairs(found) do
-    local s = summary[ws]
+    local s = restore(ws)
     local function name(n) return #found > 1 and (ws .. ': ' .. n) or n end
     local entries = {}
     for _, v in ipairs(views({ ws })) do
@@ -946,7 +979,7 @@ function sidebar.sections()
     local lists_of = { channels = {}, dms = {} }
     for _, c in pairs(s and s.convs or {}) do table.insert(lists_of[c.dm and 'dms' or 'channels'], c) end
     local note
-    if not (s and s.at) then note = (s and s.failed) and 'not loaded: R tries again' or 'loading…' end
+    if not (s and (s.at or s.saved)) then note = (s and s.failed) and 'not loaded: R tries again' or 'loading…' end
     for _, part in ipairs({ { 'channels', 'Channels' }, { 'dms', 'DMs' } }) do
       local cs = lists_of[part[1]]
       table.sort(cs, function(a, b)
