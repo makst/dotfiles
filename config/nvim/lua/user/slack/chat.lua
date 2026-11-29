@@ -602,7 +602,7 @@ local ws_names
 
 -- workspaces(on_done[, silent]): calls on_done(names) with the workspaces slackcli is logged in to, the default
 -- first; asked once per nvim. silent: none logged in is no error to show (the start-up prefetch).
-function M.workspaces(on_done, silent)
+function M.workspaces(on_done, silent, on_fail)
   if ws_names then return on_done(ws_names) end
   run(nil, { 'auth', 'list' }, function(data)
     local found = {}
@@ -610,6 +610,7 @@ function M.workspaces(on_done, silent)
       if w.is_default then table.insert(found, 1, w.profile) else table.insert(found, w.profile) end
     end
     if #found == 0 then
+      if on_fail then on_fail() end
       if silent then return end
       vim.notify('No Slack workspace: slackcli auth parse-curl --from-clipboard --login --secret-backend keychain (docs/slack.md, "Once per Mac")',
         vim.log.levels.ERROR)
@@ -617,7 +618,7 @@ function M.workspaces(on_done, silent)
     end
     ws_names = found
     on_done(found)
-  end, { quiet = true })
+  end, { quiet = true, on_fail = on_fail })
 end
 
 -- prefetch_started: the prefetch runs once per nvim
@@ -771,8 +772,8 @@ function M.prefetch()
   if prefetch_started or vim.g.slack_prefetch == false then return end
   if #vim.api.nvim_list_uis() == 0 or vim.fn.executable('slackcli') == 0 then return end
   prefetch_started = true
+  if not cache.lock('slack', 'prefetch') then return end
   M.workspaces(function(found)
-    if not cache.lock('slack', 'prefetch') then return end
     local queue, seen = {}, {}
     for _, v in ipairs(views(found)) do
       local kind, key = target(v.source)
@@ -820,7 +821,7 @@ function M.prefetch()
       end, true)
     end
     nxt()
-  end, true)
+  end, true, function() cache.unlock('slack', 'prefetch') end)
 end
 
 -- asking[ws] is true while the counts are asked
