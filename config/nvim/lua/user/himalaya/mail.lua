@@ -45,6 +45,7 @@ local sidebar = {}
 -- sync (functions at the end of the file, which uses what they need)
 local stores, ids = {}, {}
 local sync = {}
+local ticker
 
 -- learn(account, mailboxes): remembers the ids of a store account's mailboxes, from a `mailbox list`
 local function learn(account, mailboxes)
@@ -70,12 +71,17 @@ end
 -- run(account, args, on_done[, opts]): runs `himalaya --json [-a <account>] <args>` without blocking nvim and calls on_done(data) with its
 -- decoded output. A failure is shown and on_done isn't called; exit 3 (some messages failed, the rest done) shows
 -- the errors and calls it. opts.quiet leaves out the "himalaya …" message while it runs; opts.on_fail is called
--- after a failure is shown; opts.stdin is given to the command; opts.raw runs it without --json and calls
+-- after a failure is shown (with its message); opts.relearn is for a list's reload on a store: a mailbox-not-found
+-- the first time for an account (its ids weren't learned, a `mailbox list` at start failed) learns the ids again
+-- and calls opts.relearned() instead of showing the error; opts.stdin is given to the command; opts.raw runs it without --json and calls
 -- on_done(stdout), for `message compose` printing the message it built.
-local function run(account, args, on_done, opts)
+local run
+local relearned = {}
+function run(account, args, on_done, opts)
   opts = opts or {}
   if vim.fn.executable('himalaya') == 0 then
     vim.notify('himalaya is not installed: brew bundle (Brewfile)', vim.log.levels.ERROR)
+    if opts.on_fail then opts.on_fail('himalaya is not installed') end
     return
   end
   if not opts.quiet then vim.api.nvim_echo({ { 'himalaya ' .. args[1] .. ' ' .. (args[2] or '') .. '…' } }, false, {}) end
@@ -88,7 +94,7 @@ local function run(account, args, on_done, opts)
           vim.notify('himalaya' .. (account and ' (' .. account .. ')' or '') .. ': ' .. vim.trim(res.stderr or ''),
             vim.log.levels.ERROR)
           look.failed('mail:' .. (account or ''), vim.trim(res.stderr or ''))
-          if opts.on_fail then opts.on_fail() end
+          if opts.on_fail then opts.on_fail(vim.trim(res.stderr or '')) end
           return
         end
         vim.api.nvim_echo({ { '' } }, false, {})
@@ -101,9 +107,16 @@ local function run(account, args, on_done, opts)
       if res.code ~= 0 and res.code ~= 3 then
         local msg = type(data) == 'table' and data.error or vim.trim(res.stderr or '')
         msg = msg ~= '' and msg or ('exit ' .. res.code)
+        if opts.relearn and stores[account] and not relearned[account] and msg:find('mailbox-not-found', 1, true) then
+          relearned[account] = true
+          return run(account, { 'mailbox', 'list' }, function(d)
+            learn(account, d.mailboxes)
+            opts.relearned()
+          end, { quiet = true, on_fail = opts.on_fail })
+        end
         vim.notify('himalaya' .. (account and ' (' .. account .. ')' or '') .. ': ' .. msg, vim.log.levels.ERROR)
         look.failed('mail:' .. (account or ''), msg)
-        if opts.on_fail then opts.on_fail() end
+        if opts.on_fail then opts.on_fail(msg) end
         return
       end
       if type(data) == 'table' and data.errors and #data.errors > 0 then
@@ -235,8 +248,19 @@ function M.reload(buf, page, on_done, quiet)
   vim.list_extend(args, { '-m', box(state.account, state.mailbox), '--page', tostring(state.page) })
   if state.query then table.insert(args, state.query) end
   state.loading = not quiet
+  state.seq = (state.seq or 0) + 1
+  local seq = state.seq
   render(buf)
+  -- an answer that isn't the last asked for is dropped (two reloads in flight can come back in either order);
+  -- one that left the list marked stale (a sync, or an action, finished meanwhile) is followed by another
+  local function finished()
+    if state.stale and lists[buf] then
+      state.stale = nil
+      M.reload(buf, nil, nil, true)
+    end
+  end
   run(state.account, args, function(data)
+    if state.seq ~= seq then return end
     state.loading = false
     if not vim.api.nvim_buf_is_valid(buf) then return end
     state.envelopes = data.envelopes or {}
@@ -244,10 +268,14 @@ function M.reload(buf, page, on_done, quiet)
     render(buf)
     sidebar.listed(state.account)
     if on_done then on_done() end
-  end, { quiet = quiet, on_fail = function()
-    state.loading = false
-    look.redraw()
-  end })
+    finished()
+  end, { quiet = quiet, relearn = true, relearned = function() M.reload(buf, page, on_done, quiet) end,
+    on_fail = function()
+      if state.seq ~= seq then return end
+      state.loading = false
+      look.redraw()
+      finished()
+    end })
 end
 
 -- is_drafts(account, mailbox, on_done): calls on_done(true) when the mailbox is the account's drafts: named
@@ -255,13 +283,17 @@ end
 -- language). Each account's roles are asked once per nvim.
 local roles = {}
 local function is_drafts(account, mailbox, on_done)
-  if mailbox:lower() == 'drafts' then return on_done(true) end
-  local function check() on_done(roles[account][mailbox:lower()] == 'drafts') end
+  local name = mailbox:lower()
+  if name == 'drafts' or name:match('/drafts$') then return on_done(true) end
+  local function check() on_done(roles[account][name] == 'drafts' or roles[account][box(account, mailbox):lower()] == 'drafts') end
   if roles[account] then return check() end
   run(account, { 'mailbox', 'list' }, function(data)
     roles[account] = {}
     for _, mb in ipairs(data.mailboxes or {}) do
-      if mb.role then roles[account][mb.name:lower()] = mb.role end
+      if mb.role then
+        roles[account][mb.name:lower()] = mb.role
+        if mb.id then roles[account][mb.id:lower()] = mb.role end
+      end
     end
     check()
   end, { quiet = true })
@@ -360,7 +392,7 @@ function M.open(account, mailbox, search)
   -- case doesn't count: `inbox` (the role) is Gmail's `INBOX`, and macOS's buffer names ignore case anyway
   local buf
   for b, st in pairs(lists) do
-    if st.account == account and st.mailbox:lower() == mailbox:lower() then buf = b end
+    if st.account == account and box(account, st.mailbox):lower() == box(account, mailbox):lower() then buf = b end
   end
   if not buf then
     -- a buffer left with the name (not a list any more) would make the name fail: wipe it
@@ -373,6 +405,13 @@ function M.open(account, mailbox, search)
     lists[buf] = { account = account, mailbox = mailbox, page = 1, envelopes = {} }
     is_drafts(account, mailbox, function(drafts) if lists[buf] then lists[buf].drafts = drafts end end)
     vim.api.nvim_create_autocmd('BufWipeout', { buffer = buf, callback = function() lists[buf] = nil end })
+    -- a list hidden while a sync brought something in is read again when it is shown
+    vim.api.nvim_create_autocmd('BufWinEnter', { buffer = buf, callback = function()
+      local st = lists[buf]
+      if not st then return end
+      if stores[st.account] then sync.start() end
+      if st.stale then vim.schedule(function() sync.reload(buf) end) end
+    end })
     require('user.himalaya.keymaps').list_keys(buf)
   end
   local old = vim.api.nvim_get_current_buf()
@@ -385,7 +424,10 @@ function M.open(account, mailbox, search)
   lists[buf].query = search
   sidebar.show()
   M.reload(buf, 1)
-  if stores[account] then sync.start() end
+  -- the minute timer syncs at once when it starts; opening another list of a running one syncs about now
+  if stores[account] then
+    if ticker then sync.later(account) else sync.start() end
+  end
 end
 
 -- context(): what an action acts on: { list = list buffer, account, mailbox, ids, envelopes, reader = reader
@@ -567,6 +609,31 @@ end
 -- closes the reader, and one starred or marked stays in it. When the last action in flight on the list has
 -- finished, or one failed (himalaya's error is shown), the list is asked again so it is what the mailbox is.
 local inflight = {}
+
+-- queues[account] = { items = { { args, done, failed } }, running }: the commands of an account's actions, one
+-- at a time in the order of the keys (`s` then `e` on a message must not race: the server, or the store's
+-- queue, would see them in either order). The screen doesn't wait for them.
+local queues = {}
+local function queue_of(account)
+  queues[account] = queues[account] or { items = {} }
+  return queues[account]
+end
+local function pump(account)
+  local q = queue_of(account)
+  if q.running or #q.items == 0 then return end
+  local item = table.remove(q.items, 1)
+  q.running = true
+  run(account, item.args, function()
+    q.running = false
+    item.done()
+    pump(account)
+  end, { quiet = true, on_fail = function()
+    q.running = false
+    item.failed()
+    pump(account)
+  end })
+end
+
 local function act(ctx, removes, args, apply)
   local list, state = ctx.list, lists[ctx.list]
   local shown = ctx.reader and readers[ctx.reader]
@@ -600,10 +667,11 @@ local function act(ctx, removes, args, apply)
     inflight[list] = inflight[list] - 1
     if inflight[list] == 0 and lists[list] then sync.reload(list) end
   end
-  run(ctx.account, args, function()
+  table.insert(queue_of(ctx.account).items, { args = args, done = function()
     sync.later(ctx.account)
     settled()
-  end, { quiet = true, on_fail = settled })
+  end, failed = settled })
+  pump(ctx.account)
 end
 
 -- delete(): moves the messages to the trash (deletes them for good when they're in it already)
@@ -889,8 +957,17 @@ function M.finish(buf)
   if not draft then vim.list_extend(args, choice == 1 and { '--send' } or { '--save', 'drafts' }) end
   local function done()
     vim.fn.delete(body_file)
-    vim.notify(choice == 1 and 'Sent' or 'Saved to the drafts', vim.log.levels.INFO)
-    sync.later(state.account)
+    -- on a store a sent message or a draft is only queued until a sync delivers it, so the sync is run now and
+    -- the message says which it was
+    if stores[state.account] then
+      sync.now(state.account, function(ok)
+        vim.notify(ok and (choice == 1 and 'Sent' or 'Saved to the drafts') or
+          (choice == 1 and 'Queued, sent with the next sync' or 'Queued, saved to the drafts with the next sync'),
+          ok and vim.log.levels.INFO or vim.log.levels.WARN)
+      end)
+    else
+      vim.notify(choice == 1 and 'Sent' or 'Saved to the drafts', vim.log.levels.INFO)
+    end
     if vim.api.nvim_buf_is_valid(buf) then
       vim.bo[buf].modified = false
       for _, w in ipairs(vim.fn.win_findbuf(buf)) do
@@ -980,7 +1057,10 @@ local function ask_counts(account, force)
     b.counting, b.failed = false, nil
     b.unread = {}
     learn(account, data.mailboxes)
-    for _, mb in ipairs(data.mailboxes or {}) do b.unread[(mb.name or ''):lower()] = tonumber(mb.unread) or 0 end
+    for _, mb in ipairs(data.mailboxes or {}) do
+      b.unread[(mb.name or ''):lower()] = tonumber(mb.unread) or 0
+      if mb.id then b.unread[mb.id:lower()] = tonumber(mb.unread) or 0 end
+    end
     sidebar.refresh()
   end, { quiet = true, on_fail = function()
     b.counting = false
@@ -1044,14 +1124,14 @@ function sidebar.sections()
   local _, cur = tab_list()
   local names = sidebar_accounts()
   local out = {}
-  local function same(a, b) return (a or ''):lower() == (b or ''):lower() end
+  local function same(account, a, b) return box(account, a or ''):lower() == box(account, b or ''):lower() end
   local entries = {}
   for _, v in ipairs(views(names)) do
-    local count = (v[4] or ''):match('^%s*is:unread%s*$') and box_of(v[2]).unread[(v[3] or ''):lower()] or nil
+    local count = (v[4] or ''):match('^%s*is:unread%s*$') and box_of(v[2]).unread[box(v[2], v[3] or ''):lower()] or box_of(v[2]).unread[(v[3] or ''):lower()] or nil
     table.insert(entries, { id = 'view\0' .. v[2] .. '\0' .. v[1], text = #names > 1 and (v[2] .. '  ' .. v[1]) or v[1],
       badge = count and count > 0 and tostring(count) or nil, unread = count ~= nil and count > 0,
       open = function() M.open(v[2], v[3], v[4]) end,
-      current = cur ~= nil and cur.account == v[2] and same(cur.mailbox, v[3]) and cur.query == v[4] })
+      current = cur ~= nil and cur.account == v[2] and same(v[2], cur.mailbox, v[3]) and cur.query == v[4] })
   end
   table.insert(out, { name = 'Views', entries = entries })
   for _, account in ipairs(names) do
@@ -1063,7 +1143,7 @@ function sidebar.sections()
       table.insert(section.entries, { id = 'box\0' .. account .. '\0' .. box, text = box,
         badge = count and count > 0 and tostring(count) or nil, unread = count ~= nil and count > 0,
         open = function() M.open(account, box) end,
-        current = cur ~= nil and cur.account == account and same(cur.mailbox, box) and not cur.query })
+        current = cur ~= nil and cur.account == account and same(account, cur.mailbox, box) and not cur.query })
     end
     table.insert(out, section)
   end
@@ -1093,7 +1173,6 @@ function M.sidebar() sidebar.show(true) end
 -- timer, error }: running while neverest does, again when another was asked meanwhile, error the last message
 -- shown (the same one isn't shown every minute).
 local states = {}
-local ticker
 local warned = false
 
 local function state_of(account)
@@ -1101,14 +1180,28 @@ local function state_of(account)
   return states[account]
 end
 
--- sync.reload(buf): a background reload of a list that keeps the cursor on the message it was on (by id). In
--- visual mode the list isn't touched (the lines would move under the selection): it is marked stale, and the
--- next tick reloads it.
+-- shown(buf): whether a window shows the list; a hidden one (bufhidden=hide) is neither synced for nor reloaded,
+-- only marked stale and read again when it is shown (BufWinEnter, in M.open)
+local function shown(buf) return #vim.fn.win_findbuf(buf) > 0 end
+
+-- sync.reload(buf): a background reload of a list that keeps the cursor on the message it was on (by id). A
+-- list that is hidden, or has actions in flight (their reload follows), or is in visual mode (the lines would
+-- move under the selection), or is being reloaded already, is marked stale instead: it is read again when that
+-- is over (M.reload's end, the end of the visual mode, BufWinEnter, the minute tick).
+local visual_waits = {}
 function sync.reload(buf)
   local state = lists[buf]
   if not state then return end
-  if state.loading or (vim.api.nvim_get_current_buf() == buf and vim.fn.mode():match('^[vV\22]')) then
+  local visual = vim.api.nvim_get_current_buf() == buf and vim.fn.mode():match('^[vV\22]')
+  if not shown(buf) or state.loading or (inflight[buf] or 0) > 0 or visual then
     state.stale = true
+    if visual and not visual_waits[buf] then
+      visual_waits[buf] = true
+      vim.api.nvim_create_autocmd('ModeChanged', { pattern = '[vV\22]*:*', once = true, callback = function()
+        visual_waits[buf] = nil
+        vim.schedule(function() if lists[buf] and lists[buf].stale then sync.reload(buf) end end)
+      end })
+    end
     return
   end
   state.stale = nil
@@ -1119,7 +1212,7 @@ function sync.reload(buf)
   end
   M.reload(buf, nil, function()
     for w, id in pairs(want) do
-      if id and vim.api.nvim_win_is_valid(w) then
+      if id and vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_buf(w) == buf then
         for i, env in ipairs(state.envelopes) do
           if env.id == id then pcall(vim.api.nvim_win_set_cursor, w, { i, 0 }) end
         end
@@ -1128,14 +1221,45 @@ function sync.reload(buf)
   end, true)
 end
 
--- sync_now(account): `neverest sync -a <account>` in the background, never two at once for an account (one asked
--- meanwhile runs after). Quiet unless it fails, then neverest's error line is shown. When it changed something
--- ("synchronized: N hunks", N above 0) the account's open lists and the sidebar's counts are read again.
-local function sync_now(account)
+-- nonempty(x): a decoded JSON array or object with something in it
+local function nonempty(x) return type(x) == 'table' and next(x) ~= nil end
+
+-- sync_message(data, res): why a sync didn't go through, as one line: neverest's own error (`--json` prints it on
+-- stdout, for the account or the run), else the first item error's kind, else the last line it printed
+local function sync_message(data, res)
+  local a = data and data.accounts and data.accounts[1]
+  if a and a.error then return a.error end
+  if data and data.error then return data.error end
+  local e = a and a.report and a.report.errors and a.report.errors[1]
+  if e then return e.kind or vim.inspect(e) end
+  return vim.trim(res.stderr or ''):match('[^\n]*$') or ''
+end
+
+-- sync.now(account[, on_done]): `neverest sync -a <account> --json` in the background; on_done(ok) is called when
+-- a sync that started after this call has ended (ok: it reconciled). Never two at once for an account: one asked
+-- meanwhile runs after, and serves the callbacks given meanwhile. Exit codes (neverest sync --help):
+--   0, 3  reconciled; 3 left something waiting (a conflict, a parked send or queue row), warned once
+--   4     could not do it all: another run (or nvim) holds the store (retried by the next tick, quiet), or the
+--         server can't be reached (one warning)
+--   1, 2  failed: the error line is shown, once
+-- A sync that changed something (hunks in the report's itemPatch or collectionPatch, or what it drained from
+-- the queue) reloads the account's lists and the sidebar's counts.
+function sync.now(account, on_done)
   local s = state_of(account)
+  s.pending = s.pending or {}
+  if on_done then table.insert(s.pending, on_done) end
   if s.running then
     s.again = true
     return
+  end
+  local waiters = s.pending
+  s.pending = {}
+  local function finish(ok)
+    for _, cb in ipairs(waiters) do cb(ok) end
+    if s.again then
+      s.again = false
+      sync.now(account)
+    end
   end
   if vim.fn.executable('neverest') == 0 then
     if not warned then
@@ -1143,25 +1267,40 @@ local function sync_now(account)
       vim.notify('neverest is not installed: mail is read from the store but not synced (Brewfile, docs/neverest.md)',
         vim.log.levels.WARN)
     end
-    return
+    return finish(false)
   end
   s.running = true
-  vim.system({ 'neverest', 'sync', '-a', account }, { text = true }, function(res)
+  vim.system({ 'neverest', 'sync', '-a', account, '--json' }, { text = true }, function(res)
     vim.schedule(function()
       s.running = false
-      local out = (res.stdout or '') .. '\n' .. (res.stderr or '')
-      if res.code ~= 0 then
-        local msg = out:match('(Error:[^\n]*)') or vim.trim(out):match('[^\n]*$')
-        msg = msg ~= '' and msg or ('exit ' .. res.code)
+      local key = 'mail:' .. account .. ':sync'
+      local decoded, data = pcall(vim.json.decode, (res.stdout or '') ~= '' and res.stdout or 'null',
+        { luanil = { object = true, array = true } })
+      if not decoded or type(data) ~= 'table' then data = nil end
+      local acc = data and data.accounts and data.accounts[1]
+      local function warn_once(msg, level)
         if s.error ~= msg then
           s.error = msg
-          vim.notify('neverest (' .. account .. '): ' .. msg, vim.log.levels.ERROR)
+          vim.notify('neverest (' .. account .. '): ' .. msg, level)
         end
-        look.failed('mail:' .. account, msg)
-      else
-        s.error = nil
-        look.failed('mail:' .. account)
-        if (tonumber(out:match('synchronized: (%d+) hunk')) or 0) > 0 then
+        look.failed(key, msg)
+      end
+      if res.code == 0 or res.code == 3 then
+        if res.code == 0 then s.error = nil end
+        if res.code == 3 then
+          warn_once('reconciled, but something is left waiting (neverest conflict list, himalaya pimdir queue list)',
+            vim.log.levels.WARN)
+        else
+          look.failed(key)
+        end
+        local report = acc and acc.report
+        local changed
+        if report then
+          changed = nonempty(report.itemPatch) or nonempty(report.collectionPatch) or nonempty(report.drained)
+        else
+          changed = (tonumber(((res.stdout or '') .. (res.stderr or '')):match('synchronized: (%d+) hunk')) or 0) > 0
+        end
+        if changed then
           for buf, st in pairs(lists) do
             if st.account == account then sync.reload(buf) end
           end
@@ -1169,34 +1308,45 @@ local function sync_now(account)
             ask_counts(account, true)
           end
         end
+        return finish(true)
       end
-      if s.again then
-        s.again = false
-        sync_now(account)
+      if res.code == 4 then
+        -- busy: the store is held by another run (a sync by hand, a second nvim); quiet, the next tick tries again
+        if not ((acc and acc.busy) or (data and data.busy)) then
+          warn_once(sync_message(data, res) ~= '' and sync_message(data, res) or 'could not sync (offline?)',
+            vim.log.levels.WARN)
+        end
+        return finish(false)
       end
+      local msg = sync_message(data, res)
+      warn_once(msg ~= '' and msg or ('exit ' .. res.code), vim.log.levels.ERROR)
+      finish(false)
     end)
   end)
 end
 
 -- sync.later(account): a sync about a second from now (each call pushes it back, so a run of actions is one
--- sync), after something changed that the server doesn't know yet; nothing for an account not on a store
+-- sync), after something changed that the server doesn't know yet; nothing for an account not on a store.
+-- A move or a flag shows in the store at once; a created message (sent, saved to the drafts) has no id until a
+-- sync, which finish asks for with sync.now.
 function sync.later(account)
   if not stores[account] then return end
   local s = state_of(account)
   s.timer = s.timer or vim.uv.new_timer()
   s.timer:stop()
-  s.timer:start(1000, 0, vim.schedule_wrap(function() sync_now(account) end))
+  s.timer:start(1000, 0, vim.schedule_wrap(function() sync.now(account) end))
 end
 
--- sync.start(): the minute timer, running while a list of a store account is open: it syncs each such account
--- (the first time at once) and reloads a list left stale; it stops itself when the last list is closed
+-- sync.start(): the minute timer, running while a list of a store account is shown: it syncs each such account
+-- (the first time at once) and reloads a list left stale; it stops itself when no such list is shown (a hidden
+-- one starts it again when it's shown)
 function sync.start()
   if ticker then return end
   ticker = vim.uv.new_timer()
   ticker:start(0, 60000, vim.schedule_wrap(function()
     local open = {}
     for buf, st in pairs(lists) do
-      if stores[st.account] then
+      if stores[st.account] and shown(buf) then
         open[st.account] = true
         if st.stale then sync.reload(buf) end
       end
@@ -1207,7 +1357,7 @@ function sync.start()
       ticker = nil
       return
     end
-    for account in pairs(open) do sync_now(account) end
+    for account in pairs(open) do sync.now(account) end
   end))
 end
 
