@@ -3,9 +3,9 @@
 --
 -- They are mail's keys (user/himalaya/keymaps.lua) for the same actions, so one set is learnt for both: r reply
 -- (in the thread), c write a new message (in the channel), e done (unread: the conversation marked read; a
--- channel: read up to here; Later: completed), s save for later, U unread from here, g/ search, R reload,
--- ]] / [[ next / previous (a page in the list, a message in the reader), go open it in Slack, q close. + reacts,
--- which mail has no use for.
+-- channel: read up to here; Later: completed), s save for later, U unread from here, g/ search, gS save the list
+-- as a view, R reload, ]] / [[ next / previous (a page in the list, a message in the reader), go open it in
+-- Slack, q close. + reacts, which mail has no use for.
 local M = {}
 
 local function chat() return require('user.slack.chat') end
@@ -22,6 +22,7 @@ local function shared(buf)
   map('go', function() chat().browser() end, 'open the message in Slack')
   map('R', function() chat().reload() end, 'reload the list')
   map('g/', function() chat().search() end, 'search (from:@alice in:#channel has:link after:2026-11-01 …)')
+  map('gS', function() chat().save_view() end, 'save the list as a view, for ;# and :Slack')
   map('q', function() chat().close() end, 'close')
 end
 
@@ -40,8 +41,8 @@ function M.read_keys(buf)
   vim.keymap.set('n', '[[', function() chat().step(-1) end, { buffer = buf, desc = 'Slack: previous message' })
 end
 
--- ;#: pick what's unread, the saved items or a conversation and list it
-vim.keymap.set('n', ';#', function() chat().pick() end, { desc = 'Slack: pick a channel, DM or list and open it' })
+-- ;#: pick a saved view or a conversation and list it
+vim.keymap.set('n', ';#', function() chat().pick() end, { desc = 'Slack: pick a view, channel or DM and open it' })
 
 -- ,#: write a new message to a conversation picked from the list
 vim.keymap.set('n', '<leader>#', function()

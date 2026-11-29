@@ -9,7 +9,8 @@
 --   internals: a plugin's modules beyond what it documents are required from one file of lua/user/ at most,
 --             so an update that moves them breaks one place (docs/design.md, "Fits in one head", item 6)
 --   views:    each mail view a new Mac starts with (config/machine/himalaya-views.lua) has a name, an account
---             of config/himalaya/config.toml, a mailbox and a search, and no account has two of one name
+--             of config/himalaya/config.toml, a mailbox and a search, and no account has two of one name; each
+--             Slack view (config/machine/slack-views.lua) has a name, the workspace '*' and a source, each name once
 local repo = arg[1]
 local files = { unpack(arg, 2) }
 local config = repo .. '/config/nvim'
@@ -236,4 +237,26 @@ for i, v in ipairs(views) do
     named[v[2] .. '/' .. v[1]] = true
   end
 end
-count('views', #views)
+
+-- the Slack views a new Mac starts with: the repo can't name a workspace (each Mac has its own), so each is '*',
+-- every workspace; a second one of a name could never be opened
+local slack_file = 'config/machine/slack-views.lua'
+local sok, slack = pcall(dofile, repo .. '/' .. slack_file)
+local slack_named = {}
+if not sok or type(slack) ~= 'table' then
+  problem('views', slack_file .. ': ' .. (sok and 'returns no list' or tostring(slack)))
+  slack = {}
+end
+for i, v in ipairs(slack) do
+  local where = slack_file .. ', view ' .. i
+  if type(v) ~= 'table' or #v ~= 3 or type(v[1]) ~= 'string' or type(v[3]) ~= 'string' then
+    problem('views', where .. ': not { name, workspace, source }')
+  elseif v[2] ~= '*' then
+    problem('views', where .. ' (' .. v[1] .. "): the workspace isn't '*'; a Mac's own views go in its copy")
+  elseif slack_named[v[1]] then
+    problem('views', where .. ': a view named ' .. v[1] .. ' already')
+  else
+    slack_named[v[1]] = true
+  end
+end
+count('views', #views + #slack)

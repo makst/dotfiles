@@ -166,9 +166,9 @@ check_nvim_internals() {
   note+=" internal requires"
 }
 
-# mail views: each view a new Mac starts with (config/machine/himalaya-views.lua) names an account of
-# config/himalaya/config.toml, once per name; fails, as such a view can't be opened. Each Mac's own copy is
-# check_mac's
+# mail and Slack views: each mail view a new Mac starts with (config/machine/himalaya-views.lua) names an account
+# of config/himalaya/config.toml, once per name, and each Slack view (config/machine/slack-views.lua) is of
+# every workspace ('*'), once per name; fails, as such a view can't be opened. Each Mac's own copy is check_mac's
 check_mail_views() {
   nvim_results views || return
   note+=" views"
@@ -505,7 +505,7 @@ check "nvim's plugins are pinned in lazy-lock.json" check_plugins
 check -w "every nvim key has a desc, for ;?" check_descs
 check -w "every nvim key is bound in a keymaps.lua" check_nvim_keymaps
 check -w "a plugin's internals are required from one nvim file" check_nvim_internals
-check "every mail view a new Mac gets names an account of the shared config" check_mail_views
+check "every mail and Slack view a new Mac gets can be opened" check_mail_views
 check -w "every TUI in the Brewfile has its vim keys in docs/vim-keys.md" check_tui_keys
 check "every agent tool has the whole interface" check_agent_tools
 check "every agent tool's hooks run the rm guard" check_agent_rm_guard

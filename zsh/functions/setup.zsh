@@ -280,10 +280,13 @@ function check_mac() {
     problems+="~/.config/dotfiles/claude.json isn't valid JSON: fix it by hand"
   [[ ! -r $dir/gitconfig ]] || git config --file $dir/gitconfig --list > /dev/null 2>&1 ||
     problems+="~/.config/dotfiles/gitconfig doesn't parse: fix it by hand"
-  [[ ! -r $dir/himalaya-views.lua ]] || (( ! $+commands[nvim] )) ||
-    nvim --clean --headless -l /dev/stdin $dir/himalaya-views.lua <<< \
-      'local ok, v = pcall(dofile, arg[1]) os.exit((ok and type(v) == "table") and 0 or 1)' 2> /dev/null ||
-    problems+="~/.config/dotfiles/himalaya-views.lua doesn't load as a list of views: fix it by hand"
+  local views
+  for views in himalaya-views.lua slack-views.lua; do
+    [[ ! -r $dir/$views ]] || (( ! $+commands[nvim] )) ||
+      nvim --clean --headless -l /dev/stdin $dir/$views <<< \
+        'local ok, v = pcall(dofile, arg[1]) os.exit((ok and type(v) == "table") and 0 or 1)' 2> /dev/null ||
+      problems+="~/.config/dotfiles/$views doesn't load as a list of views: fix it by hand"
+  done
 
   # packages and plugins
   brew bundle check --file=$repo/Brewfile --no-upgrade > /dev/null 2>&1 ||
