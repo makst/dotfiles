@@ -15,12 +15,16 @@ What it is
   offers to other programs: it can change, and a session ends when you sign out or change your password. Check
   that your workspace's rules allow it before using it there (see [To look out for](#to-look-out-for)).
 - **nvim is where you read and write.** `slack` in the shell, `:Slack` or `;#` opens a list in a tab of its
-  own: what's unread, a channel, a search or the messages saved for later (Later), one message per line. Enter
+  own: what's unread, the unread DMs, a channel, a search or the messages saved for later (Later), one message
+  per line. Enter
   opens the message's thread in the reader below it; `r` answers in the thread, `c` writes in the channel.
   The thread reads as Markdown: Slack's `*bold*`, `_italic_`, `~struck~`, code and quotes are shown as such
-  with the markup hidden, a link shows its label and `gx` opens it.
+  with the markup hidden, a link shows its label and `gx` opens it. It's laid out as in Slack: the message, a
+  `── 2 replies` line, then the replies indented behind a bar. `:wave:` and reactions show as the emoji (a
+  workspace's own emoji stay `:name:`), a link preview or a bot's card as a quote with its title, text and
+  buttons as links, and a bot slackcli can't name as `bot`.
   `config/nvim/lua/user/slack` is a thin layer: every list and action is a `slackcli --json` command, so nvim
-  shows what Slack has and nothing is stored in between.
+  shows what Slack has; only the conversations `;#` lists are kept, as listing them takes minutes.
 - **The keys are mail's.** The same action has the same key as in [himalaya](himalaya.md#keys): `e` done, `s`
   for later, `U` unread, `r` reply, `g/` search, `]]` the next message. Going through what's unread is going
   through an inbox: one key per message, and the reader goes on to the next one.
@@ -52,12 +56,16 @@ Going through what's unread
    one as well; read a conversation's messages before pressing `e` on one. Opening a message marks nothing.
 4. The first 30 conversations are read; the bar says how many more are unread. `R` after you're done reads
    them.
+5. Only the DMs and group DMs: `;#` and `★ <workspace>  DMs`, or `slack dms`. The same keys; `e` is done with
+   the DM.
 
 Reading a channel and searching
 ---
-1. `;#` lists every workspace's channels, DMs and group DMs you're in; Enter opens one, its newest messages at
-   the top. `]]` goes to older ones, `[[` back. In the shell, `slack '#deploys'` (quoted: zsh reads an
-   unquoted `#` as a comment).
+1. `;#` lists every workspace's channels, DMs and group DMs you're in, DMs as `@name` and group DMs as `@` and
+   the names, so typing `@` leaves only DMs. Enter opens one, its newest messages at the top; `]]` goes to
+   older ones, `[[` back. In the shell, `slack '#deploys'` (quoted: zsh reads an unquoted `#` as a comment).
+   The first `;#` takes a few minutes (Slack hands out conversations a few dozen at a time); the list is then
+   kept and listed again in the background once a day old.
 2. `g/` searches the workspace in Slack's own language: `from:@ada in:#deploys has:link after:2026-11-01 "a
    phrase"`; from a channel it starts with `in:#channel`. The results are a list of their own, newest first.
    In the shell, `slack deploy failed` searches the default workspace, `slack <workspace> deploy failed`
@@ -71,7 +79,9 @@ Writing
    conversation and writes there.
 2. The buffer is the message's text, in Slack's markup (`*bold*`, `_italic_`, `` `code` ``, `>` quotes); the
    bar above it says where it goes.
-3. `:w` and `s` sends it; the thread in the reader reads itself again. `:q!` drops it.
+3. `:w` asks Send, Draft or Cancel. `s` sends it, and the thread in the reader reads itself again. `d` makes
+   it a Slack draft instead: it waits in Slack's composer and the app's Drafts, to be finished or sent from
+   there. Either way the buffer closes. `:q!` drops it.
 
 Keys
 ---
@@ -79,7 +89,7 @@ Everywhere in nvim:
 
 | Key | Does |
 |---|---|
-| `;#` | pick what's unread, the saved messages or a channel, DM or group DM of any workspace and list it |
+| `;#` | pick what's unread, the unread DMs, the saved messages or a channel, DM or group DM (`@`) of any workspace and list it |
 | `,#` | write a new message to a conversation picked from the same list |
 
 In a list and in the reader (`;?` lists them):
@@ -90,7 +100,7 @@ In a list and in the reader (`;?` lists them):
 | `]]` / `[[` | next / previous page (list: a search's pages, a channel's older / newer messages), next / previous message (reader) |
 | `r` | reply in the message's thread |
 | `c` | write a new message in the message's channel |
-| `e` | done: in the unread list, the whole conversation marked read and its messages gone from the list; in a channel, read up to here; in Later, completed. Then the next message |
+| `e` | done: in the unread lists, the whole conversation marked read and its messages gone from the list; in a channel, read up to here; in Later, completed. Then the next message |
 | `s` | save for later (a to-do in Later); then the next message |
 | `U` | the channel marked unread from this message on; then the next message |
 | `+` | react with an emoji (its name, `eyes`, `+1`, without colons) |
@@ -100,18 +110,19 @@ In a list and in the reader (`;?` lists them):
 | `q` | close the reader, or the list and its tab |
 
 In the reader, `r`, `s`, `+` and `go` act on the message under the cursor, which may be a reply; `e` and `U`
-on the list's message. In a write buffer, `:w` sends it.
+on the list's message. In a write buffer, `:w` sends it or saves it as a Slack draft.
 
 Commands
 ---
 | Command | What it does |
 |---|---|
-| `slack [<workspace>] [unread \| saved \| '#<channel>' \| <search>]` | what's unread in the default workspace, or another one, Later, a channel or a search, in nvim |
-| `:Slack [<workspace>] [unread \| saved \| #<channel> \| <search>]` | the same inside nvim |
+| `slack [<workspace>] [unread \| dms \| saved \| '#<channel>' \| <search>]` | what's unread in the default workspace, or another one, the unread DMs, Later, a channel or a search, in nvim |
+| `:Slack [<workspace>] [unread \| dms \| saved \| #<channel> \| <search>]` | the same inside nvim |
 | `slackcli <command> --workspace <name> --json` | any command for that workspace, as JSON; `--help` on each says its JSON's shape |
 | `slackcli conversations unread --messages` | the unread messages, a conversation at a time |
 | `slackcli conversations read <channel> [--thread-ts <ts>]` | a channel's messages, or one thread |
 | `slackcli messages send --recipient-id <channel> --message <text> [--thread-ts <ts>]` | post, or answer in a thread |
+| `slackcli messages draft --recipient-id <channel> --message <text> [--thread-ts <ts>]` | the same as a draft in Slack's composer |
 | `slackcli search messages <query>` | messages matching a query, as `g/` takes it |
 | `slackcli auth list --check` | the workspaces logged in to, and whether each session still works |
 
@@ -120,9 +131,10 @@ Config
 | Part | Where | What it does |
 |---|---|---|
 | `slackcli` formula | `Brewfile`, from the `shaharia-lab/tap` tap | the CLI, a native arm64 binary |
+| `;#`'s conversations | nvim's cache directory, `~/.cache/nvim/slack/<workspace>.json` | the channels, DMs and group DMs you're in, written by `chat.lua`; delete the file to list them again now |
 | the logins | the macOS Keychain (service `slackcli`) with `--secret-backend keychain`, else `~/.config/slackcli/workspaces.json` | each workspace's session and which is the default, written by `slackcli auth`; not in the repo, and nothing to link |
 | `slack` | `zsh/functions/slack.zsh` | `nvim +Slack` |
-| nvim's Slack | `config/nvim/lua/user/slack/` | `chat.lua` the lists, reader and writing; `keymaps.lua` the keys; `config.lua` `:Slack` and the colours |
+| nvim's Slack | `config/nvim/lua/user/slack/` | `chat.lua` the lists, reader and writing; `emoji.lua` Slack's emoji by name, generated from iamcal/emoji-data (its top comment has the command); `keymaps.lua` the keys; `config.lua` `:Slack` and the colours |
 
 To look out for
 ---
@@ -138,8 +150,9 @@ To look out for
 - Unread thread replies aren't in the unread list, and `e` can't mark them read: Slack keeps a read state per
   thread, which slackcli can't change. The Threads view in Slack shows them.
 - `@name` in a message you write is sent as text; whether Slack turns it into a mention hasn't been checked.
-- A list doesn't update by itself: `R` asks again. `;#`'s conversations are kept ten minutes; a channel you
-  joined since shows after that.
+- A list doesn't update by itself: `R` asks again. `;#`'s conversations are kept a day: a channel you joined
+  or a DM started since shows after the next listing (or after deleting the cache file).
+- A draft needs the browser session; with an app token `d` fails.
 - slackcli waits between calls (at most two at once, 200 ms apart) and backs off when Slack limits it: the
   unread list costs a call or two per conversation, so a big one takes a few seconds.
 
