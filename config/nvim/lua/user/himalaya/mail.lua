@@ -3,7 +3,8 @@
 -- ~/.himalayarc set up (Gmail and Posteo over IMAP and SMTP here) are what nvim shows. Each list belongs to one
 -- account and everything done from it (reading, writing, moving) goes through that account (`-a`). Used by user/himalaya/keymaps (the
 -- keys, which call the M. functions below) and user/himalaya/config (:Mail). Relies on `himalaya` 3 on PATH and
--- the JSON its commands print; textutil (macOS) turns an HTML-only message into text, the rest is plain Lua.
+-- the JSON its commands print; pandoc (with config/himalaya/html.lua) turns an HTML body into
+-- Markdown, macOS's textutil into text when pandoc is missing; the rest is plain Lua.
 --
 -- Nothing is kept between sessions: each list asks himalaya again (R), and an action reloads the list it came
 -- from. Writing is a buffer of headers and a body; :w asks whether to send it or save it to the drafts, and
@@ -330,9 +331,18 @@ local function close_reader(list)
   if state then state.reader = nil end
 end
 
--- html_text(html): an HTML body as plain text, through macOS's textutil (which loads nothing from the web:
--- -noload); without it, the tags removed
+-- the pandoc filter that flattens a mail's layout tables and drops its pictures and hidden text
+local html_filter = vim.fn.fnamemodify(vim.uv.fs_realpath(vim.fn.stdpath('config')) or '', ':h') .. '/himalaya/html.lua'
+
+-- html_text(html): an HTML body as Markdown, through pandoc and html_filter (headings, bold, links, lists and
+-- quotes kept, layout tables and pictures gone); without pandoc, as plain text through macOS's textutil (which
+-- loads nothing from the web: -noload); without either, the tags removed. Nothing is fetched from the web.
 local function html_text(html)
+  if vim.fn.executable('pandoc') == 1 then
+    local res = vim.system({ 'pandoc', '-f', 'html', '-t', 'gfm-raw_html', '--wrap=none', '-L', html_filter },
+      { stdin = html, text = true }):wait()
+    if res.code == 0 then return res.stdout end
+  end
   if vim.fn.executable('textutil') == 1 then
     local res = vim.system({ 'textutil', '-convert', 'txt', '-stdin', '-stdout', '-format', 'html', '-noload',
       '-inputencoding', 'UTF-8' }, { stdin = html, text = true }):wait()
@@ -345,8 +355,10 @@ local function html_text(html)
 end
 
 -- read([env, list]): the message on the cursor's line (or env of list) in the reader below the list, marked as
--- read. The reader shows its headers, its text (an HTML-only message as text) and its attachments. In the
--- drafts, the message opens for writing instead (edit).
+-- read. The reader shows its headers, its body and its attachments, as Markdown with the markup hidden (bold,
+-- links as their text: gx opens the one under the cursor): the HTML part when there is one, since a mail's
+-- plain-text part is often an afterthought, else the plain text. In the drafts, the message opens for writing
+-- instead (edit).
 function M.read(env, list)
   if not list then
     local ctx = context()
@@ -361,7 +373,8 @@ function M.read(env, list)
     local lines = { 'From: ' .. addresses(h.from), 'To: ' .. addresses(h.to) }
     if h.cc and #h.cc > 0 then table.insert(lines, 'Cc: ' .. addresses(h.cc)) end
     vim.list_extend(lines, { 'Date: ' .. when(h.date, true), 'Subject: ' .. (h.subject or ''), '' })
-    local body = msg.text or (msg.html and html_text(msg.html)) or ''
+    local head_lines = #lines
+    local body = (msg.html and html_text(msg.html)) or msg.text or ''
     vim.list_extend(lines, vim.split((body:gsub('\r\n', '\n'):gsub('\n+$', '')), '\n', { plain = true }))
     local files = vim.tbl_filter(function(p) return p.role == 'attachment' end, msg.parts or {})
     if #files > 0 then
@@ -385,10 +398,15 @@ function M.read(env, list)
     -- a reader shown before is readonly: writing the next message into it would warn (W10)
     vim.bo[reader].readonly, vim.bo[reader].modifiable = false, true
     vim.api.nvim_buf_set_lines(reader, 0, -1, false, lines)
-    -- before nomodifiable: nvim's mail ftplugin sets options that count as changes
-    vim.bo[reader].filetype = 'mail'
+    -- before nomodifiable: an ftplugin may set options that count as changes
+    vim.bo[reader].filetype = 'markdown'
     vim.bo[reader].modifiable, vim.bo[reader].modified = false, false
     vim.bo[reader].readonly = true
+    vim.api.nvim_buf_clear_namespace(reader, ns, 0, -1)
+    for i = 1, head_lines do
+      local name = lines[i]:match('^[%w-]+:')
+      if name then vim.api.nvim_buf_set_extmark(reader, ns, i - 1, 0, { end_col = #name, hl_group = 'MailHeader' }) end
+    end
 
     local win = vim.fn.win_findbuf(reader)[1]
     if not win then
@@ -401,6 +419,11 @@ function M.read(env, list)
       if list_win then vim.api.nvim_set_current_win(list_win) end
     end
     vim.wo[win].wrap, vim.wo[win].linebreak = true, true
+    vim.wo[win].conceallevel, vim.wo[win].concealcursor = 2, 'nc'
+    -- pandoc writes punctuation that would be markup as \*, \[: shown without the backslash, still not markup
+    if not vim.w[win].mail_escapes then
+      vim.w[win].mail_escapes = vim.fn.matchadd('Conceal', [=[\\\ze[[:punct:]]]=], 10, -1, { window = win, conceal = '' })
+    end
     vim.api.nvim_win_set_cursor(win, { 1, 0 })
     -- read on the server now: show it so in the list without asking again
     if not has_flag(env, 'seen') then
@@ -652,7 +675,7 @@ function M.edit(list, env)
       for _, file in ipairs(#files > 0 and files or { '' }) do table.insert(lines, 'Attach: ' .. file) end
       table.insert(lines, '')
       local start = #lines + 1
-      local body = msg.text or (msg.html and html_text(msg.html)) or ''
+      local body = (msg.html and html_text(msg.html)) or msg.text or ''
       vim.list_extend(lines, vim.split((body:gsub('\r\n', '\n'):gsub('\n+$', '')), '\n', { plain = true }))
       open_write(lines, { kind = 'draft', account = account, mailbox = mailbox, id = env.id, list = list,
         thread = { reply = h.inReplyTo or {}, refs = h.references or {} } }, 'belowright split', { math.min(start, #lines), 0 })

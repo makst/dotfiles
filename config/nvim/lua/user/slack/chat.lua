@@ -90,21 +90,51 @@ local function when(ts, full)
   return os.date(os.date('%Y-%m-%d', t) == os.date('%Y-%m-%d') and '%H:%M' or '%Y-%m-%d', t)
 end
 
--- text(ws, msg): a message's text as you'd read it: Slack's <@U…>, <#C…|name>, <!here> and <url|label> markup
--- as @name, #name, @here and "label (url)", its entities decoded, and its files and attachments named after it
-local function text(ws, msg)
+-- markdown(t): Slack's mrkdwn as Markdown, so the reader shows it as Markdown with the markup hidden: *bold*,
+-- _italic_ and ~struck~ become **bold**, *italic* and ~~struck~~, a ```block``` gets fences on lines of its own;
+-- code (between backticks) is left as it is
+local function markdown(t)
+  local out, i = {}, 1
+  local function prose(s)
+    s = ('\n' .. s):gsub('([%s%(%[\"\'])%*([^%*\n]-[^%s%*\n])%*', '%1**%2**')
+        :gsub('([%s%(%[\"\'])_([^_\n]-[^%s_\n])_', '%1*%2*')
+        :gsub('([%s%(%[\"\'])~([^~\n]-[^%s~\n])~', '%1~~%2~~')
+    s = s:gsub('\n(>[^\n]*)\n([^>\n])', '\n%1\n\n%2')  -- a quote ends where its > lines do
+    return s:sub(2)
+  end
+  while i <= #t do
+    local s, e, code = t:find('```(.-)```', i)
+    local chunk = t:sub(i, (s or #t + 1) - 1)
+    local parts = vim.split(chunk, '`', { plain = true })
+    for k = 1, #parts, 2 do parts[k] = prose(parts[k]) end
+    table.insert(out, table.concat(parts, '`'))
+    if not s then break end
+    table.insert(out, '\n```\n' .. code:gsub('^\n', ''):gsub('\n$', '') .. '\n```\n')
+    i = e + 1
+  end
+  return (table.concat(out):gsub('[ \t]+\n', '\n'):gsub('\n```\n[ \t]+', '\n```\n'):gsub('^\n', '')
+    :gsub('\n\n\n+', '\n\n'))
+end
+
+-- text(ws, msg[, plain]): a message's text as you'd read it, as Markdown: Slack's <@U…>, <#C…|name>, <!here>
+-- and <url|label> markup as @name, #name, @here and [label](url), its entities decoded, its mrkdwn as Markdown
+-- (markdown), and its files and attachments named after it. plain (a list's line): links as their label, the
+-- mrkdwn left as Slack wrote it.
+local function text(ws, msg, plain)
   local t = (msg.text or ''):gsub('<@([%w]+)|?([^>]*)>', function(id, name)
     return '@' .. (name ~= '' and name or who(ws, id))
   end):gsub('<#[%w]+|([^>]*)>', '#%1'):gsub('<#([%w]+)>', '#%1')
       :gsub('<!subteam%^[%w]+|?([^>]*)>', '%1'):gsub('<!([%w]+)|?[^>]*>', '@%1')
       :gsub('<([^|>]+)|([^>]+)>', function(url, label)
-        return url:gsub('^mailto:', '') == label and label or label .. ' (' .. url .. ')'
+        if plain or url:gsub('^mailto:', '') == label then return label end
+        return '[' .. label .. '](' .. url .. ')'
       end):gsub('<([^>]+)>', '%1')
       :gsub('&lt;', '<'):gsub('&gt;', '>'):gsub('&amp;', '&')
+  if not plain then t = markdown(t) end
   for _, f in ipairs(msg.files or {}) do t = t .. '\n[file] ' .. (f.name or f.title or f.id or '') end
   for _, a in ipairs(msg.attachments or {}) do
     local a_text = a.fallback or a.text or a.title
-    if a_text and a_text ~= '' then t = t .. '\n> ' .. a_text:gsub('\n', '\n> ') end
+    if a_text and a_text ~= '' then t = t .. '\n\n> ' .. (plain and a_text or markdown(a_text)):gsub('\n', '\n> ') end
   end
   return t
 end
@@ -138,7 +168,7 @@ local function render(buf)
     local c2 = #head
     head = head .. fit(who(state.ws, row.user, row.username), 18)
     table.insert(cols, { c1, c2, #head })
-    table.insert(lines, head .. '  ' .. (text(state.ws, row):match('^[^\n]*') or ''))
+    table.insert(lines, head .. '  ' .. (text(state.ws, row, true):match('^[^\n]*') or ''))
   end
   if #lines == 0 then
     lines = { ({ unread = 'All caught up', saved = 'Nothing saved for later', search = 'Nothing matches ' ..
@@ -373,6 +403,7 @@ function M.read(row, list)
       pcall(vim.api.nvim_buf_set_name, reader, 'slack://' .. state.ws .. '/' .. row.channel .. '/' .. row.ts)
       vim.bo[reader].readonly, vim.bo[reader].modifiable = false, true
       vim.api.nvim_buf_set_lines(reader, 0, -1, false, lines)
+      vim.bo[reader].filetype = 'markdown'
       vim.bo[reader].modifiable, vim.bo[reader].modified, vim.bo[reader].readonly = false, false, true
       vim.api.nvim_buf_clear_namespace(reader, ns, 0, -1)
       vim.api.nvim_buf_set_extmark(reader, ns, 0, 0, { end_col = #lines[1], hl_group = 'SlackChannel' })
@@ -391,6 +422,7 @@ function M.read(row, list)
         if list_win then vim.api.nvim_set_current_win(list_win) end
       end
       vim.wo[win].wrap, vim.wo[win].linebreak = true, true
+      vim.wo[win].conceallevel, vim.wo[win].concealcursor = 2, 'nc'
       vim.api.nvim_win_set_cursor(win, { 1, 0 })
     end)
 end

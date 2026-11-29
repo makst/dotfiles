@@ -20,6 +20,11 @@ What it is
   thread's headers, the answered flag and a forward's attachments. It goes out from the account of the list
   you started it in; `,@` outside a list asks which account. Gmail files the sent copy itself, for Posteo
   himalaya saves it to Sent.
+- **A message reads as Markdown.** The reader shows a mail's HTML (or its plain text, when it has no HTML)
+  as Markdown with the markup hidden: headings, bold, lists and quotes stay, a link shows its text and `gx`
+  opens it. pandoc does the turning, with `config/himalaya/html.lua`: a newsletter's layout tables become
+  plain paragraphs, pictures their alt text, and tracking pixels and hidden preview lines go. Nothing is
+  loaded from the web; `go` opens the original in the browser.
 - **Two config files, merged.** `config/himalaya/config.toml` holds what every Mac shares about each account
   (Gmail's archive, Posteo's sent copy, page size); this Mac's accounts, their addresses and logins and
   which is the default, are in `~/.config/dotfiles/himalaya.toml`, out of the repo. The passwords are in the
@@ -125,6 +130,7 @@ Config
 | `himalaya` formula | `Brewfile` | the CLI |
 | shared settings | `config/himalaya/config.toml`, linked as `~/.config/himalaya/config.toml` | per account: Gmail's archive (`[Gmail]/All Mail`; its sent, drafts and trash are found by the roles Gmail gives them, in any language); Posteo's sent copy and `Archive`; 50 messages a page, attachments to `~/Downloads` |
 | this Mac's accounts | `~/.config/dotfiles/himalaya.toml` (from `config/machine/himalaya.toml`), linked as `~/.himalayarc` | which accounts, the default, addresses, name, IMAP and SMTP servers and logins; the passwords come from the Keychain (`security find-generic-password -s himalaya-<account> -w`) |
+| `pandoc` formula, the HTML filter | `Brewfile`, `config/himalaya/html.lua` | an HTML body as Markdown for the reader: layout tables flattened, pictures as their alt text, hidden text and spacers gone; without pandoc the reader falls back to macOS's `textutil` (text, no links) |
 | `setup_himalaya`, `inbox` | `zsh/functions/himalaya.zsh` | the links; `nvim +Mail` |
 | nvim's mail | `config/nvim/lua/user/himalaya/` | `mail.lua` the lists, reader and writing; `keymaps.lua` the keys; `config.lua` `:Mail` and the colours |
 | this Mac's views | `~/.config/dotfiles/himalaya-views.lua` (from `config/machine/himalaya-views.lua`) | the saved views, one `{ name, account, mailbox, search }` per line, read by nvim's mail each time and added to by `gS`; a view of an account this Mac doesn't have is left out |
@@ -140,7 +146,9 @@ To look out for
   doesn't matter. The archive alias names `[Gmail]/All Mail` as English Gmail (British too) calls it; in
   another language, set `mailbox.alias.archive` again in `~/.config/dotfiles/himalaya.toml` (`himalaya -a
   gmail mailbox list` shows the name).
-- An HTML-only message is shown as text, through macOS's `textutil`; `go` opens the original in the browser.
+- The HTML part is shown even when a message has a plain-text one, since a newsletter's text part is often a
+  wall of links. A mail laid out in columns reads top to bottom, column after column, and a table of figures
+  loses its grid: `go` opens the original in the browser.
 - A list doesn't update by itself: `R` asks again.
 - Posteo: if `e` says the mailbox `Archive` doesn't exist, make it (step 6 of "Once per Mac"). If Sent,
   Drafts or Trash isn't found, `himalaya -a posteo mailbox list` shows the names to set as `mailbox.alias.*`.

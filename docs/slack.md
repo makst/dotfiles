@@ -17,6 +17,8 @@ What it is
 - **nvim is where you read and write.** `slack` in the shell, `:Slack` or `;#` opens a list in a tab of its
   own: what's unread, a channel, a search or the messages saved for later (Later), one message per line. Enter
   opens the message's thread in the reader below it; `r` answers in the thread, `c` writes in the channel.
+  The thread reads as Markdown: Slack's `*bold*`, `_italic_`, `~struck~`, code and quotes are shown as such
+  with the markup hidden, a link shows its label and `gx` opens it.
   `config/nvim/lua/user/slack` is a thin layer: every list and action is a `slackcli --json` command, so nvim
   shows what Slack has and nothing is stored in between.
 - **The keys are mail's.** The same action has the same key as in [himalaya](himalaya.md#keys): `e` done, `s`

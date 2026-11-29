@@ -9,6 +9,7 @@ local function colours()
   vim.api.nvim_set_hl(0, 'MailMarks', { link = 'DiagnosticWarn', default = true })
   vim.api.nvim_set_hl(0, 'MailDate', { link = 'Comment', default = true })
   vim.api.nvim_set_hl(0, 'MailFrom', { link = 'Identifier', default = true })
+  vim.api.nvim_set_hl(0, 'MailHeader', { link = 'Keyword', default = true })
 end
 colours()
 -- a colour scheme clears the groups it doesn't set
