@@ -1,6 +1,6 @@
 -- The colours of mail's and Slack's messages (user/messages/look): six hues for the initials and the names, a quiet
--- colour for what rarely needs you (bots, dates, day lines), the current-message bar, the status line and the
--- winbar of the focused window, and the sidebar's (user/messages/sidebar): section headers, unread entries, the
+-- colour for what rarely needs you (bots, times), day lines in bold with a faint rule, the current-message bar,
+-- the status line and the winbar of the focused window, and the sidebar's (user/messages/sidebar): section headers, unread entries, the
 -- current entry and the counts. Each is made from the theme's own groups when a colour scheme loads (never a colour
 -- of its own), so they follow the base16 theme. One rule keeps it calm: a filled block means "here, now" (the
 -- focused winbar, the mode); counts and initials are coloured text, and a colour of its own is kept for mentions.
@@ -21,7 +21,9 @@ local function colours()
   local quiet = { fg = comment.fg, ctermfg = comment.ctermfg }
   set('MessagesQuiet', quiet)
   set('MessagesBar', { link = 'DiagnosticOk' })
-  set('MessagesDay', quiet)
+  -- a day line in the text colour and bold, so the days stand out of the quiet rows; its rule quiet
+  set('MessagesDay', { fg = normal.fg, ctermfg = normal.ctermfg, bold = true })
+  set('MessagesDayRule', quiet)
   -- the focused window's bar in the accent, the other one dim
   set('MessagesWinBar', { fg = normal.bg, ctermfg = normal.ctermbg or 0, bg = accent.fg, ctermbg = accent.ctermfg, bold = true })
   set('MessagesWinBarNC', { link = 'Comment' })

@@ -15,8 +15,8 @@ What it is
   `r`, `a` or `f` open a buffer to write the reply in. `config/nvim/lua/user/himalaya` is a thin layer: every
   list, message and action is a `himalaya --json` command, so nvim shows whatever the CLI sees and keeps no
   copy of its own. A row shows the time, the sender and the subject. Each sender has two initials in a colour
-  picked from the name, the name in the same colour, and each day a dim line above its first message
-  (`Today`, `Yesterday`, then `24 Nov`).
+  picked from the name, the name in the same colour, and each day a bold line with a dim rule above its first
+  message, after a blank line (`Today`, `Yesterday`, then `Thu 27 Nov`).
   The message under the cursor has a green bar in the sign column, the status line shows the mode, the
   mailbox and `● ok`, `refreshing…` or himalaya's last error, and the focused window's bar is in the accent,
   the other one dim. The reader opens with the headers as a block: the subject in bold, the sender with its

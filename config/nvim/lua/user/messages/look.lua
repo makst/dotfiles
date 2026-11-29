@@ -8,17 +8,18 @@
 --   look.initials(name)  "AL" for "Ada Lindqvist", "ada.lindqvist@example.com" and "Ada"'s first two letters
 --   look.name(buf, ns, line, col, name, name_end[, quiet])
 --                        the name from col to name_end (columns of the 0-based line) in its hue, without initials
---   look.day(t)          the day of the unix time t as a list writes it: Today, Yesterday, 24 Nov (with the year
---                        when it isn't this one)
+--   look.day(t)          the day of the unix time t as a list writes it: Today, Yesterday, Thu 27 Nov (with the
+--                        year when it isn't this one)
 --   look.hue(name)       1 to 6, the same one for the same name everywhere (MessagesAvatar<n>, MessagesName<n>)
 --   look.avatar(buf, ns, line, col, name[, name_end[, quiet]])
 --                        the initials before col of the 0-based line, drawn inline in the name's hue (coloured
 --                        text, no block); name_end (a column) also colours the name from col to there in that
 --                        hue; quiet: both in MessagesQuiet instead (a bot, which rarely needs you)
 --   look.days(buf, ns, stamps[, opts])
---                        a quiet line "Today", "Yesterday" or "24 Nov" above the first line of
---                        each day, stamps[line] (1-based) being the unix time of the message on that line; the
---                        buffer's lines stay as they are. opts.spans: only when the stamps cover several days
+--                        a bold line "Today", "Yesterday" or "Thu 27 Nov" with a rule to the window's edge
+--                        above the first line of each day, and a blank line above it but the first,
+--                        stamps[line] (1-based) being the unix time of the message on that line; the buffer's
+--                        lines stay as they are. opts.spans: only when the stamps cover several days
 --   look.window(win, kind, info)
 --                        makes the window one of messages: kind 'list' or 'reader'; its status line (lualine's
 --                        sections for the filetypes slack, himalaya, markdown.slack and markdown.himalaya, set
@@ -71,13 +72,13 @@ function M.avatar(buf, ns, line, col, name, name_end, quiet)
   M.name(buf, ns, line, col, name, name_end, quiet)
 end
 
--- day(t): Today, Yesterday, else the day (24 Nov, with the year when it isn't this one)
+-- day(t): Today, Yesterday, else the weekday and day (Thu 27 Nov, with the year when it isn't this one)
 function M.day(t)
   local day, today = os.date('%Y-%m-%d', t), os.time()
   if day == os.date('%Y-%m-%d', today) then return 'Today' end
   if day == os.date('%Y-%m-%d', today - 86400) then return 'Yesterday' end
   local same_year = os.date('%Y', t) == os.date('%Y', today)
-  return tonumber(os.date('%d', t)) .. os.date(same_year and ' %b' or ' %b %Y', t)
+  return os.date('%a ', t) .. tonumber(os.date('%d', t)) .. os.date(same_year and ' %b' or ' %b %Y', t)
 end
 
 function M.days(buf, ns, stamps, opts)
@@ -90,9 +91,12 @@ function M.days(buf, ns, stamps, opts)
     last = day
   end
   if opts and opts.spans and #days <= 1 then return end
-  for _, l in ipairs(days) do
-    vim.api.nvim_buf_set_extmark(buf, ns, l - 1, 0, { virt_lines = { { { M.day(stamps[l]), 'MessagesDay' } } },
-      virt_lines_above = true, strict = false })
+  -- the rule runs past any window's edge; a virtual line is cut there
+  local rule = ' ' .. string.rep('─', 400)
+  for i, l in ipairs(days) do
+    local lines = { { { M.day(stamps[l]), 'MessagesDay' }, { rule, 'MessagesDayRule' } } }
+    if i > 1 then table.insert(lines, 1, { { '' } }) end
+    vim.api.nvim_buf_set_extmark(buf, ns, l - 1, 0, { virt_lines = lines, virt_lines_above = true, strict = false })
   end
 end
 

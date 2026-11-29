@@ -319,7 +319,8 @@ local function render(buf)
     local day = t and os.date('%Y-%m-%d', t)
     local date = (dated and t and day ~= last_day) and look.day(t) or ''
     last_day = day
-    local head = dated and string.format('%9s %5s  ', date, when(row.ts)) or string.format('%5s  ', when(row.ts))
+    -- the time ends at column 9 as in mail's list (its marks take the first 4); in a dated list the day goes there
+    local head = dated and string.format('%10s %5s  ', date, when(row.ts)) or string.format('    %5s  ', when(row.ts))
     local c1 = #head
     if wide then head = head .. fit(row.cname, 16) .. '  ' end
     local c2 = #head
