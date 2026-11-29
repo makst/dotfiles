@@ -29,6 +29,10 @@ What it is
   message under the cursor has a green bar in the sign column (all its lines, in the reader), the status line
   shows the mode, the list's name and `● ok`, `refreshing…` or the last error, and the
   focused window's bar is in the accent, the other one dim.
+  A sidebar on the left of the tab lists this Mac's views and the channels and DMs that have unread messages,
+  each with a badge (the number of unread messages, `3+` when more are unread than were read, `•` when
+  Slack only says there are some, `@1` for mentions of you); a section folds with `za`, and the entry of the
+  list on the right has the green bar. `,e` shows and hides it.
   `config/nvim/lua/user/slack` is a thin layer: every list and action is a `slackcli --json` command, so nvim
   shows what Slack has; only the conversations `;#` lists are kept, as listing them takes minutes.
 - **The keys are mail's.** The same action has the same key as in [himalaya](himalaya.md#keys): `e` done, `s`
@@ -55,7 +59,10 @@ Going through what's unread
 ---
 1. `slack` in the shell, `:Slack` in nvim, or `;#` and `★ <workspace>  unread`: the unread messages, the
    newest first, as every list here is (mail's too).
-2. Enter on the first one: its thread opens below. Then one key per message: `e` done, `r` and `:w` `s` to
+2. The sidebar says where to look first: the views with how many unread conversations each would list, then
+   the unread channels and DMs. `C-w h` goes into it, Enter on one opens it as the list on the right (the
+   list takes the focus), `R` reads the counts again, `,e` hides it.
+   Enter on the first message: its thread opens below. Then one key per message: `e` done, `r` and `:w` `s` to
    answer in the thread, `s` to do later, `+` to react (`-` takes it back), `]]` to skip it. `e` and `s`
    open the next one.
 3. `e` is done with the whole conversation: it's marked read and all its messages leave the list, the older
@@ -142,6 +149,7 @@ In a list and in the reader (`;?` lists them):
 | `gS` | save the list as a view, for `;#`, `:Slack` and `slack` |
 | `go` | open the message in Slack (the app, else the browser) |
 | `R` | read the list again |
+| `,e` | show / hide the sidebar (and move into it when showing) |
 | `q` | close the reader, or the list and its tab |
 
 In the reader, `r`, `s`, `+`, `-` and `go` act on the message under the cursor, which may be a reply; `e` and `U`
@@ -171,7 +179,8 @@ Config
 | the logins | the macOS Keychain (service `slackcli`) with `--secret-backend keychain`, else `~/.config/slackcli/workspaces.json` | each workspace's session and which is the default, written by `slackcli auth`; not in the repo, and nothing to link |
 | `slack` | `zsh/functions/slack.zsh` | `nvim +Slack` |
 | nvim's Slack | `config/nvim/lua/user/slack/` | `chat.lua` the lists, reader and writing; `emoji.lua` Slack's emoji by name, generated from iamcal/emoji-data (its top comment has the command); `keymaps.lua` the keys; `config.lua` `:Slack` and the colours (`SlackReaction`, `SlackReactionMine` for the chips, the rest links to the theme's groups) |
-| how messages look | `config/nvim/lua/user/messages/` | shared with mail: `look.lua` the avatars, day lines, current-message bar, status line (a lualine extension, listed in `lualine.lua`) and winbar focus; `config.lua` the colours `MessagesAvatar1`–`6` and `MessagesName1`–`6` (made from the theme's red, yellow, green, cyan, blue and magenta), `MessagesBar`, `MessagesDay`, `MessagesWinBar`, `MessagesStatus*` |
+| how messages look | `config/nvim/lua/user/messages/` | shared with mail: `look.lua` the avatars, day lines, current-message bar, status line (a lualine extension, listed in `lualine.lua`) and winbar focus; `config.lua` the colours `MessagesAvatar1`–`6` and `MessagesName1`–`6` (made from the theme's red, yellow, green, cyan, blue and magenta), `MessagesBar`, `MessagesDay`, `MessagesWinBar`, `MessagesStatus*`, `MessagesSide*` and `MessagesBadge*` for the sidebar |
+| the sidebar | `config/nvim/lua/user/messages/sidebar.lua`, `keymaps.lua` | the window on the left (30 columns, manual folds) and its keys, shared with mail; Slack's part is at the end of `chat.lua`'s lists: which views and conversations, and the counts |
 
 To look out for
 ---
@@ -191,6 +200,9 @@ To look out for
   thread read), so it's back after `R`.
 - The mentions view lists a conversation that mentions you with all its unread messages, not only the ones
   with the mention.
+- The sidebar's counts are as old as the last unread list or the last 5-minute ask; only the conversations an
+  unread list read (the first 15) have a number, the others a `•`. `e` takes a conversation off the sidebar
+  at once.
 - A list updates by itself only while it's on screen, every 5 minutes; `R` asks at once. `;#`'s
   conversations are kept a day: a channel you joined or a DM started since shows after the next listing (or
   after deleting the cache file).
@@ -210,6 +222,13 @@ Decisions
   [himalaya](himalaya.md), so going through Slack is going through mail and nothing new is learnt. A message
   is a line, as in mail, rather than a chat window: the job is catching up and answering, not chatting live,
   which the Slack app does better.
+- **A sidebar for what's unread, `;#` for any conversation**: a terminal Slack client has a column of
+  conversations; here it holds the views and only the channels and DMs with unread messages, since `;#` lists
+  every one you're in (900 DMs in a big workspace). Picking one by name stays `;#`'s job, in the picker every
+  list here uses ([design](design.md#one-tool-per-job)). The counts are the last answer of any unread list,
+  so the sidebar asks Slack for nothing while one is on screen; a channel's or a search's tab asks once, for
+  the names and counts without the messages, and again every 5 minutes and on `R`. A view's badge counts
+  conversations (what its list would hold), a conversation's counts messages.
 - **Views per Mac, as mail's**: a work Mac and a home Mac want different views, and a view of one workspace
   would name it, which the repo can't; so the views are a file in `~/.config/dotfiles` next to mail's, and the
   repo only has the starting set, every view of every workspace (`'*'`).

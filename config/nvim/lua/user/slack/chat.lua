@@ -7,6 +7,10 @@
 -- and user/slack/config (:Slack). Relies on `slackcli` on PATH and the JSON its commands print (each command's
 -- --help, "Notes", gives the shape); the rest is plain Lua.
 --
+-- A sidebar on the left of the tab (user/messages/sidebar) lists this Mac's views and the conversations with
+-- unread messages; its counts are the last answer of any unread list (summary), asked in a call of its own
+-- (conversations unread, without --messages) only when no list has brought one.
+--
 -- Nothing is kept between sessions but the conversations ;# lists (pick): a list asks slackcli again (R).
 -- Opening a message doesn't mark it read, because Slack keeps one read cursor per channel, so marking one would
 -- mark every message before it: `e` (done) moves the cursor up to the message on purpose. An action on the
@@ -328,6 +332,45 @@ end
 -- so a list opened again shows it at once while slackcli is asked again, which takes up to a minute
 local results = {}
 
+-- summary[ws] = { at, convs, threads, asking, failed }: what's unread in the workspace as the last unread answer
+-- listed it, for the sidebar: convs[id] = { id, name, dm, mentions, count, more, unread }. count is the number
+-- of unread messages the answer carries (an app token's unread_count, else the messages read: `more` says there
+-- are more), nil when the conversation was only listed. threads is the answer's { has_unreads, mention_count }.
+local summary = {}
+
+-- sidebar: the sidebar's provider (user/messages/sidebar), made below, once views and open_source exist
+local sidebar = {}
+
+-- absorb(ws, data, partial): takes an unread answer into summary. An answer of every type replaces it; one of
+-- some types (partial) only adds and updates, as it can't tell what the others' state is.
+local function absorb(ws, data, partial)
+  local s = summary[ws] or { convs = {} }
+  summary[ws] = s
+  if not partial then s.convs = {} end
+  for _, c in ipairs(data.unread_channels or {}) do
+    local mentions = c.mention_count or 0
+    local n = c.unread_count or (c.messages and #c.messages) or nil
+    if c.has_unreads ~= false or mentions > 0 or (n or 0) > 0 then
+      s.convs[c.id] = { id = c.id, name = conversation_name(ws, c), dm = (c.is_im or c.is_mpim or
+        (c.name or ''):match('^mpdm%-')) and true or false, mentions = mentions, count = n, more = c.has_more,
+        unread = true }
+    end
+  end
+  if data.threads then s.threads = data.threads end
+  if not partial then s.at = os.time() end
+  s.failed = nil
+  sidebar.refresh()
+end
+
+-- forget(ws, channel): a conversation marked read leaves the summary, so the sidebar needn't ask again
+local function forget(ws, channel)
+  local s = summary[ws]
+  if s and s.convs[channel] then
+    s.convs[channel] = nil
+    sidebar.refresh()
+  end
+end
+
 local function result_key(state)
   if (state.page or 1) > 1 or #state.latest > 0 then return nil end
   return state.ws .. '\0' .. state.kind .. '\0' .. tostring(state.key)
@@ -367,6 +410,7 @@ function M.reload(buf, on_done, quiet)
     local key = result_key(state)
     if key then results[key] = { rows = rows, more = more } end
     render(buf)
+    sidebar.refresh()
     for w, id in pairs(at) do
       for i, row in ipairs(rows) do
         if row.channel .. '/' .. row.ts == id then vim.api.nvim_win_set_cursor(w, { i, 0 }) end
@@ -381,6 +425,7 @@ function M.reload(buf, on_done, quiet)
     local args = { 'conversations', 'unread', '--messages', '--max-conversations', tostring(src.max), '--limit', '50' }
     if src.types then vim.list_extend(args, { '--types', src.types }) end
     run(ws, args, function(data)
+      absorb(ws, data, src.types ~= nil)
       local rows, more = {}, 0
       for _, c in ipairs(data.unread_channels or {}) do
         if src.keep and not src.keep(c) then -- not this list's
@@ -396,6 +441,7 @@ function M.reload(buf, on_done, quiet)
     -- the threads come with any unread call; one group DM is the least it reads besides
     run(ws, { 'conversations', 'unread', '--messages', '--types', 'groups', '--max-conversations', '1', '--limit', '1' },
       function(data)
+        absorb(ws, data, true)
         local rows = {}
         for _, t in ipairs((data.threads or {}).items or {}) do
           if t.root then table.insert(rows, row_of(t.root, t.channel_id, channel_name(ws, t.channel_id))) end
@@ -452,6 +498,7 @@ local function start_refresher()
         M.reload(buf, nil, true)
       end
     end
+    sidebar.tick()
   end))
 end
 
@@ -521,6 +568,7 @@ function M.open(ws, kind, arg, title)
   end
   vim.wo.cursorline, vim.wo.wrap, vim.wo.number, vim.wo.relativenumber = true, false, false, false
   start_refresher()
+  sidebar.show()
   M.reload(buf)
 end
 
@@ -575,6 +623,175 @@ function M.command(args)
     open_source(ws, rest)
   end)
 end
+
+-- The sidebar's provider (user/messages/sidebar). Its entries are this Mac's views, each with the number of
+-- unread conversations it would list where the summary says (unread, channels, dms, mentions, a channel's own),
+-- and the unread channels and DMs, each with its count (@n: mentions of you). Nothing here asks Slack for a
+-- list: the counts are the last unread answer, any list's (absorb), and when none has come (the list is a
+-- channel, a search) one cheap call without the messages asks for it, again every 5 minutes (tick) and on R.
+
+-- tab_list(): the list shown in this tab: its buffer, state and window
+local function tab_list()
+  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    local buf = vim.api.nvim_win_get_buf(w)
+    if lists[buf] then return buf, lists[buf], w end
+  end
+end
+
+-- target(source): the kind and key open makes the list of a source with, to tell which view is the one shown
+local function target(source)
+  source = vim.trim(source or '')
+  if source == '' then source = 'unread' end
+  if sources[source] then return source, source end
+  if source:match('^#[^%s]+$') or source:match('^[CDG][A-Z0-9]+$') then return 'channel', source end
+  return 'search', source
+end
+
+-- asking[ws] is true while the counts are asked
+local asking = {}
+
+-- ask_counts(ws): conversations unread without the messages, taken into the summary
+local function ask_counts(ws)
+  if asking[ws] then return end
+  asking[ws] = true
+  run(ws, { 'conversations', 'unread', '--fields', 'id,name,user,mention_count,has_unreads,unread_count,is_im,is_mpim' },
+    function(data)
+      asking[ws] = nil
+      absorb(ws, data)
+    end, { quiet = true, on_fail = function()
+      asking[ws] = nil
+      summary[ws] = summary[ws] or { convs = {} }
+      summary[ws].failed = true
+      sidebar.refresh()
+    end })
+end
+
+-- whole(state): true for a list whose answer is every unread conversation (it fills the summary by itself)
+local function whole(state)
+  local src = sources[state.kind]
+  return src and src.unread and not src.types
+end
+
+-- ask_missing(): the counts of each workspace nothing has brought yet, unless the list on the right will
+local function ask_missing()
+  local _, cur = tab_list()
+  for _, ws in ipairs(ws_names or (cur and { cur.ws }) or {}) do
+    if not (summary[ws] and summary[ws].at) and not (cur and cur.ws == ws and whole(cur)) then ask_counts(ws) end
+  end
+end
+
+function sidebar.refresh() require('user.messages.sidebar').refresh('slack') end
+
+-- show([toggle]): the sidebar in this tab, shown when the tab opens a list; ,e toggles it
+function sidebar.show(toggle)
+  local bars = require('user.messages.sidebar')
+  if toggle then bars.toggle('slack', sidebar) else bars.show('slack', sidebar) end
+  if bars.shown('slack') then ask_missing() end
+end
+
+-- tick(): with the sidebar open, the counts again when 5 minutes old, unless an unread list is asking
+function sidebar.tick()
+  if not require('user.messages.sidebar').shown('slack') then return end
+  for _, ws in ipairs(ws_names or {}) do
+    local busy = false
+    for _, st in pairs(lists) do busy = busy or (st.ws == ws and st.loading and sources[st.kind] and sources[st.kind].unread) end
+    if not busy and os.time() - ((summary[ws] or {}).at or 0) >= refresh_every then ask_counts(ws) end
+  end
+end
+
+function sidebar.title()
+  local _, cur = tab_list()
+  return 'Slack' .. (cur and #(ws_names or {}) < 2 and (': ' .. cur.ws) or '')
+end
+
+-- badge(c): a conversation's count as the sidebar writes it: 3, 3+ (more unread than read), • (unread, count
+-- not known), with @n for mentions
+local function badge(c)
+  local text = c.count and (c.count .. (c.more and '+' or '')) or nil
+  if c.mentions > 0 then text = (text and (text .. ' ') or '') .. '@' .. c.mentions end
+  return text or '•'
+end
+
+-- view_badge(s, kind, key): the unread count of a view, from the summary s: the conversations it would list;
+-- nil where it isn't known (a search, saved) or is none
+local function view_badge(s, kind, key)
+  if not s or not s.at then return nil end
+  if kind == 'threads' then
+    local t = s.threads or {}
+    if (t.mention_count or 0) > 0 then return '@' .. t.mention_count, true end
+    return t.has_unreads and '•' or nil
+  end
+  local n, mentions = 0, false
+  for _, c in pairs(s.convs) do
+    if kind == 'unread' or (kind == 'dms' and c.dm) or (kind == 'channels' and not c.dm) or
+        (kind == 'mentions' and c.mentions > 0) or (kind == 'channel' and (c.id == key or c.name == key)) then
+      n = n + 1
+      mentions = mentions or c.mentions > 0
+    end
+  end
+  if n == 0 then return nil end
+  return tostring(n), kind == 'mentions'
+end
+
+function sidebar.sections()
+  local _, cur = tab_list()
+  local found = ws_names or (cur and { cur.ws }) or {}
+  local out = {}
+  for _, ws in ipairs(found) do
+    local s = summary[ws]
+    local function name(n) return #found > 1 and (ws .. ': ' .. n) or n end
+    local entries = {}
+    for _, v in ipairs(views({ ws })) do
+      local kind, key = target(v.source)
+      local text, mentions = view_badge(s, kind, key)
+      table.insert(entries, { id = 'view\0' .. ws .. '\0' .. v.name, text = v.name, badge = text, mentions = mentions,
+        unread = text ~= nil, open = function() open_source(ws, v.source, v.name) end,
+        current = cur ~= nil and cur.ws == ws and cur.kind == kind and cur.key == key and
+            (cur.title == nil or cur.title == v.name) })
+    end
+    table.insert(out, { name = name('Views'), entries = entries })
+    local lists_of = { channels = {}, dms = {} }
+    for _, c in pairs(s and s.convs or {}) do table.insert(lists_of[c.dm and 'dms' or 'channels'], c) end
+    local note
+    if not (s and s.at) then note = (s and s.failed) and 'not loaded: R tries again' or 'loading…' end
+    for _, part in ipairs({ { 'channels', 'Channels' }, { 'dms', 'DMs' } }) do
+      local cs = lists_of[part[1]]
+      table.sort(cs, function(a, b)
+        if (a.mentions > 0) ~= (b.mentions > 0) then return a.mentions > 0 end
+        return a.name:lower() < b.name:lower()
+      end)
+      local section = { name = name(part[2]), note = note or (#cs == 0 and 'nothing unread' or nil), entries = {} }
+      for _, c in ipairs(cs) do
+        table.insert(section.entries, { id = 'conv\0' .. ws .. '\0' .. c.id, text = c.name, badge = badge(c),
+          mentions = c.mentions > 0, unread = true,
+          open = function() M.open(ws, 'channel', { id = c.id, name = c.name }) end,
+          current = cur ~= nil and cur.ws == ws and cur.kind == 'channel' and cur.key == c.id })
+      end
+      table.insert(out, section)
+    end
+  end
+  return out
+end
+
+-- reload(): R in the sidebar: the counts again: by reloading the list on the right when it is the one that
+-- brings them (it also has the messages, so the counts stay numbers), else in a call of their own
+function sidebar.reload()
+  local buf, cur = tab_list()
+  for _, ws in ipairs(ws_names or (cur and { cur.ws }) or {}) do
+    if cur and cur.ws == ws and whole(cur) then M.reload(buf) else ask_counts(ws) end
+  end
+end
+
+-- close(): q in the sidebar: the tab's list closes, and the tab with it
+function sidebar.close()
+  local _, _, win = tab_list()
+  if not win then return end
+  vim.api.nvim_set_current_win(win)
+  M.close()
+end
+
+-- sidebar_toggle(): ,e in a list or reader: shows the sidebar and moves into it, or hides it
+function M.sidebar() sidebar.show(true) end
 
 -- me[ws]: your user id in the workspace (slackcli auth whoami), asked once per nvim, so - lists only yours and the
 -- reader marks your reactions
@@ -818,6 +1035,7 @@ function M.done()
     end
   end
   run(ctx.ws, { 'conversations', 'mark-read', row.channel, '--ts', ts, '--yes' }, function()
+    forget(ctx.ws, row.channel)
     after(ctx, inbox and function(r) return r.channel == row.channel end or nil)
   end)
 end
@@ -1042,6 +1260,7 @@ function M.close()
   local buf = vim.api.nvim_get_current_buf()
   if readers[buf] then return close_reader(readers[buf].list) end
   close_reader(buf)
+  require('user.messages.sidebar').hide()
   if #vim.api.nvim_list_tabpages() > 1 and #vim.api.nvim_tabpage_list_wins(0) == 1 then vim.cmd.tabclose() end
   if vim.api.nvim_buf_is_valid(buf) then vim.api.nvim_buf_delete(buf, { force = true }) end
 end

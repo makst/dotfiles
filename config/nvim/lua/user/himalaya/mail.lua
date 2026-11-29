@@ -12,6 +12,11 @@
 -- in the drafts writes a saved draft again; an action on the message being read goes on to the next one. A
 -- view (this Mac's ~/.config/dotfiles/himalaya-views.lua) is a mailbox opened with a search; gS saves the
 -- list's search as one.
+--
+-- A sidebar on the left of the tab (user/messages/sidebar) lists this Mac's views and each account's mailboxes
+-- with their unread counts: the names from `mailbox list` at once, the counts from `mailbox list --counts` (one
+-- IMAP STATUS per mailbox, so slow) in the background, when the sidebar opens, on R there, and after a list
+-- reloads, at most once a minute per account.
 local M = {}
 
 local ns = vim.api.nvim_create_namespace('user.himalaya')
@@ -23,6 +28,9 @@ local look = require('user.messages.look')
 -- writes[buf] = { kind, account, mailbox, id, list, thread }: a write buffer's state, kind being compose, reply,
 -- forward or draft (a saved draft written again: id is the draft, thread its In-Reply-To and References)
 local lists, readers, writes = {}, {}, {}
+
+-- sidebar: the sidebar's provider (user/messages/sidebar), made at the end, once views and open exist
+local sidebar = {}
 
 -- run(account, args, on_done[, opts]): runs `himalaya --json [-a <account>] <args>` without blocking nvim and calls on_done(data) with its
 -- decoded output. A failure is shown and on_done isn't called; exit 3 (some messages failed, the rest done) shows
@@ -199,6 +207,7 @@ function M.reload(buf, page, on_done)
     state.envelopes = data.envelopes or {}
     state.total = data.total
     render(buf)
+    sidebar.listed(state.account)
     if on_done then on_done() end
   end, { on_fail = function()
     state.loading = false
@@ -318,6 +327,7 @@ function M.open(account, mailbox, search)
   end
   vim.wo.cursorline, vim.wo.wrap, vim.wo.number, vim.wo.relativenumber = true, false, false, false
   lists[buf].query = search
+  sidebar.show()
   M.reload(buf, 1)
 end
 
@@ -620,6 +630,7 @@ function M.close()
     return
   end
   close_reader(buf)
+  require('user.messages.sidebar').hide()
   if #vim.api.nvim_list_tabpages() > 1 and #vim.api.nvim_tabpage_list_wins(0) == 1 then vim.cmd.tabclose() end
   if vim.api.nvim_buf_is_valid(buf) then vim.api.nvim_buf_delete(buf, { force = true }) end
 end
@@ -864,5 +875,149 @@ function M.pick_mailbox(title, on_pick, account)
   end
   if account then show({ account }) else M.accounts(show) end
 end
+
+-- The sidebar's provider (user/messages/sidebar): this Mac's views, then one section per account with its
+-- mailboxes, each with its unread count when himalaya has told it.
+
+-- boxes[account] = { names, unread, at, asking, counting, failed }: the account's mailboxes in order (the inbox
+-- first), unread[lower-case name] the unread count of each, at when the counts were asked last
+local boxes = {}
+local counts_every = 60
+
+local function box_of(account)
+  boxes[account] = boxes[account] or { unread = {} }
+  return boxes[account]
+end
+
+-- unread_of(mb): the unread count in a mailbox of `mailbox list --counts`: a number under unseen, unread or the
+-- like (also inside a counts table), or the text "3/120" himalaya's table prints; nil when it has none
+local function unread_of(mb)
+  local function from(t)
+    for _, k in ipairs({ 'unseen', 'unread', 'unread_count', 'unseen_count', 'unread_messages' }) do
+      if type(t[k]) == 'number' then return t[k] end
+      if type(t[k]) == 'string' and t[k]:match('^%d+') then return tonumber(t[k]:match('^%d+')) end
+    end
+  end
+  local n = from(mb)
+  if n then return n end
+  if type(mb.counts) == 'table' then return from(mb.counts) end
+  if type(mb.counts) == 'string' then return tonumber(mb.counts:match('^(%d+)/')) end
+end
+
+-- ask_counts(account[, force]): `mailbox list --counts`, unless asked less than a minute ago (force: R)
+local function ask_counts(account, force)
+  local b = box_of(account)
+  if b.counting or (not force and os.time() - (b.at or 0) < counts_every) then return end
+  b.counting, b.at = true, os.time()
+  run(account, { 'mailbox', 'list', '--counts' }, function(data)
+    b.counting, b.failed = false, nil
+    b.unread = {}
+    for _, mb in ipairs(data.mailboxes or {}) do b.unread[(mb.name or ''):lower()] = unread_of(mb) or 0 end
+    sidebar.refresh()
+  end, { quiet = true, on_fail = function()
+    b.counting = false
+    sidebar.refresh()
+  end })
+end
+
+-- ask_names(account): the account's mailboxes, at once, then their counts
+local function ask_names(account)
+  local b = box_of(account)
+  if b.asking or b.names then return end
+  b.asking = true
+  run(account, { 'mailbox', 'list' }, function(data)
+    b.asking, b.names = false, {}
+    for _, mb in ipairs(data.mailboxes or {}) do
+      if mb.role == 'inbox' then table.insert(b.names, 1, mb.name) else table.insert(b.names, mb.name) end
+    end
+    sidebar.refresh()
+    ask_counts(account, true)
+  end, { quiet = true, on_fail = function()
+    b.asking, b.failed = false, true
+    sidebar.refresh()
+  end })
+end
+
+-- tab_list(): the list shown in this tab: its buffer, state and window
+local function tab_list()
+  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    local buf = vim.api.nvim_win_get_buf(w)
+    if lists[buf] then return buf, lists[buf], w end
+  end
+end
+
+local function sidebar_accounts()
+  local _, cur = tab_list()
+  return account_names or (cur and { cur.account }) or {}
+end
+
+function sidebar.refresh() require('user.messages.sidebar').refresh('mail') end
+
+-- show([toggle]): the sidebar in this tab, shown when the tab opens a list; ,e toggles it
+function sidebar.show(toggle)
+  local bars = require('user.messages.sidebar')
+  if toggle then bars.toggle('mail', sidebar) else bars.show('mail', sidebar) end
+  if bars.shown('mail') then
+    for _, account in ipairs(sidebar_accounts()) do ask_names(account) end
+  end
+end
+
+-- listed(account): a list of the account reloaded: its counts may have changed
+function sidebar.listed(account)
+  if not require('user.messages.sidebar').shown('mail') then return end
+  sidebar.refresh()
+  if box_of(account).names then ask_counts(account) end
+end
+
+function sidebar.title() return 'Mail' end
+
+function sidebar.sections()
+  local _, cur = tab_list()
+  local names = sidebar_accounts()
+  local out = {}
+  local function same(a, b) return (a or ''):lower() == (b or ''):lower() end
+  local entries = {}
+  for _, v in ipairs(views(names)) do
+    local count = (v[4] or ''):match('^%s*is:unread%s*$') and box_of(v[2]).unread[(v[3] or ''):lower()] or nil
+    table.insert(entries, { id = 'view\0' .. v[2] .. '\0' .. v[1], text = #names > 1 and (v[2] .. '  ' .. v[1]) or v[1],
+      badge = count and count > 0 and tostring(count) or nil, unread = count ~= nil and count > 0,
+      open = function() M.open(v[2], v[3], v[4]) end,
+      current = cur ~= nil and cur.account == v[2] and same(cur.mailbox, v[3]) and cur.query == v[4] })
+  end
+  table.insert(out, { name = 'Views', entries = entries })
+  for _, account in ipairs(names) do
+    local b = box_of(account)
+    local section = { name = account, entries = {},
+      note = not b.names and (b.failed and 'not loaded: R tries again' or 'loading…') or nil }
+    for _, box in ipairs(b.names or {}) do
+      local count = b.unread[box:lower()]
+      table.insert(section.entries, { id = 'box\0' .. account .. '\0' .. box, text = box,
+        badge = count and count > 0 and tostring(count) or nil, unread = count ~= nil and count > 0,
+        open = function() M.open(account, box) end,
+        current = cur ~= nil and cur.account == account and same(cur.mailbox, box) and not cur.query })
+    end
+    table.insert(out, section)
+  end
+  return out
+end
+
+-- reload(): R in the sidebar: the names (when not known) and the counts again
+function sidebar.reload()
+  for _, account in ipairs(sidebar_accounts()) do
+    local b = box_of(account)
+    if b.names then ask_counts(account, true) else ask_names(account) end
+  end
+end
+
+-- close(): q in the sidebar: the tab's list closes, and the tab with it
+function sidebar.close()
+  local _, _, win = tab_list()
+  if not win then return end
+  vim.api.nvim_set_current_win(win)
+  M.close()
+end
+
+-- sidebar(): ,e in a list or reader: shows the sidebar and moves into it, or hides it
+function M.sidebar() sidebar.show(true) end
 
 return M

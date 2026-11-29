@@ -63,7 +63,8 @@ What it is
 - **Status line** (lualine, one for all splits, flat blocks like tmux's): mode, git branch and diff counts,
   path relative to the working directory, diagnostics, active language servers, position. Mail's and Slack's
   lists and readers have sections of their own (mode, the list's name, `;? keys`, `● ok` / `refreshing…` / the
-  last error), from `lua/user/messages/look.lua`, listed as a lualine extension.
+  last error), from `lua/user/messages/look.lua`, listed as a lualine extension; their sidebars have the same
+  status line.
 
 Adding a plugin
 ---
@@ -196,7 +197,7 @@ These override built-in vim keys, which is easy to forget:
 | `m` | flash: type a few characters of the target, then the label that appears there. Works after operators and in visual mode: `dm`, `ym`, `vm` |
 | `,m` / `;m` | harpoon: add the file to the list / open the list (reorder and delete in it) |
 | `;j` / `;k` | harpoon: next / previous file in the list |
-| `,e` | file tree on the right (`l` opens, `g?` shows all keys) |
+| `,e` | file tree on the right (`l` opens, `g?` shows all keys); in the tab of mail or Slack, that tab's sidebar instead ([slack](slack.md#going-through-whats-unread), [himalaya](himalaya.md#going-through-a-mailbox)) |
 | `,f` | file tree with the current file revealed |
 | `,so` | outline of the symbols in the file |
 

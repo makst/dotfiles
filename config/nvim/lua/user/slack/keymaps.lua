@@ -5,7 +5,8 @@
 -- (in the thread), c write a new message (in the channel), e done (unread: the conversation marked read; a
 -- channel: read up to here; Later: completed), s save for later, U unread from here, g/ search, gS save the list
 -- as a view, R reload, ]] / [[ next / previous (a page in the list, a message in the reader), go open it in
--- Slack, q close. + reacts and - takes your reaction away, which mail has no use for.
+-- Slack, q close, ,e show / hide the sidebar (the file tree's key: it is that tab's tree). + reacts and - takes
+-- your reaction away, which mail has no use for.
 local M = {}
 
 local function chat() return require('user.slack.chat') end
@@ -25,6 +26,7 @@ local function shared(buf)
   map('g/', function() chat().search() end, 'search (from:@alice in:#channel has:link after:2026-11-01 …)')
   map('gS', function() chat().save_view() end, 'save the list as a view, for ;# and :Slack')
   map('q', function() chat().close() end, 'close')
+  map('<leader>e', function() chat().sidebar() end, 'show / hide the sidebar of views and unread conversations')
 end
 
 -- list_keys(buf): the keys of a list buffer

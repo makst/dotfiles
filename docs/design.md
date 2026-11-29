@@ -108,7 +108,8 @@ hand the job to it instead of doing it their own way.
 | Reading what has scrolled by | tmux's copy mode | `C-a Enter` or the mouse wheel enters it, `C-a /` (`cmd+f`) searches it; vi keys, `v` selects and `y` copies to the macOS clipboard ([tmux](tmux.md#decisions)) |
 | Coding agents | the agent layer (`zsh/functions/agent.zsh`), running the tool `git config agent.tool` names (Claude Code by default) | `agent`, `agent_ci` from the GitHub inbox, nvim's review comments (`;n`), the tmux marks and `cmd+shift+j`; each tool plugs in through the interface in [agent](agent.md#one-layer-any-tool) |
 | Telling you something happened elsewhere | a macOS notification (terminal-notifier) you can click, and a mark in tmux's status line | the agent tools' hooks for agents that wait or finish, the GitHub watcher for pull requests ([github](github.md)) |
-| Files to open | nvim-tree inside nvim, yazi in the shell, both on `,e` | one key, the tool depends on where you are ([nvim](nvim.md#decisions)) |
+| Files to open | nvim-tree inside nvim, yazi in the shell, both on `,e` | one key, the tool depends on where you are ([nvim](nvim.md#decisions)); in mail's and Slack's tab `,e` is that tab's own tree, the sidebar below |
+| What needs reading, at a glance | the sidebar of nvim's mail and Slack tab (`,e`): this Mac's views and what has unread messages, each with its count, from the last counts mail and Slack gave | `;@` and `;#` stay the way to any mailbox or conversation by name: they pick from every one, the sidebar shows the few that need you, so neither does the other's job ([slack](slack.md#decisions)) |
 | Mail | himalaya, the CLI, with Gmail and Posteo over IMAP and SMTP | nvim's mail (`;@`, `inbox`) and scripts run its commands with `--json`; an agent gets it as `himalaya mcp` ([himalaya](himalaya.md)) |
 | Reading a message | nvim's reader (mail, Slack), as Markdown with treesitter's colours and the markup hidden | pandoc turns a mail's HTML into Markdown (`config/himalaya/html.lua`), `chat.lua` Slack's mrkdwn; `gx` opens a link, `go` the original ([himalaya](himalaya.md), [slack](slack.md)) |
 | Slack | slackcli, the CLI, logged in with a browser's Slack session | nvim's Slack (`;#`, `slack`) and scripts run its commands with `--json`; the Slack app stays for live chat and calls ([slack](slack.md)) |
@@ -238,7 +239,7 @@ Every tool owns its own modifier, so the layers don't fight over keys:
 | `C-h/j/k/l` | tmux panes *and* nvim splits, seamlessly | |
 | `Option` (Alt) | AeroSpace, globally; the few it leaves free reach the terminal, for keys inside a list (fzf: `alt-a` mark all, `ctrl-alt-n/p` scroll the preview; nvim's pickers and tmux's tree: `alt-d` delete, `alt-r` reword, `alt-p` paste into the agent, `alt-n` / `alt-g` from `;g` to `;n` and back: alt plus the picker's letter) | `alt+h` focus window left, `alt+2` workspace 2 |
 | `Caps Lock` | remapped to Ctrl | |
-| `,` | nvim leader, and zsh's normal mode for the same tools | `,e` file tree (zsh: yazi), `,gs` git status |
+| `,` | nvim leader, and zsh's normal mode for the same tools | `,e` file tree (zsh: yazi; mail and Slack: the sidebar), `,gs` git status |
 | `;` | nvim pickers (fzf-lua, harpoon), and zsh's normal mode for the same lists | `;f` files, `;r` grep, `;b` open files |
 | `jj` | leave insert mode, in nvim, zsh, Claude Code, VS Code, Android Studio, readline REPLs (bash, psql) and every picker (the top of `config/tmux/picker.zsh` lists them) | |
 | `C-r` / `C-t` | history (atuin's, in fzf), files, in zsh | |
@@ -274,7 +275,9 @@ In nvim, one letter is one area: `,` plus the letter acts on it, `;` plus the le
 file / list the marked ones (harpoon), `,n` / `;n` write a review comment / list them, `,g…` / `;g` act through
 git / list the branch's changed files, `,@` / `;@` write a message / list a mailbox (mail,
 [himalaya](himalaya.md)), `,#` / `;#` write a message / list a channel (Slack, [slack](slack.md)), in which mail's
-keys do the same.
+keys do the same. `,e` shows the tree of the place you are in: the file tree in nvim, yazi in zsh and, in the
+tab of mail or Slack, the sidebar of views and unread conversations (`l` or Enter opens, `R` reads the counts
+again, `q` closes, as in the file tree).
 `?` lists the keys, searchable: `;?` in nvim (VS Code and Android Studio too), `C-a ?` in tmux, `g?` in fugitive's
 buffers, and `?` in normal mode in every picker; `ctrl+/` shows / hides a picker's preview.
 

@@ -19,7 +19,8 @@ What it is
   The message under the cursor has a green bar in the sign column, the status line shows the mode, the
   mailbox and `● ok`, `refreshing…` or himalaya's last error, and the focused window's bar is in the accent,
   the other one dim. The reader opens with the headers as a block: the subject in bold, the sender with its
-  avatar, the date, then to whom.
+  avatar, the date, then to whom. A sidebar on the left of the tab lists this Mac's views and each account's
+  mailboxes with their unread counts; `,e` shows and hides it.
 - **Writing is a buffer.** It starts with `To`, `Cc`, `Bcc`, `Subject` and `Attach` lines, then the body (a
   reply's quote under it). `:w` asks Send, Draft or Cancel. himalaya builds the message: the encoding, the
   thread's headers, the answered flag and a forward's attachments. It goes out from the account of the list
@@ -70,7 +71,11 @@ Going through a mailbox
 ---
 1. Open it and narrow it: `g/` `is:unread` (or `from:…`, `date:2w`); `ggVG` and `e` or `d` clears a whole
    sender's mail at once. An empty `g/` lists everything again.
-2. Enter on the first message, then one key per message: `e` done, `dd` not wanted, `r` / `a` and `:w` `s` to
+2. The sidebar (`C-w h`) lists every account's mailboxes with their unread counts; Enter or `l` on one opens it
+   as the list on the right, `R` reads the counts again, `za` folds an account. The names come at once, the
+   counts a moment later (himalaya asks the server one mailbox at a time). In a view that finds `is:unread`,
+   the badge is its mailbox's count.
+   Enter on the first message, then one key per message: `e` done, `dd` not wanted, `r` / `a` and `:w` `s` to
    answer, `s` to do later, `U` to read again, `M` to file it. Each opens the next message; `]]` skips one.
 3. What's starred is what's left to do: the `starred` view (`;@`) lists it, in Gmail across every label.
 
@@ -108,6 +113,7 @@ In a list and in the reader (`;?` lists them):
 | `g/` | search the mailbox |
 | `gS` | save the search as a view, for `;@`, `:Mail` and `inbox` |
 | `R` | reload the list |
+| `,e` | show / hide the sidebar (and move into it when showing) |
 | `ga` / `go` | save the attachments to `~/Downloads` / open the HTML in the browser (reader) |
 | `q` | close the reader, or the list and its tab |
 
@@ -138,7 +144,7 @@ Config
 | `pandoc` formula, the HTML filter | `Brewfile`, `config/himalaya/html.lua` | an HTML body as Markdown for the reader: layout tables flattened, pictures as their alt text, hidden text and spacers gone; without pandoc the reader falls back to macOS's `textutil` (text, no links) |
 | `setup_himalaya`, `inbox` | `zsh/functions/himalaya.zsh` | the links; `nvim +Mail` |
 | nvim's mail | `config/nvim/lua/user/himalaya/` | `mail.lua` the lists, reader and writing; `keymaps.lua` the keys; `config.lua` `:Mail` and the colours (`MailHeaderBlock` behind the reader's headers, `MailSubject`, the rest links to the theme's groups) |
-| how messages look | `config/nvim/lua/user/messages/` | shared with Slack ([slack](slack.md#config)): `look.lua` the avatars, day lines, current-message bar, status line and winbar focus; `config.lua` their colours, made from the theme's |
+| how messages look | `config/nvim/lua/user/messages/` | shared with Slack ([slack](slack.md#config)): `look.lua` the avatars, day lines, current-message bar, status line and winbar focus; `sidebar.lua` and `keymaps.lua` the sidebar and its keys (mail's part is at the end of `mail.lua`: views, mailboxes, counts); `config.lua` their colours, made from the theme's |
 | this Mac's views | `~/.config/dotfiles/himalaya-views.lua` (from `config/machine/himalaya-views.lua`) | the saved views, one `{ name, account, mailbox, search }` per line, read by nvim's mail each time and added to by `gS`; a view of an account this Mac doesn't have is left out |
 
 To look out for
@@ -155,7 +161,10 @@ To look out for
 - The HTML part is shown even when a message has a plain-text one, since a newsletter's text part is often a
   wall of links. A mail laid out in columns reads top to bottom, column after column, and a table of figures
   loses its grid: `go` opens the original in the browser.
-- A list doesn't update by itself: `R` asks again.
+- A list doesn't update by itself: `R` asks again. The sidebar's counts are asked when it opens, on `R` in it
+  and after a list reloads, at most once a minute per account.
+- The sidebar reads the counts from `himalaya --json mailbox list --counts` as a number named `unseen` or
+  `unread` (or `3/120` text); if himalaya names them otherwise the badges stay empty (`unread_of` in `mail.lua`).
 - Posteo: if `e` says the mailbox `Archive` doesn't exist, make it (step 6 of "Once per Mac"). If Sent,
   Drafts or Trash isn't found, `himalaya -a posteo mailbox list` shows the names to set as `mailbox.alias.*`.
 - Moving a message to another account isn't possible: `M` lists the same account's mailboxes only.
@@ -189,6 +198,11 @@ Decisions
   would name a work account (which the repo can't), and the accounts are per Mac already. himalaya has no
   saved searches and its config refuses keys it doesn't know, so the views are a Lua file of nvim's mail,
   next to the accounts; the repo only has the set a new Mac starts with.
+- **A sidebar of views and mailboxes, `;@` for any**: the sidebar shows what to look at (views, unread counts)
+  and `;@` picks any mailbox by name, so neither does the other's job ([design](design.md#one-tool-per-job)).
+  The counts come from `mailbox list --counts`, asked after the names and not more than once a minute per
+  account (one IMAP STATUS per mailbox is slow); the list itself isn't refreshed by a timer, so the counts
+  aren't either.
 - **The next message after an action**: going through a mailbox is one decision per message, so an action on
   the message being read shows the next one instead of leaving you in the list.
 - **`:w` asks before it sends**: writing is where you save; a send that can't be taken back gets a question.

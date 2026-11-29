@@ -3,7 +3,7 @@
 -- the focus. Used by user/slack/chat and user/himalaya/mail; the colours are in user/messages/config. It only
 -- adds extmarks and window options: the buffers' text and the row of each message are the caller's. The
 -- extmarks go in the caller's namespace (so its own clearing of the buffer clears them); the bar has its own.
--- A sidebar of conversations would live here too.
+-- The sidebar of views and unread conversations is user/messages/sidebar.
 --
 --   look.initials(name)  "AL" for "Ada Lindqvist", "ada.lindqvist@example.com" and "Ada"'s first two letters
 --   look.hue(name)       1 to 6, the same one for the same name everywhere (MessagesAvatar<n>, MessagesName<n>)
@@ -116,7 +116,8 @@ local function release(win)
 end
 
 -- the status line: lualine draws every window's (it rewrites the option each time), so these are its sections for
--- the filetypes of mail's and Slack's lists and readers (slack, himalaya; markdown.slack, markdown.himalaya),
+-- the filetypes of mail's and Slack's lists, readers and sidebar (slack, himalaya, messages-sidebar;
+-- markdown.slack, markdown.himalaya),
 -- which lualine.lua lists as an extension. Each is drawn inside the window it is for.
 local function entry() return windows[vim.api.nvim_get_current_win()] end
 
@@ -142,7 +143,7 @@ end
 
 local keys = function() return ';? keys' end
 M.lualine = {
-  filetypes = { 'slack', 'himalaya' },
+  filetypes = { 'slack', 'himalaya', 'messages-sidebar' },
   sections = { lualine_a = { { 'mode', color = { gui = 'bold' } } }, lualine_b = { title }, lualine_c = { keys },
     lualine_z = { { state, color = state_colour } } },
   inactive_sections = { lualine_b = { title }, lualine_z = { { state, color = state_colour } } },

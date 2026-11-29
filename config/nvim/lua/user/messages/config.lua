@@ -1,5 +1,6 @@
 -- The colours of mail's and Slack's messages (user/messages/look): six hues for the avatars and the names, the
--- current-message bar, day lines, the status line and the winbar of the focused window. Each is made from the
+-- current-message bar, day lines, the status line and the winbar of the focused window, and the sidebar's
+-- (user/messages/sidebar): section headers, unread entries, the current entry and the badges. Each is made from the
 -- theme's own groups when a colour scheme loads (never a colour of its own), so they follow the base16 theme.
 -- Loaded by user/messages/init.lua.
 local function colours()
@@ -18,6 +19,15 @@ local function colours()
   -- the focused window's bar in the accent, the other one dim
   set('MessagesWinBar', { fg = normal.bg, ctermfg = normal.ctermbg or 0, bg = accent.fg, ctermbg = accent.ctermfg, bold = true })
   set('MessagesWinBarNC', { link = 'Comment' })
+  -- the sidebar: a header in the accent, unread entries bold, the current one marked by MessagesBar and bold; a
+  -- badge on the accent like the avatars, one that counts mentions on the warning colour
+  local warn = hl('DiagnosticWarn')
+  set('MessagesSideHead', { fg = accent.fg, ctermfg = accent.ctermfg, bold = true })
+  set('MessagesSideUnread', { bold = true })
+  set('MessagesSideCurrent', { bold = true, underline = false })
+  set('MessagesSideNote', { link = 'Comment' })
+  set('MessagesBadge', { fg = normal.bg, ctermfg = normal.ctermbg or 0, bg = accent.fg, ctermbg = accent.ctermfg, bold = true })
+  set('MessagesBadgeMention', { fg = normal.bg, ctermfg = normal.ctermbg or 0, bg = warn.fg, ctermbg = warn.ctermfg, bold = true })
   set('MessagesStatus', { link = 'StatusLine' })
   set('MessagesStatusNC', { link = 'StatusLineNC' })
   set('MessagesMode', { fg = normal.bg, ctermfg = normal.ctermbg or 0, bg = accent.fg, ctermbg = accent.ctermfg, bold = true })
