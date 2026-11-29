@@ -8,7 +8,7 @@ vim.api.nvim_create_user_command('Mail', function(opts) require('user.himalaya.m
 local function colours()
   vim.api.nvim_set_hl(0, 'MailUnread', { bold = true, default = true })
   vim.api.nvim_set_hl(0, 'MailMarks', { link = 'DiagnosticWarn', default = true })
-  vim.api.nvim_set_hl(0, 'MailDate', { link = 'Comment', default = true })
+  vim.api.nvim_set_hl(0, 'MailDate', { link = 'MessagesQuiet', default = true })
   vim.api.nvim_set_hl(0, 'MailHeader', { link = 'Keyword', default = true })
   vim.api.nvim_set_hl(0, 'MailSubject', { bold = true, default = true })
   vim.api.nvim_set_hl(0, 'MailHeaderBlock', { link = 'ColorColumn', default = true })

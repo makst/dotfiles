@@ -14,12 +14,13 @@ What it is
   tab of its own (`;@` lists every account's mailboxes); Enter opens a message in the reader below it, and
   `r`, `a` or `f` open a buffer to write the reply in. `config/nvim/lua/user/himalaya` is a thin layer: every
   list, message and action is a `himalaya --json` command, so nvim shows whatever the CLI sees and keeps no
-  copy of its own. Each sender has an avatar (two initials on a colour picked from the name, the name in the
-  same colour) and each day a line above its first message (`── Today ──`, `── Yesterday ──`, then `24 Nov`).
+  copy of its own. A row shows the time, the sender and the subject. Each sender has two initials in a colour
+  picked from the name, the name in the same colour, and each day a dim line above its first message
+  (`Today`, `Yesterday`, then `24 Nov`).
   The message under the cursor has a green bar in the sign column, the status line shows the mode, the
   mailbox and `● ok`, `refreshing…` or himalaya's last error, and the focused window's bar is in the accent,
   the other one dim. The reader opens with the headers as a block: the subject in bold, the sender with its
-  avatar, the date, then to whom. A sidebar on the left of the tab lists this Mac's views and each account's
+  initials, the date, then to whom. A sidebar on the left of the tab lists this Mac's views and each account's
   mailboxes with their unread counts; `,e` shows and hides it.
 - **Writing is a buffer.** It starts with `To`, `Cc`, `Bcc`, `Subject` and `Attach` lines, then the body (a
   reply's quote under it). `:w` asks Send, Draft or Cancel. himalaya builds the message: the encoding, the
@@ -178,7 +179,7 @@ Config
 | `pandoc` formula, the HTML filter | `Brewfile`, `config/himalaya/html.lua` | an HTML body as Markdown for the reader: layout tables flattened, pictures as their alt text, hidden text and spacers gone; without pandoc the reader falls back to macOS's `textutil` (text, no links) |
 | `setup_himalaya`, `inbox` | `zsh/functions/himalaya.zsh` | the links; `nvim +Mail` |
 | nvim's mail | `config/nvim/lua/user/himalaya/` | `mail.lua` the lists, reader and writing; `keymaps.lua` the keys; `config.lua` `:Mail` and the colours (`MailHeaderBlock` behind the reader's headers, `MailSubject`, the rest links to the theme's groups) |
-| how messages look | `config/nvim/lua/user/messages/` | shared with Slack ([slack](slack.md#config)): `look.lua` the avatars, day lines, current-message bar, status line and winbar focus; `sidebar.lua` and `keymaps.lua` the sidebar and its keys (mail's part is at the end of `mail.lua`: views, mailboxes, counts); `config.lua` their colours, made from the theme's |
+| how messages look | `config/nvim/lua/user/messages/` | shared with Slack ([slack](slack.md#config)): `look.lua` the initials, day lines, current-message bar, status line and winbar focus; `sidebar.lua` and `keymaps.lua` the sidebar and its keys (mail's part is at the end of `mail.lua`: views, mailboxes, counts); `config.lua` their colours, made from the theme's |
 | this Mac's views | `~/.config/dotfiles/himalaya-views.lua` (from `config/machine/himalaya-views.lua`) | the saved views, one `{ name, account, mailbox, search }` per line, read by nvim's mail each time and added to by `gS`; a view of an account this Mac doesn't have is left out |
 
 To look out for

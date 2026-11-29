@@ -1,34 +1,39 @@
--- The colours of mail's and Slack's messages (user/messages/look): six hues for the avatars and the names, the
--- current-message bar, day lines, the status line and the winbar of the focused window, and the sidebar's
--- (user/messages/sidebar): section headers, unread entries, the current entry and the badges. Each is made from the
--- theme's own groups when a colour scheme loads (never a colour of its own), so they follow the base16 theme.
+-- The colours of mail's and Slack's messages (user/messages/look): six hues for the initials and the names, a quiet
+-- colour for what rarely needs you (bots, dates, day lines), the current-message bar, the status line and the
+-- winbar of the focused window, and the sidebar's (user/messages/sidebar): section headers, unread entries, the
+-- current entry and the counts. Each is made from the theme's own groups when a colour scheme loads (never a colour
+-- of its own), so they follow the base16 theme. One rule keeps it calm: a filled block means "here, now" (the
+-- focused winbar, the mode); counts and initials are coloured text, and a colour of its own is kept for mentions.
 -- Also :Messages clear-cache [tool], which empties the messages cache (user/messages/cache). Loaded by
 -- user/messages/init.lua.
 local function colours()
   local function hl(name) return vim.api.nvim_get_hl(0, { name = name, link = false }) end
-  local normal, bar, accent = hl('Normal'), hl('StatusLine'), hl('Directory')
+  local normal, bar, accent, comment = hl('Normal'), hl('StatusLine'), hl('Directory'), hl('Comment')
   local function set(name, spec) vim.api.nvim_set_hl(0, name, spec) end
   -- the hues, by the theme group each takes its colour from: red, yellow, green, cyan, blue, magenta
   local from = { 'DiagnosticError', 'DiagnosticWarn', 'DiagnosticOk', 'DiagnosticInfo', 'DiagnosticHint', 'Statement' }
   for i, group in ipairs(from) do
     local c = hl(group)
-    set('MessagesAvatar' .. i, { fg = normal.bg, ctermfg = normal.ctermbg or 0, bg = c.fg, ctermbg = c.ctermfg, bold = true })
+    set('MessagesAvatar' .. i, { fg = c.fg, ctermfg = c.ctermfg, bold = true })
     set('MessagesName' .. i, { fg = c.fg, ctermfg = c.ctermfg, bold = true })
   end
+  -- the quiet colour: the comment's, without the italic a theme may give comments
+  local quiet = { fg = comment.fg, ctermfg = comment.ctermfg }
+  set('MessagesQuiet', quiet)
   set('MessagesBar', { link = 'DiagnosticOk' })
-  set('MessagesDay', { link = 'Comment' })
+  set('MessagesDay', quiet)
   -- the focused window's bar in the accent, the other one dim
   set('MessagesWinBar', { fg = normal.bg, ctermfg = normal.ctermbg or 0, bg = accent.fg, ctermbg = accent.ctermfg, bold = true })
   set('MessagesWinBarNC', { link = 'Comment' })
-  -- the sidebar: a header in the accent, unread entries bold, the current one marked by MessagesBar and bold; a
-  -- badge on the accent like the avatars, one that counts mentions on the warning colour
+  -- the sidebar: section headers quiet (labels, not entries), unread entries bold, the current one marked by
+  -- MessagesBar and bold; a count in bold text, one that counts mentions in the warning colour
   local warn = hl('DiagnosticWarn')
-  set('MessagesSideHead', { fg = accent.fg, ctermfg = accent.ctermfg, bold = true })
+  set('MessagesSideHead', { fg = comment.fg, ctermfg = comment.ctermfg, bold = true })
   set('MessagesSideUnread', { bold = true })
   set('MessagesSideCurrent', { bold = true, underline = false })
   set('MessagesSideNote', { link = 'Comment' })
-  set('MessagesBadge', { fg = normal.bg, ctermfg = normal.ctermbg or 0, bg = accent.fg, ctermbg = accent.ctermfg, bold = true })
-  set('MessagesBadgeMention', { fg = normal.bg, ctermfg = normal.ctermbg or 0, bg = warn.fg, ctermbg = warn.ctermfg, bold = true })
+  set('MessagesBadge', { fg = normal.fg, ctermfg = normal.ctermfg, bold = true })
+  set('MessagesBadgeMention', { fg = warn.fg, ctermfg = warn.ctermfg, bold = true })
   set('MessagesStatus', { link = 'StatusLine' })
   set('MessagesStatusNC', { link = 'StatusLineNC' })
   set('MessagesMode', { fg = normal.bg, ctermfg = normal.ctermbg or 0, bg = accent.fg, ctermbg = accent.ctermfg, bold = true })

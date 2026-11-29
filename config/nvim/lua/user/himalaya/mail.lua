@@ -153,12 +153,11 @@ local function stamp(iso)
   return os.time({ year = y, month = mo, day = d, hour = h, min = mi, sec = s }) + local_offset - offset
 end
 
--- when(iso[, full]): himalaya's date in local time: the time today, else the day; full, both
+-- when(iso[, full]): himalaya's date in local time: the time (a list's day lines give the day); full, the day too
 local function when(iso, full)
   local t = stamp(iso)
   if not t then return iso or '' end
-  if full then return os.date('%a %Y-%m-%d %H:%M', t) end
-  return os.date(os.date('%Y-%m-%d', t) == os.date('%Y-%m-%d') and '%H:%M' or '%Y-%m-%d', t)
+  return os.date(full and '%a %Y-%m-%d %H:%M' or '%H:%M', t)
 end
 
 -- address(a): one address as it goes in a header, the name quoted where it holds a , ; " < > or @
@@ -192,7 +191,7 @@ local function has_flag(env, flag)
   return false
 end
 
--- render(buf): writes a list buffer's envelopes, one line each: N unread, * flagged, @ attachment, the date, the
+-- render(buf): writes a list buffer's envelopes, one line each: N unread, * flagged, @ attachment, the time, the
 -- sender (the recipient in the sent and drafts mailboxes isn't known here, so always the sender) and the subject;
 -- each sender has an avatar, and each day a line above its first message (user/messages/look)
 local function render(buf)
@@ -204,7 +203,7 @@ local function render(buf)
     names[i] = env.from and env.from[1] and (env.from[1].name or env.from[1].email) or ''
     stamps[i] = stamp(env.date)
     local from = fit(names[i], 24)
-    local head = string.format('%s %10s  %s', marks, when(env.date), from)
+    local head = string.format('%s %5s  %s', marks, when(env.date), from)
     table.insert(from_ends, #head)
     table.insert(lines, head .. '  ' .. (env.subject or ''):gsub('[\r\n]', ' '))
   end
@@ -218,10 +217,10 @@ local function render(buf)
   vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
   look.days(buf, ns, stamps)
   for i, env in ipairs(state.envelopes) do
-    -- the columns: marks 0-3, the date 4-14, the sender from 16
+    -- the columns: marks 0-3, the time 4-9, the sender from 11
     vim.api.nvim_buf_set_extmark(buf, ns, i - 1, 0, { end_col = 3, hl_group = 'MailMarks' })
-    vim.api.nvim_buf_set_extmark(buf, ns, i - 1, 4, { end_col = 14, hl_group = 'MailDate' })
-    look.avatar(buf, ns, i - 1, 16, names[i], from_ends[i])
+    vim.api.nvim_buf_set_extmark(buf, ns, i - 1, 4, { end_col = 9, hl_group = 'MailDate' })
+    look.avatar(buf, ns, i - 1, 11, names[i], from_ends[i])
     if not has_flag(env, 'seen') then
       vim.api.nvim_buf_set_extmark(buf, ns, i - 1, 0, { end_col = #lines[i], hl_group = 'MailUnread', priority = 200 })
     end

@@ -23,16 +23,19 @@ What it is
   `── 2 replies` line, then the replies indented behind a bar. `:wave:` and reactions show as the emoji (a
   workspace's own emoji stay `:name:`), a link preview or a bot's card as a quote with its title, text and
   buttons as links, and a bot slackcli can't name as `bot`.
-  Each sender has an avatar (two initials on a colour picked from the name, the name in the same colour) and
-  each day a line above its first message (`── Today ──`, `── Yesterday ──`, then `24 Nov`; in a thread only
-  when it spans days). Reactions are chips, yours underlined in the accent; the list leaves them out. The
+  A list row shows the time, the channel (dim), the sender and the first line. Each sender has two initials
+  in a colour picked from the name, the name in the same colour, and a bot's row is dim all through; each day
+  has a dim line above its first message (`Today`, `Yesterday`, then `24 Nov`; in a thread only when it spans
+  days). Reactions are chips, yours underlined in the accent; the list leaves them out. The
   message under the cursor has a green bar in the sign column (all its lines, in the reader), the status line
   shows the mode, the list's name and `● ok`, `refreshing…` or the last error, and the
   focused window's bar is in the accent, the other one dim.
   A sidebar on the left of the tab lists this Mac's views and the channels and DMs that have unread messages,
-  each with a badge (the number of unread messages, `3+` when more are unread than were read, `•` when
-  Slack only says there are some, `@1` for mentions of you); a section folds with `za`, and the entry of the
-  list on the right has the green bar. `,e` shows and hides it.
+  each with a count in bold on the right (the number of unread messages, `3+` when more are unread than were
+  read, `•` when Slack only says there are some, `@1` in orange for mentions of you; a DM with mentions shows
+  only the `@1`). The header names the workspace; a section folds with `za`, and the entry of the list on the
+  right has the green bar. `,e` shows and hides it. Only the focused bar is a filled block: counts and
+  initials are coloured text, so the one colour that stands out is a mention.
   `config/nvim/lua/user/slack` is a thin layer: every list and action is a `slackcli --json` command, so nvim
   shows what Slack has; only the conversations `;#` lists are kept, as listing them takes minutes.
 - **The keys are mail's.** The same action has the same key as in [himalaya](himalaya.md#keys): `e` done, `s`
@@ -183,7 +186,7 @@ Config
 | the logins | the macOS Keychain (service `slackcli`) with `--secret-backend keychain`, else `~/.config/slackcli/workspaces.json` | each workspace's session and which is the default, written by `slackcli auth`; not in the repo, and nothing to link |
 | `slack` | `zsh/functions/slack.zsh` | `nvim +Slack` |
 | nvim's Slack | `config/nvim/lua/user/slack/` | `chat.lua` the lists, reader and writing; `emoji.lua` Slack's emoji by name, generated from iamcal/emoji-data (its top comment has the command); `keymaps.lua` the keys; `config.lua` `:Slack` and the colours (`SlackReaction`, `SlackReactionMine` for the chips, the rest links to the theme's groups) |
-| how messages look | `config/nvim/lua/user/messages/` | shared with mail: `cache.lua` the messages cache (`get`, `put`, `clear`; its top comment says what it writes); `look.lua` the avatars, day lines, current-message bar, status line (a lualine extension, listed in `lualine.lua`) and winbar focus; `config.lua` the colours `MessagesAvatar1`–`6` and `MessagesName1`–`6` (made from the theme's red, yellow, green, cyan, blue and magenta), `MessagesBar`, `MessagesDay`, `MessagesWinBar`, `MessagesStatus*`, `MessagesSide*` and `MessagesBadge*` for the sidebar |
+| how messages look | `config/nvim/lua/user/messages/` | shared with mail: `cache.lua` the messages cache (`get`, `put`, `clear`; its top comment says what it writes); `look.lua` the initials, day lines, current-message bar, status line (a lualine extension, listed in `lualine.lua`) and winbar focus; `config.lua` the colours `MessagesAvatar1`–`6` and `MessagesName1`–`6` (made from the theme's red, yellow, green, cyan, blue and magenta), `MessagesQuiet` (dates, bots, day lines: the comment colour without italics), `MessagesBar`, `MessagesDay`, `MessagesWinBar`, `MessagesStatus*`, `MessagesSide*` and `MessagesBadge*` for the sidebar |
 | the sidebar | `config/nvim/lua/user/messages/sidebar.lua`, `keymaps.lua` | the window on the left (30 columns, manual folds) and its keys, shared with mail; Slack's part is at the end of `chat.lua`'s lists: which views and conversations, and the counts |
 
 To look out for

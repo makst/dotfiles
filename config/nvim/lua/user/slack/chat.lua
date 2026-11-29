@@ -107,12 +107,12 @@ local function fit(text, width)
   return text .. string.rep(' ', width - vim.fn.strdisplaywidth(text))
 end
 
--- when(ts[, full]): a Slack timestamp (seconds.micro) in local time: the time today, else the day; full, both
+-- when(ts[, full]): a Slack timestamp (seconds.micro) in local time: the time (a list's day lines give the day);
+-- full, the day too
 local function when(ts, full)
   local t = tonumber(ts)
   if not t then return '' end
-  if full then return os.date('%a %Y-%m-%d %H:%M', t) end
-  return os.date(os.date('%Y-%m-%d', t) == os.date('%Y-%m-%d') and '%H:%M' or '%Y-%m-%d', t)
+  return os.date(full and '%a %Y-%m-%d %H:%M' or '%H:%M', t)
 end
 
 local emoji_names
@@ -271,27 +271,31 @@ local sources = {
   saved = { label = 'saved for later', empty = 'Nothing saved for later' },
 }
 
+-- ws_labels[profile] = the workspace's name as Slack has it (slackcli's profile is often the team id), from
+-- M.workspaces
+local ws_labels = {}
+
 -- list_title(state): what the list's status line calls it: the workspace and the view, source, channel or search
 local function list_title(state)
   local src = sources[state.kind]
-  return state.ws .. ': ' .. (state.title or src and src.label or state.kind == 'search' and
+  return (ws_labels[state.ws] or state.ws) .. ': ' .. (state.title or src and src.label or state.kind == 'search' and
     'matching ' .. (state.query or '') or state.name)
 end
 
--- render(buf): writes a list buffer's rows, one line each: + when it has a thread, the date, the channel (not
--- in a channel's own list), the sender and the first line of the text; each sender has an avatar, and each day
--- a line above its first row (user/messages/look). A message's reactions aren't in the list, only in the reader.
+-- render(buf): writes a list buffer's rows, one line each: + when it has a thread, the time, the channel (not
+-- in a channel's own list, quiet), the sender and the first line of the text; each sender has their initials, and
+-- each day a line above its first row (user/messages/look). A bot's row is quiet all through. A message's reactions aren't in the list, only in the reader.
 local function render(buf)
   local state = lists[buf]
   local src = sources[state.kind]
   local lines, cols = {}, {}
   local wide = state.kind ~= 'channel'
   for _, row in ipairs(state.rows) do
-    local head = string.format('%s %10s  ', (row.replies or 0) > 0 and '+' or ' ', when(row.ts))
+    local head = string.format('%s %5s  ', (row.replies or 0) > 0 and '+' or ' ', when(row.ts))
     local c1 = #head
     if wide then head = head .. fit(row.cname, 16) .. '  ' end
     local c2 = #head
-    head = head .. fit(who(state.ws, row.user, row.username), 18)
+    head = head .. fit(who(state.ws, row.user, row.username), 14)
     table.insert(cols, { c1, c2, #head, who(state.ws, row.user, row.username) })
     table.insert(lines, head .. '  ' .. (text(state.ws, row, true):match('^[^\n]*') or ''))
   end
@@ -310,8 +314,10 @@ local function render(buf)
   for i, c in ipairs(cols) do
     vim.api.nvim_buf_set_extmark(buf, ns, i - 1, 0, { end_col = 1, hl_group = 'SlackMarks' })
     vim.api.nvim_buf_set_extmark(buf, ns, i - 1, 2, { end_col = c[1] - 2, hl_group = 'SlackDate' })
-    if wide then vim.api.nvim_buf_set_extmark(buf, ns, i - 1, c[1], { end_col = c[2] - 2, hl_group = 'SlackChannel' }) end
-    look.avatar(buf, ns, i - 1, c[2], c[4], c[3])
+    if wide then vim.api.nvim_buf_set_extmark(buf, ns, i - 1, c[1], { end_col = c[2] - 2, hl_group = 'SlackListChannel' }) end
+    local bot = state.rows[i].bot
+    look.avatar(buf, ns, i - 1, c[2], c[4], c[3], bot)
+    if bot then vim.api.nvim_buf_set_extmark(buf, ns, i - 1, c[3], { end_col = #lines[i], hl_group = 'MessagesQuiet' }) end
   end
   local bar = string.format(' %s%s%s', count(#state.rows, 'message'),
     state.page and ('  page ' .. state.page .. ' of ' .. (state.pages or '?')) or '',
@@ -328,6 +334,7 @@ end
 -- row_of(ws, msg, channel, cname): a message of slackcli's answer as a list row
 local function row_of(msg, channel, cname)
   return { channel = channel, cname = cname, ts = msg.ts, thread_ts = msg.thread_ts, user = msg.user or msg.bot_id,
+    bot = (msg.bot_id ~= nil or msg.subtype == 'bot_message') or nil,
     username = msg.username or (msg.bot_profile and msg.bot_profile.name) or (msg.bot_id and 'bot'), text = msg.text,
     files = msg.files,
     attachments = msg.attachments, replies = msg.reply_count, latest_reply = msg.latest_reply, permalink = msg.permalink }
@@ -641,6 +648,7 @@ function M.workspaces(on_done, silent, on_fail)
     local found = {}
     for _, w in ipairs(data.workspaces or {}) do
       if w.is_default then table.insert(found, 1, w.profile) else table.insert(found, w.profile) end
+      ws_labels[w.profile] = w.workspace_name
     end
     if #found == 0 then
       if on_fail then on_fail() end
@@ -927,12 +935,13 @@ function sidebar.title()
   end
   -- the sidebar is 30 columns: the time takes the workspace's place
   if old then return 'Slack: as of ' .. os.date('%H:%M', old) end
-  return 'Slack' .. (cur and #(ws_names or {}) < 2 and (': ' .. cur.ws) or '')
+  return 'Slack' .. (cur and #(ws_names or {}) < 2 and (': ' .. (ws_labels[cur.ws] or cur.ws)) or '')
 end
 
 -- badge(c): a conversation's count as the sidebar writes it: 3, 3+ (more unread than read), • (unread, count
--- not known), with @n for mentions
+-- not known), with @n for mentions; a DM with mentions shows only @n (every message in it is for you)
 local function badge(c)
+  if c.dm and c.mentions > 0 then return '@' .. c.mentions end
   local text = c.count and (c.count .. (c.more and '+' or '')) or nil
   if c.mentions > 0 then text = (text and (text .. ' ') or '') .. '@' .. c.mentions end
   return text or '•'

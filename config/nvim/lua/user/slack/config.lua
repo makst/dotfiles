@@ -27,8 +27,10 @@ end })
 
 local function colours()
   vim.api.nvim_set_hl(0, 'SlackMarks', { link = 'DiagnosticWarn', default = true })
-  vim.api.nvim_set_hl(0, 'SlackDate', { link = 'Comment', default = true })
+  vim.api.nvim_set_hl(0, 'SlackDate', { link = 'MessagesQuiet', default = true })
   vim.api.nvim_set_hl(0, 'SlackChannel', { link = 'Directory', default = true })
+  -- the channel column of a list: quiet, the sender and the text are what you read
+  vim.api.nvim_set_hl(0, 'SlackListChannel', { link = 'MessagesQuiet', default = true })
   vim.api.nvim_set_hl(0, 'SlackThread', { link = 'Comment', default = true })
   -- a reaction's chip: on the colour of the cursor line; yours in the accent, with an underline
   vim.api.nvim_set_hl(0, 'SlackReaction', { link = 'CursorLine', default = true })

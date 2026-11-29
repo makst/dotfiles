@@ -23,7 +23,8 @@
 --   sidebar.hide([tab])              closes it (the tab's list closing calls this, so q closes the tab)
 --   sidebar.activate() / sidebar.reload() / sidebar.close()
 --                        what Enter, R and q do in the sidebar buffer (user/messages/keymaps calls them)
--- Folds are manual (za, zc, zo, zM, zR as anywhere): a section's folded state is read before the buffer is drawn
+-- Section headers are written in capitals, a blank line above each but the first; counts are bold text lined up
+-- on the right, a mention's in the warning colour. Folds are manual (za, zc, zo, zM, zR as anywhere): a section's folded state is read before the buffer is drawn
 -- again and put back after, so counts arriving don't open it. A tab whose last other window closes closes with
 -- the sidebar. Its filetype is messages-sidebar (lualine.lua gives it the same status line as the lists).
 local M = {}
@@ -49,16 +50,15 @@ local function fit(text, columns)
   return text .. '…'
 end
 
--- foldtext(): a folded section's line: its header with ▸ and how many lines it holds
+-- foldtext(): a folded section's line: its header with ▸ (the count is the view's above, not repeated here)
 function M.foldtext()
-  local header = vim.fn.getline(vim.v.foldstart):gsub('^▾', '▸')
-  return header .. '  (' .. (vim.v.foldend - vim.v.foldstart) .. ')'
+  return (vim.fn.getline(vim.v.foldstart):gsub('^▾', '▸'))
 end
 
 -- render(b): writes the sidebar's lines, its extmarks and its folds
 local function render(b)
   if not (vim.api.nvim_buf_is_valid(b.buf) and vim.api.nvim_win_is_valid(b.win)) then return end
-  vim.wo[b.win].winbar = ' ' .. b.provider.title() .. '   ,e hides'
+  vim.wo[b.win].winbar = ' ' .. b.provider.title() .. '%=,e hides '
   -- what to put back: the folded sections, the entry under the cursor
   if b.rows then
     vim.api.nvim_win_call(b.win, function()
@@ -70,7 +70,8 @@ local function render(b)
   local under = b.rows and b.rows[vim.api.nvim_win_get_cursor(b.win)[1]]
   local lines, rows, ranges, marks = {}, {}, {}, {}
   for _, section in ipairs(b.provider.sections()) do
-    table.insert(lines, '▾ ' .. section.name)
+    if #lines > 0 then table.insert(lines, '') end
+    table.insert(lines, '▾ ' .. vim.fn.toupper(section.name))
     rows[#lines] = { header = section.name }
     local first = #lines
     if section.note then
@@ -78,7 +79,7 @@ local function render(b)
       table.insert(marks, { #lines - 1, 'note' })
     end
     for _, e in ipairs(section.entries or {}) do
-      local badge = e.badge and (' ' .. e.badge .. ' ') or ''
+      local badge = e.badge and (e.badge .. ' ') or ''
       -- the sign column takes 2 of the width, the indent 2, the badge and a space after the text
       local room = width - 2 - 2 - (badge ~= '' and vim.fn.strdisplaywidth(badge) + 1 or 0)
       table.insert(lines, '  ' .. fit(e.text, room))

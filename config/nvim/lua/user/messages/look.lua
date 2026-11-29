@@ -7,11 +7,12 @@
 --
 --   look.initials(name)  "AL" for "Ada Lindqvist", "ada.lindqvist@example.com" and "Ada"'s first two letters
 --   look.hue(name)       1 to 6, the same one for the same name everywhere (MessagesAvatar<n>, MessagesName<n>)
---   look.avatar(buf, ns, line, col, name[, name_end])
---                        the avatar before col of the 0-based line, drawn inline; name_end (a column) also
---                        colours the name from col to there in the avatar's colour
+--   look.avatar(buf, ns, line, col, name[, name_end[, quiet]])
+--                        the initials before col of the 0-based line, drawn inline in the name's hue (coloured
+--                        text, no block); name_end (a column) also colours the name from col to there in that
+--                        hue; quiet: both in MessagesQuiet instead (a bot, which rarely needs you)
 --   look.days(buf, ns, stamps[, opts])
---                        a line "── Today ──", "── Yesterday ──" or "── 24 Nov ──" above the first line of
+--                        a quiet line "Today", "Yesterday" or "24 Nov" above the first line of
 --                        each day, stamps[line] (1-based) being the unix time of the message on that line; the
 --                        buffer's lines stay as they are. opts.spans: only when the stamps cover several days
 --   look.window(win, kind, info)
@@ -53,12 +54,13 @@ function M.hue(name)
   return sum % hues + 1
 end
 
-function M.avatar(buf, ns, line, col, name, name_end)
+function M.avatar(buf, ns, line, col, name, name_end, quiet)
   local hue = M.hue(name)
-  vim.api.nvim_buf_set_extmark(buf, ns, line, col, { virt_text = { { ' ' .. M.initials(name) .. ' ', 'MessagesAvatar' .. hue }, { ' ' } },
+  local initials, named = quiet and 'MessagesQuiet' or 'MessagesAvatar' .. hue, quiet and 'MessagesQuiet' or 'MessagesName' .. hue
+  vim.api.nvim_buf_set_extmark(buf, ns, line, col, { virt_text = { { M.initials(name) .. ' ', initials } },
     virt_text_pos = 'inline', strict = false })
   if name_end and name_end > col then
-    vim.api.nvim_buf_set_extmark(buf, ns, line, col, { end_col = name_end, hl_group = 'MessagesName' .. hue, priority = 150,
+    vim.api.nvim_buf_set_extmark(buf, ns, line, col, { end_col = name_end, hl_group = named, priority = 150,
       strict = false })
   end
 end
@@ -83,7 +85,7 @@ function M.days(buf, ns, stamps, opts)
   end
   if opts and opts.spans and #days <= 1 then return end
   for _, l in ipairs(days) do
-    vim.api.nvim_buf_set_extmark(buf, ns, l - 1, 0, { virt_lines = { { { '── ' .. label(stamps[l]) .. ' ──', 'MessagesDay' } } },
+    vim.api.nvim_buf_set_extmark(buf, ns, l - 1, 0, { virt_lines = { { { label(stamps[l]), 'MessagesDay' } } },
       virt_lines_above = true, strict = false })
   end
 end
