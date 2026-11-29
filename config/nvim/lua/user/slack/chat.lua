@@ -11,8 +11,8 @@
 -- unread messages; its counts are the last answer of any unread list (summary), asked in a call of its own
 -- (conversations unread, without --messages) only when no list has brought one.
 --
--- The messages cache (user/messages/cache) keeps between sessions the conversations ;# lists (pick); a list asks
--- slackcli again (R).
+-- The messages cache (user/messages/cache) keeps between sessions the conversations ;# lists (pick), each list's
+-- last answer and the names it shows; a list asks slackcli again (R).
 -- Opening a message doesn't mark it read, because Slack keeps one read cursor per channel, so marking one would
 -- mark every message before it: `e` (done) moves the cursor up to the message on purpose. An action on the
 -- message being read goes on to the next one.
@@ -32,8 +32,11 @@ local look = require('user.messages.look')
 -- writes[buf] = { ws, channel, thread_ts, list, reader }: a write buffer's state, thread_ts nil for a new message
 local lists, readers, writes = {}, {}, {}
 
--- names[ws][user id] = the name to show; filled from the users every slackcli answer lists
+-- names[ws][user id] = the name to show; filled from the users every slackcli answer lists, and kept in the
+-- messages cache (key names) so a list read back from it shows names, not ids: names_dirty[ws] is set when an
+-- answer changed one, names_loaded[ws] once the cached ones are in
 local names = {}
+local names_dirty, names_loaded = {}, {}
 
 -- run(ws, args, on_done[, opts]): runs `slackcli <args> --json [--workspace <ws>]` without blocking nvim and calls
 -- on_done(data) with its decoded output ({} when it printed nothing, which an empty result does). A failure is
@@ -67,7 +70,10 @@ local function run(ws, args, on_done, opts)
       if not ok or type(data) ~= 'table' then data = {} end
       names[ws or ''] = names[ws or ''] or {}
       for _, u in ipairs(data.users or {}) do
-        names[ws or ''][u.id] = (u.real_name and u.real_name ~= '') and u.real_name or u.name
+        local name = (u.real_name and u.real_name ~= '') and u.real_name or u.name
+        if names[ws or ''][u.id] ~= name then
+          names[ws or ''][u.id], names_dirty[ws or ''] = name, true
+        end
       end
       vim.api.nvim_echo({ { '' } }, false, {})
       look.failed('slack:' .. (ws or ''))
@@ -329,8 +335,26 @@ local function conversation_name(ws, c)
 end
 
 -- results[key] = { rows, more }: each list's last answer (its first page), by result_key, kept while nvim runs
--- so a list opened again shows it at once while slackcli is asked again, which takes up to a minute
+-- and in the messages cache (key list:<kind>:<key>, with the names), so a list opened again, after a restart
+-- too, shows it at once while slackcli is asked again, which takes up to a minute
 local results = {}
+
+-- load_names(ws): the cached names of the workspace's users, under any this nvim has learnt, once
+local function load_names(ws)
+  if names_loaded[ws] then return end
+  names_loaded[ws] = true
+  local saved = cache.get('slack', ws, 'names')
+  if type(saved) ~= 'table' then return end
+  names[ws] = names[ws] or {}
+  for id, name in pairs(saved) do names[ws][id] = names[ws][id] or name end
+end
+
+-- save_names(ws): the names to the cache when an answer changed any
+local function save_names(ws)
+  if not names_dirty[ws] then return end
+  names_dirty[ws] = nil
+  cache.put('slack', ws, 'names', names[ws])
+end
 
 -- summary[ws] = { at, convs, threads, asking, failed }: what's unread in the workspace as the last unread answer
 -- listed it, for the sidebar: convs[id] = { id, name, dm, mentions, count, more, unread }. count is the number
@@ -376,6 +400,30 @@ local function result_key(state)
   return state.ws .. '\0' .. state.kind .. '\0' .. tostring(state.key)
 end
 
+-- remember(state, rows, more): the list's answer kept, in memory and in the cache; not for a page but the first
+local function remember(state, rows, more)
+  local key = result_key(state)
+  if not key then return end
+  results[key] = { rows = rows, more = more }
+  cache.put('slack', state.ws, 'list:' .. state.kind .. ':' .. tostring(state.key), results[key])
+  save_names(state.ws)
+end
+
+-- last_answer(state): the list's last answer, { rows, more }, from memory or the cache (after a restart); nil
+-- when there is none
+local function last_answer(state)
+  local key = result_key(state)
+  if not key then return nil end
+  if not results[key] then
+    local saved = cache.get('slack', state.ws, 'list:' .. state.kind .. ':' .. tostring(state.key))
+    if type(saved) == 'table' and type(saved.rows) == 'table' then
+      load_names(state.ws)
+      results[key] = saved
+    end
+  end
+  return results[key]
+end
+
 -- reload(buf[, on_done, quiet]): asks slackcli for the list's source again, keeping the cursor on the message
 -- it was on (else its line), then calls on_done(). Every list is newest first, as mail's are, whatever order
 -- slackcli gives. While it's asked, the list shows what it had (or its last answer, results) and the bar says
@@ -407,8 +455,7 @@ function M.reload(buf, on_done, quiet)
       if row then at[w] = row.channel .. '/' .. row.ts end
     end
     state.rows, state.more = rows, more
-    local key = result_key(state)
-    if key then results[key] = { rows = rows, more = more } end
+    remember(state, rows, more)
     render(buf)
     sidebar.refresh()
     for w, id in pairs(at) do
@@ -556,7 +603,7 @@ function M.open(ws, kind, arg, title)
     require('user.slack.keymaps').list_keys(buf)
   end
   lists[buf].title = title
-  local last = #lists[buf].rows == 0 and result_key(lists[buf]) and results[result_key(lists[buf])]
+  local last = #lists[buf].rows == 0 and last_answer(lists[buf])
   if last then lists[buf].rows, lists[buf].more = last.rows, last.more end
   local old = vim.api.nvim_get_current_buf()
   -- the list this window showed takes its reader with it
@@ -995,7 +1042,7 @@ local function after(ctx, drop)
     end
     state.rows = vim.tbl_filter(function(r) return not drop(r) end, state.rows)
     local key = result_key(state)
-    if key and results[key] then results[key].rows = state.rows end
+    if key and results[key] then remember(state, state.rows, results[key].more) end
   end
   render(ctx.list)
   if not on_shown then return end
