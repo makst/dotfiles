@@ -57,8 +57,9 @@ Reading mail
 2. `j`/`k` and Enter: the message opens below the list and is marked read; `]]` / `[[` in it go to the next
    / previous one.
 3. `e` archives, `dd` deletes, `s` stars, `U` marks unread, `M` moves to another mailbox. Done on the message
-   the reader shows (in the reader, or on its line of the list), the reader then shows the next one. In the
-   list, `V` selects several messages for the same keys.
+   the reader shows (in the reader, or on its line of the list), the reader then shows the next one. The list
+   and the reader change first and himalaya is asked after, so a key never waits for the server; if it fails,
+   the list is read again and the error shown. In the list, `V` selects several messages for the same keys.
 4. `g/` searches the mailbox: `from:alice is:unread has:attachment date:2w "a phrase"`; an empty search lists
    everything again.
 
@@ -243,4 +244,9 @@ Decisions
   aren't either.
 - **The next message after an action**: going through a mailbox is one decision per message, so an action on
   the message being read shows the next one instead of leaving you in the list.
+- **Act first, ask after**, for every account: over IMAP an action takes seconds, and the next message is
+  known without the answer (it is the one below, found by its id). So the key changes the list and shows the
+  next message, then runs the command; a failure reloads the list, which shows what the mailbox really holds,
+  and himalaya's error is shown. While several actions are running the list isn't reloaded, so it doesn't jump
+  back; the last one to finish reloads it.
 - **`:w` asks before it sends**: writing is where you save; a send that can't be taken back gets a question.

@@ -6,8 +6,9 @@
 -- the JSON its commands print; pandoc (with config/himalaya/html.lua) turns an HTML body into
 -- Markdown, macOS's textutil into text when pandoc is missing; the rest is plain Lua.
 --
--- Nothing is kept between sessions: each list asks himalaya again (R), and an action reloads the list it came
--- from. Writing is a buffer of headers and a body; :w asks whether to send it or save it to the drafts, and
+-- Nothing is kept between sessions: each list asks himalaya again (R). An action (archive, delete, move, star,
+-- mark) is done in the list and the reader first, which show the next message at once, and then asked of
+-- himalaya; if that fails, the list is reloaded and the error shown. Writing is a buffer of headers and a body; :w asks whether to send it or save it to the drafts, and
 -- himalaya builds the message (encoding, threading headers, the answered flag, a forward's attachments). Enter
 -- in the drafts writes a saved draft again; an action on the message being read goes on to the next one. A
 -- view (this Mac's ~/.config/dotfiles/himalaya-views.lua) is a mailbox opened with a search; gS saves the
@@ -558,14 +559,16 @@ function M.step(delta)
   end
 end
 
--- after(ctx[, removes]): reloads the list an action came from. When the action was on the message the reader
--- shows (in the reader, or on its line of the list), the reader then shows the list's next message, so a
--- mailbox is gone through one decision per message. Without a next one (the end of the page, or the action
--- was on other messages), a message moved or deleted (removes) closes the reader, and one starred or marked
--- stays in it.
-local function after(ctx, removes)
-  sync.later(ctx.account)
-  local state = lists[ctx.list]
+-- act(ctx, removes, args, apply): an action on ctx's messages (archive, delete, move: removes; star, mark: apply
+-- changes each envelope), done in the list first and then asked of himalaya with args, so the key doesn't wait
+-- for it. When it was on the message the reader shows (in the reader, or on its line of the list), the reader
+-- shows the list's next one at once, found by id, so a mailbox is gone through one decision per message.
+-- Without a next one (the end of the page, or the action was on other messages), a message moved or deleted
+-- closes the reader, and one starred or marked stays in it. When the last action in flight on the list has
+-- finished, or one failed (himalaya's error is shown), the list is asked again so it is what the mailbox is.
+local inflight = {}
+local function act(ctx, removes, args, apply)
+  local list, state = ctx.list, lists[ctx.list]
   local shown = ctx.reader and readers[ctx.reader]
   local next_id
   if shown and #ctx.ids == 1 and shown.id == ctx.ids[1] then
@@ -573,25 +576,41 @@ local function after(ctx, removes)
       if env.id == ctx.ids[1] and state.envelopes[i + 1] then next_id = state.envelopes[i + 1].id end
     end
   end
-  if removes and ctx.reader and not next_id then close_reader(ctx.list) end
-  M.reload(ctx.list, nil, function()
-    if not next_id then return end
-    -- by id: the list may have changed (a search for is:unread drops a message once it's read)
+  if removes then
+    local gone = {}
+    for _, id in ipairs(ctx.ids) do gone[id] = true end
+    state.envelopes = vim.tbl_filter(function(e) return not gone[e.id] end, state.envelopes)
+    if type(state.total) == 'number' then state.total = math.max(0, state.total - #ctx.ids) end
+  else
+    for _, env in ipairs(ctx.envelopes) do apply(env) end
+  end
+  render(list)
+  if next_id then
     for i, env in ipairs(state.envelopes) do
       if env.id == next_id then
-        for _, w in ipairs(vim.fn.win_findbuf(ctx.list)) do vim.api.nvim_win_set_cursor(w, { i, 0 }) end
-        return M.read(env, ctx.list)
+        for _, w in ipairs(vim.fn.win_findbuf(list)) do vim.api.nvim_win_set_cursor(w, { i, 0 }) end
+        M.read(env, list)
       end
     end
-    if removes then close_reader(ctx.list) end
-  end)
+  elseif removes and ctx.reader then
+    close_reader(list)
+  end
+  inflight[list] = (inflight[list] or 0) + 1
+  local function settled()
+    inflight[list] = inflight[list] - 1
+    if inflight[list] == 0 and lists[list] then sync.reload(list) end
+  end
+  run(ctx.account, args, function()
+    sync.later(ctx.account)
+    settled()
+  end, { quiet = true, on_fail = settled })
 end
 
 -- delete(): moves the messages to the trash (deletes them for good when they're in it already)
 function M.delete()
   local ctx = context()
   if not ctx then return end
-  run(ctx.account, vim.list_extend({ 'message', 'delete', '-m', box(ctx.account, ctx.mailbox) }, ctx.ids), function() after(ctx, true) end)
+  act(ctx, true, vim.list_extend({ 'message', 'delete', '-m', box(ctx.account, ctx.mailbox) }, ctx.ids))
 end
 
 -- move([to]): moves the messages to a mailbox of their account: to, or the one picked from its mailboxes
@@ -599,8 +618,8 @@ function M.move(to)
   local ctx = context()
   if not ctx then return end
   local function go(dest)
-    run(ctx.account, vim.list_extend({ 'message', 'move', '--from', box(ctx.account, ctx.mailbox), '--to', box(ctx.account, dest) }, ctx.ids),
-      function() after(ctx, true) end)
+    act(ctx, true, vim.list_extend({ 'message', 'move', '--from', box(ctx.account, ctx.mailbox), '--to',
+      box(ctx.account, dest) }, ctx.ids))
   end
   if to then go(to) else M.pick_mailbox('move to', function(_, mailbox) go(mailbox) end, ctx.account) end
 end
@@ -612,8 +631,11 @@ function M.toggle(flag)
   if not ctx then return end
   local all = true
   for _, env in ipairs(ctx.envelopes) do all = all and has_flag(env, flag) end
-  run(ctx.account, vim.list_extend({ 'flag', all and 'remove' or 'add', '-m', box(ctx.account, ctx.mailbox), '-f', flag }, ctx.ids),
-    function() after(ctx) end)
+  act(ctx, false, vim.list_extend({ 'flag', all and 'remove' or 'add', '-m', box(ctx.account, ctx.mailbox), '-f', flag },
+    ctx.ids), function(env)
+    env.flags = vim.tbl_filter(function(f) return f.iana ~= flag end, env.flags or {})
+    if not all then table.insert(env.flags, { iana = flag }) end
+  end)
 end
 
 -- page(delta): the next (1) or previous (-1) page of the list
