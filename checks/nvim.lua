@@ -11,6 +11,8 @@
 --   views:    each mail view a new Mac starts with (config/machine/himalaya-views.lua) has a name, an account
 --             of config/himalaya/config.toml, a mailbox and a search, and no account has two of one name; each
 --             Slack view (config/machine/slack-views.lua) has a name, the workspace '*' and a source, each name once
+--   cache:    user/messages/cache.lua makes directories mode 700 and files 600, gives back what it was given,
+--             drops a corrupt file (in a throwaway cache directory)
 local repo = arg[1]
 local files = { unpack(arg, 2) }
 local config = repo .. '/config/nvim'
@@ -260,3 +262,46 @@ for i, v in ipairs(slack) do
   end
 end
 count('views', #views + #slack)
+
+-- cache: user/messages/cache.lua keeps work messages in plain files, so it must make its directories mode 700
+-- and its files 600 (fixing a directory that exists with a wider mode), give back what it was given, and drop
+-- a corrupt file. Run against a throwaway cache directory (XDG_CACHE_HOME), never the real one.
+do
+  local base = vim.fn.tempname()
+  vim.uv.os_setenv('XDG_CACHE_HOME', base)
+  package.path = repo .. '/config/nvim/lua/?.lua;' .. package.path
+  local ok, cache = pcall(require, 'user.messages.cache')
+  if not ok then
+    problem('cache', 'user/messages/cache.lua: ' .. tostring(cache))
+  else
+    local function mode(path)
+      local stat = vim.uv.fs_stat(path)
+      return stat and string.format('%o', bit.band(stat.mode, 511)) or 'missing'
+    end
+    local root = base .. '/nvim/messages'
+    vim.fn.mkdir(root .. '/slack', 'p')
+    vim.uv.fs_chmod(root .. '/slack', tonumber('755', 8)) -- an existing directory with a wider mode
+    cache.put('slack', 'acme', 'list:unread', { rows = { 1, 2 } })
+    vim.wait(2000, function() return #vim.fn.glob(root .. '/slack/acme/*.json', false, true) == 1 end)
+    for _, dir in ipairs({ root, root .. '/slack', root .. '/slack/acme' }) do
+      if mode(dir) ~= '700' then problem('cache', dir:sub(#base + 1) .. ' is mode ' .. mode(dir) .. ', not 700') end
+    end
+    local files = vim.fn.glob(root .. '/slack/acme/*.json', false, true)
+    if #files ~= 1 then
+      problem('cache', 'put wrote ' .. #files .. ' files, not 1')
+    else
+      if mode(files[1]) ~= '600' then problem('cache', 'a cached file is mode ' .. mode(files[1]) .. ', not 600') end
+      local value, at = cache.get('slack', 'acme', 'list:unread')
+      if not (type(value) == 'table' and value.rows and value.rows[2] == 2 and at) then
+        problem('cache', 'get gives back something else than put was given')
+      end
+      vim.fn.writefile({ '{ not json' }, files[1])
+      if cache.get('slack', 'acme', 'list:unread') ~= nil or vim.uv.fs_stat(files[1]) then
+        problem('cache', 'a corrupt file is not ignored and removed')
+      end
+    end
+    cache.clear()
+    if vim.uv.fs_stat(root) then problem('cache', 'clear() leaves the cache') end
+  end
+end
+count('cache', 1)

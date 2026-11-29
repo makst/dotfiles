@@ -70,8 +70,10 @@ Going through what's unread
    one as well; read a conversation's messages before pressing `e` on one. Opening a message marks nothing.
 4. The first 15 conversations are read (10 in `mentions`, which slackcli reads first); the bar says how many
    more are unread. `R` after you're done reads them. A list opened again shows its last answer at once, with
-   `refreshing…` in the bar until Slack's comes, and a list on screen asks again by itself every 5 minutes,
-   the cursor staying on its message.
+   `refreshing…` in the bar until Slack's comes, also the first time after restarting nvim ([the
+   cache](#config)), and a list on screen asks again by itself every 5 minutes, the cursor staying on its
+   message. A few seconds after nvim starts, each view is asked for in the background, one after another, so
+   they are all there when you open them.
 5. Narrower views of what's unread, with the same keys ([Views](#views)): `★ DMs` (DMs and group DMs),
    `★ mentions` (conversations that mention you), `★ channels` (channels only) and `★ threads` (threads you
    follow with unread replies, as in Slack's Threads view).
@@ -148,7 +150,7 @@ In a list and in the reader (`;?` lists them):
 | `g/` | search the workspace |
 | `gS` | save the list as a view, for `;#`, `:Slack` and `slack` |
 | `go` | open the message in Slack (the app, else the browser) |
-| `R` | read the list again |
+| `R` | read the list again (in the reader: the thread, from Slack) |
 | `,e` | show / hide the sidebar (and move into it when showing) |
 | `q` | close the reader, or the list and its tab |
 
@@ -161,6 +163,7 @@ Commands
 |---|---|
 | `slack [<workspace>] [<view> \| <source>]` | what's unread in the default workspace, or another one, a view by name or a source ([Views](#views)), in nvim |
 | `:Slack [<workspace>] [<view> \| <source>]` | the same inside nvim |
+| `:Messages clear-cache [slack]` | forget what nvim kept of Slack's messages on disk |
 | `slackcli <command> --workspace <name> --json` | any command for that workspace, as JSON; `--help` on each says its JSON's shape |
 | `slackcli conversations unread --messages` | the unread messages, a conversation at a time |
 | `slackcli conversations read <channel> [--thread-ts <ts>]` | a channel's messages, or one thread |
@@ -175,11 +178,12 @@ Config
 |---|---|---|
 | `slackcli` formula | `Brewfile`, from the `shaharia-lab/tap` tap | the CLI, a native arm64 binary |
 | this Mac's views | `~/.config/dotfiles/slack-views.lua` (from `config/machine/slack-views.lua`) | the views, one `{ name, workspace, source }` per line, read by nvim's Slack each time and added to by `gS`; until it's there, nvim reads the repo's starting set |
-| `;#`'s conversations | the messages cache, `~/.cache/nvim/messages/slack/<workspace>/` | the channels, DMs and group DMs you're in, written by `chat.lua` through `user/messages/cache.lua` (directories mode 700, files 600); `:Messages clear-cache slack` lists them again now |
+| `;#`'s conversations | the messages cache, `~/.cache/nvim/messages/slack/<workspace>/` | written by `chat.lua` through `user/messages/cache.lua`, directories mode 700, files 600, one file per key: `conversations` (what `;#` lists, kept a day), `list:<kind>:<key>` (each list's last answer, first page), `names` (who the user ids are) and `thread:<channel>:<ts>` (each thread read, with the reply count and newest reply the list knew); `:Messages clear-cache slack` empties it, and so does deleting the directory |
+| prefetch | `config/nvim/lua/user/slack/config.lua`, the `prefetch` setting | `true` asks Slack for this Mac's views in the background five seconds after nvim starts (with `slackcli` installed and a workspace logged in); `false` only asks when a list is opened |
 | the logins | the macOS Keychain (service `slackcli`) with `--secret-backend keychain`, else `~/.config/slackcli/workspaces.json` | each workspace's session and which is the default, written by `slackcli auth`; not in the repo, and nothing to link |
 | `slack` | `zsh/functions/slack.zsh` | `nvim +Slack` |
 | nvim's Slack | `config/nvim/lua/user/slack/` | `chat.lua` the lists, reader and writing; `emoji.lua` Slack's emoji by name, generated from iamcal/emoji-data (its top comment has the command); `keymaps.lua` the keys; `config.lua` `:Slack` and the colours (`SlackReaction`, `SlackReactionMine` for the chips, the rest links to the theme's groups) |
-| how messages look | `config/nvim/lua/user/messages/` | shared with mail: `look.lua` the avatars, day lines, current-message bar, status line (a lualine extension, listed in `lualine.lua`) and winbar focus; `config.lua` the colours `MessagesAvatar1`–`6` and `MessagesName1`–`6` (made from the theme's red, yellow, green, cyan, blue and magenta), `MessagesBar`, `MessagesDay`, `MessagesWinBar`, `MessagesStatus*`, `MessagesSide*` and `MessagesBadge*` for the sidebar |
+| how messages look | `config/nvim/lua/user/messages/` | shared with mail: `cache.lua` the messages cache (`get`, `put`, `clear`; its top comment says what it writes); `look.lua` the avatars, day lines, current-message bar, status line (a lualine extension, listed in `lualine.lua`) and winbar focus; `config.lua` the colours `MessagesAvatar1`–`6` and `MessagesName1`–`6` (made from the theme's red, yellow, green, cyan, blue and magenta), `MessagesBar`, `MessagesDay`, `MessagesWinBar`, `MessagesStatus*`, `MessagesSide*` and `MessagesBadge*` for the sidebar |
 | the sidebar | `config/nvim/lua/user/messages/sidebar.lua`, `keymaps.lua` | the window on the left (30 columns, manual folds) and its keys, shared with mail; Slack's part is at the end of `chat.lua`'s lists: which views and conversations, and the counts |
 
 To look out for
@@ -205,12 +209,21 @@ To look out for
   at once.
 - A list updates by itself only while it's on screen, every 5 minutes; `R` asks at once. `;#`'s
   conversations are kept a day: a channel you joined or a DM started since shows after the next listing (or
-  after deleting the cache file).
+  after `:Messages clear-cache slack`).
+- **Messages are kept on disk**, in plain files in the cache directory (private to you: mode 700 and 600), so
+  the work messages of every list and thread you opened are there until `:Messages clear-cache slack`.
+- A thread shown from the cache is as old as the list row that opened it: a reaction or an edit made by
+  someone else shows after the list reads a newer reply, or with `R` in the reader. A thread whose row is
+  itself a reply (a search hit) is always asked for.
+- `e`, `+`, `-` and sending change the screen first and ask Slack after; when slackcli refuses, the change is
+  undone (the line, the chip, the message, the sidebar entry come back, a message you wrote reopens in its
+  buffer) and slackcli's error is shown, so for a moment the screen can say something Slack hasn't done yet.
+  `U`, `s` and drafts still wait for Slack.
 - A draft needs the browser session; with an app token `d` fails.
 - An unread list takes 20–30 s: slackcli waits between calls (at most two at once, 200 ms apart, about
   Slack's own limit) and looks up every conversation's and author's name again each time, about 100 calls for
-  15 conversations. The last answer of each list is kept while nvim runs, not on disk, so the first open after
-  starting nvim waits.
+  15 conversations. The last answer of each list is kept on disk, so after starting nvim the lists show at
+  once, and the prefetch asks for the views one after another in the background.
 
 Decisions
 ---
@@ -232,8 +245,14 @@ Decisions
 - **Views per Mac, as mail's**: a work Mac and a home Mac want different views, and a view of one workspace
   would name it, which the repo can't; so the views are a file in `~/.config/dotfiles` next to mail's, and the
   repo only has the starting set, every view of every workspace (`'*'`).
-- **The last answer kept in memory, not on disk**: a file would only spare the wait of the first open after
-  starting nvim, as Slack has to be asked anyway, and would keep work messages in a plain file.
+- **The last answer and the threads kept on disk**: the wait of the first open after starting nvim is the
+  slow part (a minute for an unread list), and that is worth plain files of work messages in a cache
+  directory only you can read; `:Messages clear-cache` removes them. A thread is asked for again only when its
+  list row says there is a newer reply, as one call per thread is what makes reading a long list slow.
+- **Views prefetched, one at a time**: slackcli is rate limited, so the views are asked for in a row, never
+  together, a few seconds after start so nvim's start-up doesn't change; `prefetch` in `config.lua` turns it off.
+- **Act first, ask after**: `e` and `+` waiting a minute for Slack made the keys feel broken; they change the
+  screen at once and undo it, with slackcli's error, when Slack says no.
 - **Nothing marked read on opening**: Slack's read cursor is per channel, so `e` moves it on purpose.
 - **Newest first, and `e` done with a whole conversation**: every list reads like mail's. Marking one message
   read marks the older ones in its channel too, which in a newest-first list are the ones not seen yet, so

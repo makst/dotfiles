@@ -174,6 +174,13 @@ check_mail_views() {
   note+=" views"
 }
 
+# messages cache: nvim's user/messages/cache.lua makes its directories mode 700 and its files 600 (it holds work
+# messages), returns what it was given and drops a corrupt file; tried in a throwaway cache directory
+check_messages_cache() {
+  nvim_results cache || return
+  note+=" cache check"
+}
+
 # agent tools: each zsh/functions/*.zsh that defines _agent_<t>_start defines the whole interface of the agent
 # layer (zsh/functions/agent.zsh, docs/agent.md): start, ask, resume, review, sessions, preview and hooks, and the
 # file _agent_<t>_hooks prints is in the repo. This one fails: a tool missing a function breaks `agent`,
@@ -506,6 +513,7 @@ check -w "every nvim key has a desc, for ;?" check_descs
 check -w "every nvim key is bound in a keymaps.lua" check_nvim_keymaps
 check -w "a plugin's internals are required from one nvim file" check_nvim_internals
 check "every mail and Slack view a new Mac gets can be opened" check_mail_views
+check "the messages cache keeps its directories private (700) and its files 600" check_messages_cache
 check -w "every TUI in the Brewfile has its vim keys in docs/vim-keys.md" check_tui_keys
 check "every agent tool has the whole interface" check_agent_tools
 check "every agent tool's hooks run the rm guard" check_agent_rm_guard

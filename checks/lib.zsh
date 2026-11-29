@@ -283,7 +283,7 @@ nvim_results() {
     case $line in
       ("count $1 "*) note=${line##* } ;;
       ("$1: "*) print -r -- ${line#$1: } ;;
-      (count\ *|syntax:\ *|requires:\ *|plugins:\ *|descs:\ *|keymaps:\ *|internals:\ *|views:\ *) ;;
+      (count\ *|syntax:\ *|requires:\ *|plugins:\ *|descs:\ *|keymaps:\ *|internals:\ *|views:\ *|cache:\ *) ;;
       (*) print -r -- $line ;; # nvim itself failed
     esac
   done
