@@ -5,7 +5,7 @@
 -- (in the thread), c write a new message (in the channel), e done (unread: the conversation marked read; a
 -- channel: read up to here; Later: completed), s save for later, U unread from here, g/ search, gS save the list
 -- as a view, R reload, ]] / [[ next / previous (a page in the list, a message in the reader), go open it in
--- Slack, q close. + reacts, which mail has no use for.
+-- Slack, q close. + reacts and - takes your reaction away, which mail has no use for.
 local M = {}
 
 local function chat() return require('user.slack.chat') end
@@ -19,6 +19,7 @@ local function shared(buf)
   map('s', function() chat().save() end, 'save for later; then the next message')
   map('U', function() chat().unread() end, 'mark the channel unread from this message')
   map('+', function() chat().react() end, 'react with an emoji, picked from a list')
+  map('-', function() chat().unreact() end, 'take one of your reactions away (more than one: pick it)')
   map('go', function() chat().browser() end, 'open the message in Slack')
   map('R', function() chat().reload() end, 'reload the list')
   map('g/', function() chat().search() end, 'search (from:@alice in:#channel has:link after:2026-11-01 …)')

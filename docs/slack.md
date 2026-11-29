@@ -50,7 +50,8 @@ Going through what's unread
 1. `slack` in the shell, `:Slack` in nvim, or `;#` and `★ <workspace>  unread`: the unread messages, the
    newest first, as every list here is (mail's too).
 2. Enter on the first one: its thread opens below. Then one key per message: `e` done, `r` and `:w` `s` to
-   answer in the thread, `s` to do later, `+` to react, `]]` to skip it. `e` and `s` open the next one.
+   answer in the thread, `s` to do later, `+` to react (`-` takes it back), `]]` to skip it. `e` and `s`
+   open the next one.
 3. `e` is done with the whole conversation: it's marked read and all its messages leave the list, the older
    ones further down too. Slack keeps one read cursor per channel, so marking one message marks every older
    one as well; read a conversation's messages before pressing `e` on one. Opening a message marks nothing.
@@ -130,13 +131,14 @@ In a list and in the reader (`;?` lists them):
 | `s` | save for later (a to-do in Later); then the next message |
 | `U` | the channel marked unread from this message on; then the next message |
 | `+` | react with an emoji, picked from a list (Slack's emoji and the workspace's own, the usual ones first: 👀 👍 ✅ 🙏 🎉 …); a name typed that matches nothing is sent as it is |
+| `-` | take one of your reactions away; with more than one of yours on the message, pick it from a list |
 | `g/` | search the workspace |
 | `gS` | save the list as a view, for `;#`, `:Slack` and `slack` |
 | `go` | open the message in Slack (the app, else the browser) |
 | `R` | read the list again |
 | `q` | close the reader, or the list and its tab |
 
-In the reader, `r`, `s`, `+` and `go` act on the message under the cursor, which may be a reply; `e` and `U`
+In the reader, `r`, `s`, `+`, `-` and `go` act on the message under the cursor, which may be a reply; `e` and `U`
 on the list's message. In a write buffer, `:w` sends it or saves it as a Slack draft.
 
 Commands

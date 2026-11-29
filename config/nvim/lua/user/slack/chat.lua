@@ -807,6 +807,54 @@ local function pick_emoji(ws, on_pick)
   end, { quiet = true, on_fail = show })
 end
 
+-- me[ws]: your user id in the workspace (slackcli auth whoami), asked once per nvim, so - lists only yours
+local me = {}
+
+-- unreact(): -, one of your reactions taken off the message: the message is asked again (so a reaction just
+-- added counts), then the only one of yours goes at once, or you pick it when there are more
+function M.unreact()
+  local ctx = context()
+  if not ctx then return end
+  local msg = ctx.msg
+  local function refresh()
+    if ctx.reader and readers[ctx.reader] then M.read(ctx.row, ctx.list) end
+  end
+  local function remove(name)
+    run(ctx.ws, { 'messages', 'unreact', '--channel-id', msg.channel, '--timestamp', msg.ts, '--emoji', name },
+      function()
+        vim.notify('Took :' .. name .. ': away', vim.log.levels.INFO)
+        refresh()
+      end)
+  end
+  local function choose(id)
+    run(ctx.ws, { 'conversations', 'get', msg.channel, msg.ts, '--fields', 'reactions' }, function(data)
+      local mine = vim.tbl_filter(function(r) return vim.tbl_contains(r.users or {}, id) end,
+        data.message and data.message.reactions or {})
+      if #mine == 0 then return vim.notify('No reaction of yours on this message', vim.log.levels.INFO) end
+      if #mine == 1 then return remove(mine[1].name) end
+      emoji_names = emoji_names or require('user.slack.emoji')
+      local entries = vim.tbl_map(function(r)
+        return string.format('%s\t%s  :%s:', r.name, emoji_names[r.name] or '··', r.name)
+      end, mine)
+      require('fzf-lua').fzf_exec(entries, require('user.fzf-lua.config').picker('unreact', {
+        fzf_opts = { ['--no-multi'] = true, ['--delimiter'] = '\t', ['--with-nth'] = '2..' },
+        actions = {
+          enter = function(selected)
+            local name = selected[1] and selected[1]:match('^([^\t]+)\t')
+            if name then remove(name) end
+          end,
+        },
+      }))
+    end, { quiet = true })
+  end
+  if me[ctx.ws or ''] then return choose(me[ctx.ws or '']) end
+  run(ctx.ws, { 'auth', 'whoami' }, function(data)
+    if not data.user_id then return vim.notify('slackcli auth whoami gave no user', vim.log.levels.ERROR) end
+    me[ctx.ws or ''] = data.user_id
+    choose(data.user_id)
+  end, { quiet = true })
+end
+
 -- react(): +, an emoji reaction to the message, picked by name (pick_emoji)
 function M.react()
   local ctx = context()
