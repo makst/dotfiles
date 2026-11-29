@@ -26,11 +26,14 @@ What it is
   (`gx` opens it), `:wave:` shows as the emoji (a workspace's own emoji stay `:name:`), and a bot slackcli
   can't name is `bot`. A bullet's or an emoji's wrapped lines go on under the text after it; the window's
   bar names the channel and the thread, and which message of the list it is.
-  A list row shows the time (indented as in mail's list, so the two line up), the channel (dim), the sender
+  A list row starts with a gutter of four columns as in mail's list, so the two line up: `@` in the third when the
+  message has files (mail's `•` unread and `*` flagged have no counterpart: slackcli's messages say nothing of
+  being saved or of a channel's read position). Then the time, the channel (dim), the sender
   (`Penelope C.`), the message on one line with its markup drawn and, when it has replies, `↳ 12` at the end.
   Each sender's name is in a colour picked from the name, after two initials in the same colour (not in a
   channel's own list), and a bot's row is dim all through. Where most days have one message (a quiet
-  channel), the day goes in the row and is left out where the row above has it; elsewhere each day has a bold
+  channel), the day goes in the row in place of the gutter and is left out where the row above has it;
+  elsewhere each day has a bold
   line with a dim rule above its first message, and a blank line above that (`Today`, `Yesterday`, then
   `Thu 27 Nov`; in a thread only when it spans days). Reactions are chips, yours underlined in the accent; the
   list leaves them out. The message under the cursor has a green bar in the sign column (all its lines, in the

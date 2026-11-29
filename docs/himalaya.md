@@ -14,9 +14,14 @@ What it is
   tab of its own (`;@` lists every account's mailboxes); Enter opens a message in the reader below it, and
   `r`, `a` or `f` open a buffer to write the reply in. `config/nvim/lua/user/himalaya` is a thin layer: every
   list, message and action is a `himalaya --json` command, so nvim shows whatever the CLI sees and keeps no
-  copy of its own. A row shows the time, the sender and the subject. Each sender has two initials in a colour
-  picked from the name, the name in the same colour, and each day a bold line with a dim rule above its first
-  message, after a blank line (`Today`, `Yesterday`, then `Thu 27 Nov`).
+  copy of its own. A row starts with a gutter of three marks (`•` for unread in bold, `*` flagged, `@` an
+  attachment,
+  the last two dim), then the time, the sender (`Penelope C.`, as in Slack's list) and the subject; unread rows
+  are bold. Each sender has two initials in a colour picked from the name, the name in the same colour; a sender
+  that only sends (`no-reply`, `notifications`, `calendar-notification`, `mailer-daemon`, also with a prefix or
+  suffix) has the whole row dim, its `•` still bold. Each day has a bold line with a dim rule above its first
+  message, after a blank line (`Today`, `Yesterday`, then `Thu 27 Nov`); in a mailbox where most days have one
+  message the day goes in the row instead, after the marks, and is left out where the row above has it.
   The message under the cursor has a green bar in the sign column, the status line shows the mode, the
   mailbox and `● ok`, `refreshing…` or himalaya's last error, and the focused window's bar is in the accent,
   the other one dim. The reader opens with the headers as a block: the subject in bold, the sender with its

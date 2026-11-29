@@ -110,14 +110,8 @@ local function fit(text, width)
 end
 
 -- when(ts[, full]): a Slack timestamp (seconds.micro) in local time: the time (a list's day lines give the day);
--- full, the day too: Wed 26 Nov 09:04, with the year when it isn't this one
-local function when(ts, full)
-  local t = tonumber(ts)
-  if not t then return '' end
-  if not full then return os.date('%H:%M', t) end
-  local year = os.date('%Y', t) == os.date('%Y') and '' or ' %Y'
-  return os.date('%a ', t) .. tonumber(os.date('%d', t)) .. os.date(' %b' .. year .. ' %H:%M', t)
-end
+-- full, the day too: Wed 26 Nov 09:04, with the year when it isn't this one (user/messages/look)
+local function when(ts, full) return look.when(tonumber(ts), full) end
 
 local emoji_names
 
@@ -284,32 +278,22 @@ local function list_title(state)
     'matching ' .. (state.query or '') or state.name)
 end
 
--- short(name): a person's name as a list shows it, the last word cut to its initial: "Penelope C.",
--- "M. Reza N."; one word, or a name that isn't a person's (@here, #channel), as it is
-local function short(name)
-  local words = vim.split(vim.trim(name or ''), '%s+')
-  if #words < 2 or name:match('^[@#]') then return name end
-  words[#words] = vim.fn.strcharpart(words[#words], 0, 1) .. '.'
-  return table.concat(words, ' ')
-end
-
--- render(buf): writes a list buffer's rows, one line each: the time, the channel (not in a channel's own list,
--- quiet), the sender (short), the message on one line with its markup drawn (preview) and, when it has replies,
--- "↳ n" at the end. In a list whose days mostly have one message the day goes in the row (left out where the row
--- above has it), else a line above each day's first row (user/messages/look). Each sender has their initials,
--- except in a channel's own list, where the coloured name is enough; a bot's row is quiet all through. A
--- message's reactions aren't in the list, only in the reader.
+-- render(buf): writes a list buffer's rows, one line each: a gutter of 4 columns with @ at column 2 when the
+-- message has files (as mail's list has its marks; Slack's messages carry no saved flag, so no *), the time (ending
+-- at column 9 as in mail's list), the channel (not in a channel's own list, quiet), the sender (short, 16 columns),
+-- the message on one line with its markup drawn (preview) and, when it has replies, "↳ n" at the end. In a list
+-- whose days mostly have one message (look.dated) the day goes in the row in place of the gutter (left out where
+-- the row above has it), else a line above each day's first row (user/messages/look). Each sender has their
+-- initials, except in a channel's own list, where the coloured name is enough; a bot's row is quiet all through.
+-- A message's reactions aren't in the list, only in the reader.
 local function render(buf)
   local state = lists[buf]
   local src = sources[state.kind]
   local lines, cols = {}, {}
   local wide = state.kind ~= 'channel'
-  local seen, n_days = {}, 0
-  for _, row in ipairs(state.rows) do
-    local day = os.date('%Y-%m-%d', tonumber(row.ts) or 0)
-    if not seen[day] then seen[day], n_days = true, n_days + 1 end
-  end
-  local dated = n_days * 2 > #state.rows
+  local stamps = {}
+  for i, row in ipairs(state.rows) do stamps[i] = tonumber(row.ts) or 0 end
+  local dated = look.dated(stamps)
   local win = vim.fn.win_findbuf(buf)[1]
   -- the sign column takes 2, the initials 3
   local width = (win and vim.api.nvim_win_get_width(win) or vim.o.columns) - 2 - (wide and 3 or 0)
@@ -319,13 +303,13 @@ local function render(buf)
     local day = t and os.date('%Y-%m-%d', t)
     local date = (dated and t and day ~= last_day) and look.day(t) or ''
     last_day = day
-    -- the time ends at column 9 as in mail's list (its marks take the first 4); in a dated list the day goes there
-    local head = dated and string.format('%10s %5s  ', date, when(row.ts)) or string.format('    %5s  ', when(row.ts))
+    local has_files = type(row.files) == 'table' and #row.files > 0
+    local head, c0 = look.head(when(row.ts), dated and date or nil, not dated and (has_files and '  @' or '   ') or nil)
     local c1 = #head
     if wide then head = head .. fit(row.cname, 16) .. '  ' end
     local c2 = #head
     local name = who(state.ws, row.user, row.username)
-    head = head .. fit(short(name), 16)
+    head = head .. fit(look.short(name), 16)
     local c3 = #head
     head = head .. '  '
     local replies = (row.replies or 0) > 0 and ('  ↳ ' .. row.replies) or ''
@@ -333,7 +317,7 @@ local function render(buf)
     local p = preview(state.ws, row, room)
     local body = p.text
     if replies ~= '' then body = body .. string.rep(' ', room - wrap.width(body)) .. replies end
-    table.insert(cols, { c1, c2, c3, name, #head, p.marks, replies ~= '' and #head + #p.text })
+    table.insert(cols, { c1, c2, c3, name, #head, p.marks, replies ~= '' and #head + #p.text, c0, has_files })
     table.insert(lines, head .. body)
   end
   if #lines == 0 and state.loading then
@@ -345,14 +329,11 @@ local function render(buf)
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
   vim.bo[buf].modifiable, vim.bo[buf].modified = false, false
   vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
-  if not dated then
-    local stamps = {}
-    for i, row in ipairs(state.rows) do stamps[i] = tonumber(row.ts) end
-    look.days(buf, ns, stamps)
-  end
+  if not dated then look.days(buf, ns, stamps) end
   for i, c in ipairs(cols) do
     local l = i - 1
-    vim.api.nvim_buf_set_extmark(buf, ns, l, 0, { end_col = c[1] - 2, hl_group = 'SlackDate' })
+    vim.api.nvim_buf_set_extmark(buf, ns, l, c[8], { end_col = c[1] - 2, hl_group = 'SlackDate' })
+    if c[9] then vim.api.nvim_buf_set_extmark(buf, ns, l, 2, { end_col = 3, hl_group = 'MessagesQuiet', priority = 200 }) end
     if wide then vim.api.nvim_buf_set_extmark(buf, ns, l, c[1], { end_col = c[2] - 2, hl_group = 'SlackListChannel' }) end
     local bot = state.rows[i].bot
     if wide then look.avatar(buf, ns, l, c[2], c[4], c[3], bot) else look.name(buf, ns, l, c[2], c[4], c[3], bot) end

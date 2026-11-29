@@ -10,6 +10,20 @@
 --                        the name from col to name_end (columns of the 0-based line) in its hue, without initials
 --   look.day(t)          the day of the unix time t as a list writes it: Today, Yesterday, Thu 27 Nov (with the
 --                        year when it isn't this one)
+--   look.short(name)     a person's name as a list shows it, the last word cut to its initial: "Penelope C.",
+--                        "M. Reza N."; one word, or a name that isn't a person's (@here, #channel), as it is
+--   look.when(t[, full]) the unix time t in local time: 14:02; full, the day too: Thu 27 Nov 14:02, with the year
+--                        when it isn't this one; '' for nil
+--   look.dated(stamps[, n])
+--                        true when a list's rows (stamps[i] the unix time of row i, n rows, default the number
+--                        of stamps) mostly have a day to themselves: the day then goes in the row (look.head)
+--                        and look.days is not called
+--   look.head(time, day[, marks])
+--                        the first columns of a list row and the byte column where its day/time text starts:
+--                        undated (day nil): the 4-column gutter (marks, 3 characters, then a space) and the
+--                        time ending at column 9; dated: the day (or '' where the row above has it) then the
+--                        time, with the marks and a space before them when marks is given (mail), none
+--                        otherwise (Slack). Ends with two spaces
 --   look.hue(name)       1 to 6, the same one for the same name everywhere (MessagesAvatar<n>, MessagesName<n>)
 --   look.avatar(buf, ns, line, col, name[, name_end[, quiet]])
 --                        the initials before col of the 0-based line, drawn inline in the name's hue (coloured
@@ -79,6 +93,39 @@ function M.day(t)
   if day == os.date('%Y-%m-%d', today - 86400) then return 'Yesterday' end
   local same_year = os.date('%Y', t) == os.date('%Y', today)
   return os.date('%a ', t) .. tonumber(os.date('%d', t)) .. os.date(same_year and ' %b' or ' %b %Y', t)
+end
+
+function M.short(name)
+  local words = vim.split(vim.trim(name or ''), '%s+')
+  if #words < 2 or name:match('^[@#]') then return name end
+  words[#words] = vim.fn.strcharpart(words[#words], 0, 1) .. '.'
+  return table.concat(words, ' ')
+end
+
+function M.when(t, full)
+  if not t then return '' end
+  if not full then return os.date('%H:%M', t) end
+  local year = os.date('%Y', t) == os.date('%Y') and '' or ' %Y'
+  return os.date('%a ', t) .. tonumber(os.date('%d', t)) .. os.date(' %b' .. year .. ' %H:%M', t)
+end
+
+function M.dated(stamps, n)
+  local seen, days, rows = {}, 0, 0
+  for _, t in pairs(stamps) do
+    rows = rows + 1
+    local day = os.date('%Y-%m-%d', t)
+    if not seen[day] then seen[day], days = true, days + 1 end
+  end
+  return days * 2 > (n or rows)
+end
+
+function M.head(time, day, marks)
+  if not day then
+    marks = marks or '   '
+    return marks .. string.format(' %5s  ', time), #marks + 1
+  end
+  local gutter = marks and marks .. ' ' or ''
+  return gutter .. string.format('%10s %5s  ', day, time), #gutter
 end
 
 function M.days(buf, ns, stamps, opts)

@@ -191,20 +191,48 @@ local function has_flag(env, flag)
   return false
 end
 
--- render(buf): writes a list buffer's envelopes, one line each: N unread, * flagged, @ attachment, the time, the
--- sender (the recipient in the sent and drafts mailboxes isn't known here, so always the sender) and the subject;
--- each sender has an avatar, and each day a line above its first message (user/messages/look)
+-- automated(email): true for an address that only sends (no-reply, notifications, mailer-daemon, a calendar's
+-- notification): the part before the @ holds one of those words as a whole, with prefixes or suffixes after
+-- - . _ or + (no-reply-aws, calendar-notification, donotreply)
+local function automated(email)
+  local local_part = (email or ''):match('^([^@]+)@')
+  if not local_part then return false end
+  local text = '-' .. local_part:lower():gsub('[._+]', '-') .. '-'
+  for _, pattern in ipairs({ '%-no%-?reply%-', '%-do%-?not%-?reply%-', '%-notifications?%-', '%-mailer%-?daemon%-' }) do
+    if text:find(pattern) then return true end
+  end
+  return false
+end
+
+-- render(buf): writes a list buffer's envelopes, one line each: a gutter of 4 columns with • unread (bold, the
+-- normal colour), * flagged and @ attachment (quiet) in the first three, the time (ending at column 9 as in
+-- Slack's list), the sender (short, 16 columns, with an avatar) and the subject. A sender that only sends
+-- (automated) has the whole row quiet, the • still bold. Where a mailbox's days mostly have one message
+-- (look.dated) the day goes in the row after the marks, `•*@ Thu 27 Nov 14:02  ` (left out where the row above has
+-- it; four columns wider than Slack's, which has no marks there), else each day has a line above its first message
+-- (user/messages/look). The recipient in the sent and drafts mailboxes isn't known here, so always the sender.
+-- Columns are computed from the line, as • takes 3 bytes.
 local function render(buf)
   local state = lists[buf]
-  local lines, from_ends, names, stamps = {}, {}, {}, {}
+  local lines, rows, stamps = {}, {}, {}
+  for i, env in ipairs(state.envelopes) do stamps[i] = stamp(env.date) end
+  local dated = look.dated(stamps, #state.envelopes)
+  local last_day
   for i, env in ipairs(state.envelopes) do
-    local marks = (has_flag(env, 'seen') and ' ' or 'N') .. (has_flag(env, 'flagged') and '*' or ' ') ..
-        (env.hasAttachment and '@' or ' ')
-    names[i] = env.from and env.from[1] and (env.from[1].name or env.from[1].email) or ''
-    stamps[i] = stamp(env.date)
-    local from = fit(names[i], 24)
-    local head = string.format('%s %5s  %s', marks, when(env.date), from)
-    table.insert(from_ends, #head)
+    local from = env.from and env.from[1]
+    local name = from and (from.name or from.email) or ''
+    local unread = not has_flag(env, 'seen')
+    local bullet, flag, attach = unread and '•' or ' ', has_flag(env, 'flagged') and '*' or ' ', env.hasAttachment and '@' or ' '
+    local t = stamps[i]
+    local day = t and os.date('%Y-%m-%d', t)
+    local date = (dated and t and day ~= last_day) and look.day(t) or ''
+    last_day = day
+    local head, c0 = look.head(look.when(t), dated and date or nil, bullet .. flag .. attach)
+    local name_col = #head
+    head = head .. fit(look.short(name), 16)
+    table.insert(rows, { unread = unread, quiet = automated(from and from.email), name = name, bullet = #bullet,
+      flag = #bullet, attach = #bullet + #flag, marks_end = #bullet + #flag + #attach, date = c0, date_end = name_col - 2,
+      name_col = name_col, name_end = #head })
     table.insert(lines, head .. '  ' .. (env.subject or ''):gsub('[\r\n]', ' '))
   end
   if #lines == 0 then
@@ -215,14 +243,20 @@ local function render(buf)
   vim.bo[buf].modifiable = false
   vim.bo[buf].modified = false
   vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
-  look.days(buf, ns, stamps)
-  for i, env in ipairs(state.envelopes) do
-    -- the columns: marks 0-3, the time 4-9, the sender from 11
-    vim.api.nvim_buf_set_extmark(buf, ns, i - 1, 0, { end_col = 3, hl_group = 'MailMarks' })
-    vim.api.nvim_buf_set_extmark(buf, ns, i - 1, 4, { end_col = 9, hl_group = 'MailDate' })
-    look.avatar(buf, ns, i - 1, 11, names[i], from_ends[i])
-    if not has_flag(env, 'seen') then
-      vim.api.nvim_buf_set_extmark(buf, ns, i - 1, 0, { end_col = #lines[i], hl_group = 'MailUnread', priority = 200 })
+  if not dated then look.days(buf, ns, stamps) end
+  for i, r in ipairs(rows) do
+    local l = i - 1
+    -- the quiet marks: * and @ (the • is the text's colour, bold)
+    vim.api.nvim_buf_set_extmark(buf, ns, l, r.flag, { end_col = r.marks_end, hl_group = 'MailMarks', priority = 200 })
+    vim.api.nvim_buf_set_extmark(buf, ns, l, r.date, { end_col = r.date_end, hl_group = 'MailDate' })
+    look.avatar(buf, ns, l, r.name_col, r.name, r.name_end, r.quiet)
+    if r.quiet then
+      vim.api.nvim_buf_set_extmark(buf, ns, l, r.name_end, { end_col = #lines[i], hl_group = 'MessagesQuiet' })
+    end
+    if r.unread then
+      -- bold all through, but an automated row's subject and name stay quiet: only the • stands out
+      vim.api.nvim_buf_set_extmark(buf, ns, l, 0, { end_col = r.quiet and r.bullet or #lines[i], hl_group = 'MailUnread',
+        priority = 200 })
     end
   end
   local bar = string.format(' page %d  %d of %s%s', state.page, #state.envelopes, state.total or '?',
