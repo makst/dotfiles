@@ -1,8 +1,8 @@
--- Mail's command and colours: :Mail [account] [mailbox] lists a mailbox (the default account's inbox without
--- them), which the shell's `inbox` (zsh/functions/himalaya.zsh) opens nvim with. The colours are links to the
+-- Mail's command and colours: :Mail [account] [view | mailbox] lists a mailbox or a saved view
+-- (this Mac's ~/.config/dotfiles/himalaya-views.lua; the default account's inbox without them), which the shell's `inbox` (zsh/functions/himalaya.zsh) opens nvim with. The colours are links to the
 -- theme's groups, for the list in user/himalaya/mail. Loaded by user/himalaya/init.lua.
 vim.api.nvim_create_user_command('Mail', function(opts) require('user.himalaya.mail').command(opts.fargs) end,
-  { nargs = '*', desc = 'List a mailbox: [account] [mailbox], the default account\'s inbox without them' })
+  { nargs = '*', desc = 'List a mailbox or a view: [account] [view | mailbox], the default account\'s inbox without them' })
 
 local function colours()
   vim.api.nvim_set_hl(0, 'MailUnread', { bold = true, default = true })

@@ -3,7 +3,8 @@
 --
 -- In the list and the reader the letters are Gmail's own shortcuts where vim's would edit text, which these
 -- read-only buffers don't: r reply, a reply all, f forward, c compose, e archive, s star, U unread. vim keeps
--- j/k, gg/G, ctrl-d/u, / and v; dd deletes, as it deletes a line. ]] / [[ are next / previous (a page in the
+-- j/k, gg/G, ctrl-d/u, / and v; dd deletes, as it deletes a line. g/ searches the mailbox and gS saves the
+-- search as a view. ]] / [[ are next / previous (a page in the
 -- list, a message in the reader), q closes. f, e and M give up vim's find, end-of-word and middle-of-window.
 local M = {}
 
@@ -24,6 +25,7 @@ local function shared(buf)
   map('x', 'd', function() mail().delete() end, 'delete the selected (to the trash)')
   map('n', 'R', function() mail().reload() end, 'reload the list')
   map('n', 'g/', function() mail().search() end, 'search (from:, is:unread, has:attachment, date:2w …)')
+  map('n', 'gS', function() mail().save_view() end, 'save the search as a view, for ;@ and :Mail')
   map('n', 'q', function() mail().close() end, 'close')
 end
 

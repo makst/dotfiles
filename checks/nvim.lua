@@ -8,6 +8,8 @@
 --   keymaps:  every key the config binds is bound in a keymaps.lua, so looking there finds it
 --   internals: a plugin's modules beyond what it documents are required from one file of lua/user/ at most,
 --             so an update that moves them breaks one place (docs/design.md, "Fits in one head", item 6)
+--   views:    each mail view a new Mac starts with (config/machine/himalaya-views.lua) has a name, an account
+--             of config/himalaya/config.toml, a mailbox and a search, and no account has two of one name
 local repo = arg[1]
 local files = { unpack(arg, 2) }
 local config = repo .. '/config/nvim'
@@ -210,3 +212,28 @@ for root, by in pairs(users) do
   end
 end
 count('internals', internal)
+
+-- views: the mail views setup_machine gives a new Mac, which nvim opens by account and name; a view of an
+-- account that isn't in the shared config would never show, and a second one of a name could never be opened
+local accounts = {}
+for name in (read(repo .. '/config/himalaya/config.toml') or ''):gmatch('%[accounts%.([%w_-]+)%]') do accounts[name] = true end
+local views_file = 'config/machine/himalaya-views.lua'
+local ok, views = pcall(dofile, repo .. '/' .. views_file)
+local named = {}
+if not ok or type(views) ~= 'table' then
+  problem('views', views_file .. ': ' .. (ok and 'returns no list' or tostring(views)))
+  views = {}
+end
+for i, v in ipairs(views) do
+  local where = views_file .. ', view ' .. i
+  if type(v) ~= 'table' or #v ~= 4 then
+    problem('views', where .. ': not { name, account, mailbox, search }')
+  elseif not accounts[v[2]] then
+    problem('views', where .. ' (' .. tostring(v[1]) .. '): no account ' .. tostring(v[2]) .. ' in config/himalaya/config.toml')
+  elseif named[v[2] .. '/' .. v[1]] then
+    problem('views', where .. ': ' .. v[2] .. ' has a view named ' .. v[1] .. ' already')
+  else
+    named[v[2] .. '/' .. v[1]] = true
+  end
+end
+count('views', #views)

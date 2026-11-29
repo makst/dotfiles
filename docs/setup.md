@@ -123,7 +123,7 @@ check_mac: 2 problems, each with what fixes it:
 | Checks | Fixed by |
 |---|---|
 | every link in [Symlinks](#symlinks) points into this clone | the setup step that makes it |
-| the files in `~/.config/dotfiles` exist, `kind` is `home` or `work`, `claude.json` and `gitconfig` parse | `setup_machine`, or by hand |
+| the files in `~/.config/dotfiles` exist, `kind` is `home` or `work`, `claude.json` and `gitconfig` parse, `himalaya-views.lua` loads | `setup_machine`, or by hand |
 | `brew bundle check`: every Brewfile package is installed | `setup_brew` |
 | nvim's plugins are at the commits in `lazy-lock.json`, tmux's plugins are installed | `setup_nvim`, `setup_tmux` |
 | fnm's default node has typescript, `~/.local/bin/python` exists, VS Code has the extensions | `setup_node`, `setup_python`, `setup_vscode` |
@@ -325,6 +325,7 @@ overwrites them:
 | `Brewfile` | the repo's Brewfile, read at its end | packages only this Mac needs |
 | `claude.json` | the `claude` wrapper, as `--settings` | Claude Code plugins and settings only this Mac uses, see [claude](claude.md#this-machine) |
 | `himalaya.toml` | `~/.himalayarc`, merged on top of `config/himalaya/config.toml` | the mail accounts (Gmail, Posteo): addresses, name, logins, the default; the passwords stay in the Keychain, see [himalaya](himalaya.md#once-per-mac) |
+| `himalaya-views.lua` | nvim's mail (`;@`, `:Mail`, `gS`) | the saved mail views: a mailbox with a search, under a name, see [himalaya](himalaya.md#saved-views) |
 | `arrangements` | `alt+w`'s `windows --apply` | which apps go on which workspace and display, in what shape, for each number of displays, see [aerospace](aerospace.md#saved-arrangements) |
 | `forbidden` | `check_dotfiles` | words that must never reach the repo from this Mac, one per line: the company, the work email's domain, work hosts. The checks fail on any of them, in any case, in the repo's files and in the messages of commits not yet pushed. The words stay on this Mac, so the list itself can't leak |
 

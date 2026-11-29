@@ -62,7 +62,17 @@ Going through a mailbox
    sender's mail at once. An empty `g/` lists everything again.
 2. Enter on the first message, then one key per message: `e` done, `dd` not wanted, `r` / `a` and `:w` `s` to
    answer, `s` to do later, `U` to read again, `M` to file it. Each opens the next message; `]]` skips one.
-3. What's starred is what's left to do: Gmail's `[Gmail]/Starred` (`;@`) lists it across labels.
+3. What's starred is what's left to do: the `starred` view (`;@`) lists it, in Gmail across every label.
+
+Saved views
+---
+A view is a mailbox with a search, saved under a name. Each Mac has its own set, in
+`~/.config/dotfiles/himalaya-views.lua`; a new Mac starts with `unread`, `starred` and `attachments`.
+1. `;@` lists the views first, as `★ gmail  unread`; Enter opens the mailbox with only what matches. In the
+   shell, `inbox unread` or `inbox posteo starred`; in nvim, `:Mail unread`.
+2. To save one: in a list, `g/` and the search, then `gS` and a name. It's added to this Mac's
+   `himalaya-views.lua` as a line.
+3. To change or drop one, edit that line: name, account, mailbox, search.
 
 Keys
 ---
@@ -70,7 +80,7 @@ Everywhere in nvim:
 
 | Key | Does |
 |---|---|
-| `;@` | pick a mailbox of any account and list it |
+| `;@` | pick a saved view or a mailbox of any account and list it |
 | `,@` | write a new message (asks the account, outside a list) |
 
 In a list and in the reader (`;?` lists them):
@@ -86,6 +96,7 @@ In a list and in the reader (`;?` lists them):
 | `M` | move to a mailbox of the same account, picked from the list (Gmail: a label); then the next message |
 | `s` / `U` | star or unstar / mark read or unread; then the next message |
 | `g/` | search the mailbox |
+| `gS` | save the search as a view, for `;@`, `:Mail` and `inbox` |
 | `R` | reload the list |
 | `ga` / `go` | save the attachments to `~/Downloads` / open the HTML in the browser (reader) |
 | `q` | close the reader, or the list and its tab |
@@ -96,8 +107,8 @@ Commands
 ---
 | Command | What it does |
 |---|---|
-| `inbox [<account>] [<mailbox>]` | the default account's inbox, or another account or mailbox, in nvim |
-| `:Mail [<account>] [<mailbox>]` | the same inside nvim |
+| `inbox [<account>] [<view> \| <mailbox>]` | the default account's inbox, or another account, a saved view or a mailbox, in nvim |
+| `:Mail [<account>] [<view> \| <mailbox>]` | the same inside nvim |
 | `himalaya -a <account> …` | any command for that account; without `-a`, the default one |
 | `himalaya envelope list [-m <mailbox>]` | the newest messages; `--json` for scripts |
 | `himalaya envelope search <query>` | messages matching a query, as `g/` takes it |
@@ -116,6 +127,7 @@ Config
 | this Mac's accounts | `~/.config/dotfiles/himalaya.toml` (from `config/machine/himalaya.toml`), linked as `~/.himalayarc` | which accounts, the default, addresses, name, IMAP and SMTP servers and logins; the passwords come from the Keychain (`security find-generic-password -s himalaya-<account> -w`) |
 | `setup_himalaya`, `inbox` | `zsh/functions/himalaya.zsh` | the links; `nvim +Mail` |
 | nvim's mail | `config/nvim/lua/user/himalaya/` | `mail.lua` the lists, reader and writing; `keymaps.lua` the keys; `config.lua` `:Mail` and the colours |
+| this Mac's views | `~/.config/dotfiles/himalaya-views.lua` (from `config/machine/himalaya-views.lua`) | the saved views, one `{ name, account, mailbox, search }` per line, read by nvim's mail each time and added to by `gS`; a view of an account this Mac doesn't have is left out |
 
 To look out for
 ---
@@ -159,6 +171,10 @@ Decisions
   flag for a thread. So the draft is built with compose, its `In-Reply-To` and `References` put back on top,
   sent or saved as it is (`message send` takes the Bcc addresses off what goes out), and the old one moved to
   the trash.
+- **Views per Mac, in `~/.config/dotfiles`**: a home Mac and a work Mac want different views, a work one
+  would name a work account (which the repo can't), and the accounts are per Mac already. himalaya has no
+  saved searches and its config refuses keys it doesn't know, so the views are a Lua file of nvim's mail,
+  next to the accounts; the repo only has the set a new Mac starts with.
 - **The next message after an action**: going through a mailbox is one decision per message, so an action on
   the message being read shows the next one instead of leaving you in the list.
 - **`:w` asks before it sends**: writing is where you save; a send that can't be taken back gets a question.

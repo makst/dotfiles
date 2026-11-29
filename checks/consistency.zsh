@@ -166,6 +166,14 @@ check_nvim_internals() {
   note+=" internal requires"
 }
 
+# mail views: each view a new Mac starts with (config/machine/himalaya-views.lua) names an account of
+# config/himalaya/config.toml, once per name; fails, as such a view can't be opened. Each Mac's own copy is
+# check_mac's
+check_mail_views() {
+  nvim_results views || return
+  note+=" views"
+}
+
 # agent tools: each zsh/functions/*.zsh that defines _agent_<t>_start defines the whole interface of the agent
 # layer (zsh/functions/agent.zsh, docs/agent.md): start, ask, resume, review, sessions, preview and hooks, and the
 # file _agent_<t>_hooks prints is in the repo. This one fails: a tool missing a function breaks `agent`,
@@ -497,6 +505,7 @@ check "nvim's plugins are pinned in lazy-lock.json" check_plugins
 check -w "every nvim key has a desc, for ;?" check_descs
 check -w "every nvim key is bound in a keymaps.lua" check_nvim_keymaps
 check -w "a plugin's internals are required from one nvim file" check_nvim_internals
+check "every mail view a new Mac gets names an account of the shared config" check_mail_views
 check -w "every TUI in the Brewfile has its vim keys in docs/vim-keys.md" check_tui_keys
 check "every agent tool has the whole interface" check_agent_tools
 check "every agent tool's hooks run the rm guard" check_agent_rm_guard

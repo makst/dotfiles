@@ -8,7 +8,9 @@
 -- Nothing is kept between sessions: each list asks himalaya again (R), and an action reloads the list it came
 -- from. Writing is a buffer of headers and a body; :w asks whether to send it or save it to the drafts, and
 -- himalaya builds the message (encoding, threading headers, the answered flag, a forward's attachments). Enter
--- in the drafts writes a saved draft again; an action on the message being read goes on to the next one.
+-- in the drafts writes a saved draft again; an action on the message being read goes on to the next one. A
+-- view (this Mac's ~/.config/dotfiles/himalaya-views.lua) is a mailbox opened with a search; gS saves the
+-- list's search as one.
 local M = {}
 
 local ns = vim.api.nvim_create_namespace('user.himalaya')
@@ -192,13 +194,34 @@ local function is_drafts(account, mailbox, on_done)
   end, { quiet = true })
 end
 
--- command(args): :Mail's arguments, [<account>] [<mailbox>]: the account when the first one names one, the
--- mailbox (which may hold spaces, "[Gmail]/Sent Mail") the rest
+local views_file = vim.fn.expand('~/.config/dotfiles/himalaya-views.lua')
+
+-- views(names): the saved views of the accounts in names, each { name, account, mailbox, search }, as this
+-- Mac's views_file lists them (setup_machine makes it from config/machine); read each time, so gS's and a hand
+-- edit show at once. A file that doesn't load is reported and gives none.
+local function views(names)
+  if vim.fn.filereadable(views_file) == 0 then return {} end
+  local ok, all = pcall(dofile, views_file)
+  if not ok or type(all) ~= 'table' then
+    vim.notify(vim.fn.fnamemodify(views_file, ':~') .. ': ' .. (ok and 'returns no list' or tostring(all)),
+      vim.log.levels.ERROR)
+    return {}
+  end
+  return vim.tbl_filter(function(v) return type(v) == 'table' and vim.tbl_contains(names, v[2]) end, all)
+end
+
+-- command(args): :Mail's arguments, [<account>] [<view> | <mailbox>]: the account when the first one names one,
+-- the rest the name of one of its views, else a mailbox (which may hold spaces, "[Gmail]/Sent Mail")
 function M.command(args)
   M.accounts(function(names)
     local account
     if args[1] and vim.tbl_contains(names, args[1]) then account = table.remove(args, 1) end
-    M.open(account or names[1], table.concat(args, ' '))
+    account = account or names[1]
+    local rest = table.concat(args, ' ')
+    for _, v in ipairs(views({ account })) do
+      if v[1] == rest then return M.open(account, v[3], v[4]) end
+    end
+    M.open(account, rest)
   end)
 end
 
@@ -223,11 +246,12 @@ function M.accounts(on_done)
   end, { quiet = true })
 end
 
--- open([account, mailbox]): the list of an account's mailbox (the default account, the inbox, when nil) in a tab
--- of its own, or in the window of this tab that already shows a list
-function M.open(account, mailbox)
+-- open([account, mailbox, search]): the list of an account's mailbox (the default account, the inbox, when nil)
+-- in a tab of its own, or in the window of this tab that already shows a list; with search, only the messages
+-- matching it (a view), else all of them
+function M.open(account, mailbox, search)
   if not account then
-    return M.accounts(function(names) M.open(names[1], mailbox) end)
+    return M.accounts(function(names) M.open(names[1], mailbox, search) end)
   end
   mailbox = (mailbox and mailbox ~= '') and mailbox or 'inbox'
   local win
@@ -264,6 +288,7 @@ function M.open(account, mailbox)
     pcall(vim.api.nvim_buf_delete, old, {})
   end
   vim.wo.cursorline, vim.wo.wrap, vim.wo.number, vim.wo.relativenumber = true, false, false, false
+  lists[buf].query = search
   M.reload(buf, 1)
 end
 
@@ -480,6 +505,46 @@ function M.search()
   end)
 end
 
+-- save_view(): gS, the list's search saved as a view under a name it asks for, so ;@, :Mail and `inbox` open
+-- it: a line added to this Mac's views_file.
+function M.save_view()
+  local ctx = context()
+  local state = lists[ctx and ctx.list or vim.api.nvim_get_current_buf()]
+  if not state then return end
+  if not state.query then
+    vim.notify('No search to save: search first with g/', vim.log.levels.WARN)
+    return
+  end
+  vim.ui.input({ prompt = 'Save ' .. state.mailbox .. ' matching ' .. state.query .. ' as: ' }, function(name)
+    name = name and vim.trim(name)
+    if not name or name == '' then return end
+    for _, v in ipairs(views({ state.account })) do
+      if v[1] == name then
+        vim.notify(state.account .. ' has a view named ' .. name .. ' already', vim.log.levels.ERROR)
+        return
+      end
+    end
+    if vim.fn.filereadable(views_file) == 0 then
+      vim.notify('No ' .. vim.fn.fnamemodify(views_file, ':~') .. ': setup_machine makes it', vim.log.levels.ERROR)
+      return
+    end
+    local lines = vim.fn.readfile(views_file)
+    local close
+    for i = #lines, 1, -1 do
+      if lines[i]:match('^}%s*$') then close = i break end
+    end
+    if not close then
+      vim.notify(vim.fn.fnamemodify(views_file, ':~') .. ' has no closing } on a line of its own', vim.log.levels.ERROR)
+      return
+    end
+    local function quote(text) return "'" .. text:gsub('\\', '\\\\'):gsub("'", "\\'") .. "'" end
+    table.insert(lines, close, string.format('  { %s, %s, %s, %s },', quote(name), quote(state.account),
+      quote(state.mailbox), quote(state.query)))
+    vim.fn.writefile(lines, views_file)
+    vim.notify('Saved the view ' .. name .. ' (' .. vim.fn.fnamemodify(views_file, ':~') .. ')', vim.log.levels.INFO)
+  end)
+end
+
 -- close(): in a list, closes its tab (or the buffer, in the last tab) with its reader; in a reader, the reader
 function M.close()
   local buf = vim.api.nvim_get_current_buf()
@@ -690,7 +755,8 @@ end
 
 -- pick_mailbox([title, on_pick, account]): the mailboxes of every account (or of one) in a picker, as
 -- "account  mailbox", each account's inbox first; Enter opens the one picked as a list, or calls
--- on_pick(account, mailbox). The accounts are asked at the same time.
+-- on_pick(account, mailbox). Opening (no on_pick), the saved views come first, as "★ account  view". The
+-- accounts are asked at the same time.
 function M.pick_mailbox(title, on_pick, account)
   local function show(names)
     local found, left = {}, #names
@@ -704,6 +770,12 @@ function M.pick_mailbox(title, on_pick, account)
         left = left - 1
         if left > 0 then return end
         local entries, picked = {}, {}
+        if not on_pick then
+          for _, v in ipairs(views(names)) do
+            table.insert(picked, { v[2], v[3], v[4] })
+            table.insert(entries, string.format('%d\t★ %s  %s', #picked, v[2], v[1]))
+          end
+        end
         for j, n in ipairs(names) do
           for _, box in ipairs(found[j] or {}) do
             table.insert(picked, { n, box })
@@ -715,7 +787,7 @@ function M.pick_mailbox(title, on_pick, account)
           actions = {
             enter = function(selected)
               local p = selected[1] and picked[tonumber(selected[1]:match('^(%d+)'))]
-              if p then (on_pick or M.open)(p[1], p[2]) end
+              if p then (on_pick or M.open)(p[1], p[2], p[3]) end
             end,
           },
         }))
