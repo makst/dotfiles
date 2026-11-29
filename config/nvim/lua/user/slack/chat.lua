@@ -424,6 +424,73 @@ local function last_answer(state)
   return results[key]
 end
 
+-- fetch(state, ok, fail, quiet): asks slackcli for the list's source and calls ok(rows, more) with the rows (not
+-- sorted) and how many unread conversations weren't read; fail() after a failure, which run shows. It touches
+-- no buffer, so reload (a list on screen) and prefetch (nothing on screen) both use it.
+local function fetch(state, ok, fail, quiet)
+  local ws = state.ws
+  local src = sources[state.kind]
+  if src and src.unread then
+    local args = { 'conversations', 'unread', '--messages', '--max-conversations', tostring(src.max), '--limit', '50' }
+    if src.types then vim.list_extend(args, { '--types', src.types }) end
+    run(ws, args, function(data)
+      absorb(ws, data, src.types ~= nil)
+      local rows, more = {}, 0
+      for _, c in ipairs(data.unread_channels or {}) do
+        if src.keep and not src.keep(c) then -- not this list's
+        elseif c.messages then
+          for _, msg in ipairs(c.messages) do table.insert(rows, row_of(msg, c.id, conversation_name(ws, c))) end
+        else
+          more = more + 1
+        end
+      end
+      ok(rows, more)
+    end, { on_fail = fail, quiet = quiet })
+  elseif state.kind == 'threads' then
+    -- the threads come with any unread call; one group DM is the least it reads besides
+    run(ws, { 'conversations', 'unread', '--messages', '--types', 'groups', '--max-conversations', '1', '--limit', '1' },
+      function(data)
+        absorb(ws, data, true)
+        local rows = {}
+        for _, t in ipairs((data.threads or {}).items or {}) do
+          if t.root then table.insert(rows, row_of(t.root, t.channel_id, channel_name(ws, t.channel_id))) end
+        end
+        ok(rows)
+      end, { on_fail = fail, quiet = quiet })
+  elseif state.kind == 'saved' then
+    run(ws, { 'saved', 'list', '--limit', '200' }, function(data)
+      local rows = {}
+      for _, item in ipairs(data.items or {}) do
+        if item.message and item.todo_state ~= 'completed' then
+          local channel = item.channel_id or item.channel
+          table.insert(rows, row_of(item.message, channel, item.channel_name and '#' .. item.channel_name or channel))
+        end
+      end
+      ok(rows)
+    end, { on_fail = fail, quiet = quiet })
+  elseif state.kind == 'search' then
+    run(ws, { 'search', 'messages', state.query, '--limit', '50', '--page', tostring(state.page) }, function(data)
+      state.pages = data.pages
+      local rows = {}
+      for _, m in ipairs(data.matches or {}) do
+        local ch = m.channel or {}
+        local cname = ch.is_im and '@' .. who(ws, ch.user, ch.name) or '#' .. (ch.name or ch.id or '')
+        table.insert(rows, row_of(m, ch.id, cname))
+      end
+      ok(rows)
+    end, { on_fail = fail, quiet = quiet })
+  else
+    local args = { 'conversations', 'read', state.channel, '--limit', '50' }
+    if state.latest[#state.latest] then vim.list_extend(args, { '--latest', state.latest[#state.latest] }) end
+    run(ws, args, function(data)
+      state.channel = data.channel_id or state.channel
+      local rows = {}
+      for _, msg in ipairs(data.messages or {}) do table.insert(rows, row_of(msg, state.channel, state.name)) end
+      ok(rows)
+    end, { on_fail = fail, quiet = quiet })
+  end
+end
+
 -- reload(buf[, on_done, quiet]): asks slackcli for the list's source again, keeping the cursor on the message
 -- it was on (else its line), then calls on_done(). In a reader (R there), the thread is asked again instead. Every list is newest first, as mail's are, whatever order
 -- slackcli gives. While it's asked, the list shows what it had (or its last answer, results) and the bar says
@@ -467,67 +534,7 @@ function M.reload(buf, on_done, quiet)
     look.paint(buf)
     if on_done then on_done() end
   end
-  local ws = state.ws
-  local src = sources[state.kind]
-  if src and src.unread then
-    local args = { 'conversations', 'unread', '--messages', '--max-conversations', tostring(src.max), '--limit', '50' }
-    if src.types then vim.list_extend(args, { '--types', src.types }) end
-    run(ws, args, function(data)
-      absorb(ws, data, src.types ~= nil)
-      local rows, more = {}, 0
-      for _, c in ipairs(data.unread_channels or {}) do
-        if src.keep and not src.keep(c) then -- not this list's
-        elseif c.messages then
-          for _, msg in ipairs(c.messages) do table.insert(rows, row_of(msg, c.id, conversation_name(ws, c))) end
-        else
-          more = more + 1
-        end
-      end
-      done(rows, more)
-    end, { on_fail = fail, quiet = quiet })
-  elseif state.kind == 'threads' then
-    -- the threads come with any unread call; one group DM is the least it reads besides
-    run(ws, { 'conversations', 'unread', '--messages', '--types', 'groups', '--max-conversations', '1', '--limit', '1' },
-      function(data)
-        absorb(ws, data, true)
-        local rows = {}
-        for _, t in ipairs((data.threads or {}).items or {}) do
-          if t.root then table.insert(rows, row_of(t.root, t.channel_id, channel_name(ws, t.channel_id))) end
-        end
-        done(rows)
-      end, { on_fail = fail, quiet = quiet })
-  elseif state.kind == 'saved' then
-    run(ws, { 'saved', 'list', '--limit', '200' }, function(data)
-      local rows = {}
-      for _, item in ipairs(data.items or {}) do
-        if item.message and item.todo_state ~= 'completed' then
-          local channel = item.channel_id or item.channel
-          table.insert(rows, row_of(item.message, channel, item.channel_name and '#' .. item.channel_name or channel))
-        end
-      end
-      done(rows)
-    end, { on_fail = fail, quiet = quiet })
-  elseif state.kind == 'search' then
-    run(ws, { 'search', 'messages', state.query, '--limit', '50', '--page', tostring(state.page) }, function(data)
-      state.pages = data.pages
-      local rows = {}
-      for _, m in ipairs(data.matches or {}) do
-        local ch = m.channel or {}
-        local cname = ch.is_im and '@' .. who(ws, ch.user, ch.name) or '#' .. (ch.name or ch.id or '')
-        table.insert(rows, row_of(m, ch.id, cname))
-      end
-      done(rows)
-    end, { on_fail = fail, quiet = quiet })
-  else
-    local args = { 'conversations', 'read', state.channel, '--limit', '50' }
-    if state.latest[#state.latest] then vim.list_extend(args, { '--latest', state.latest[#state.latest] }) end
-    run(ws, args, function(data)
-      state.channel = data.channel_id or state.channel
-      local rows = {}
-      for _, msg in ipairs(data.messages or {}) do table.insert(rows, row_of(msg, state.channel, state.name)) end
-      done(rows)
-    end, { on_fail = fail, quiet = quiet })
-  end
+  fetch(state, done, fail, quiet)
 end
 
 -- refresh_every: how often a list on screen is asked again by itself, in seconds. The timer looks once a
@@ -552,9 +559,9 @@ end
 
 local ws_names
 
--- workspaces(on_done): calls on_done(names) with the workspaces slackcli is logged in to, the default first;
--- asked once per nvim
-function M.workspaces(on_done)
+-- workspaces(on_done[, silent]): calls on_done(names) with the workspaces slackcli is logged in to, the default
+-- first; asked once per nvim. silent: none logged in is no error to show (the start-up prefetch).
+function M.workspaces(on_done, silent)
   if ws_names then return on_done(ws_names) end
   run(nil, { 'auth', 'list' }, function(data)
     local found = {}
@@ -562,6 +569,7 @@ function M.workspaces(on_done)
       if w.is_default then table.insert(found, 1, w.profile) else table.insert(found, w.profile) end
     end
     if #found == 0 then
+      if silent then return end
       vim.notify('No Slack workspace: slackcli auth parse-curl --from-clipboard --login --secret-backend keychain (docs/slack.md, "Once per Mac")',
         vim.log.levels.ERROR)
       return
@@ -569,6 +577,14 @@ function M.workspaces(on_done)
     ws_names = found
     on_done(found)
   end, { quiet = true })
+end
+
+-- blank(ws, kind, arg): the state of a list that holds nothing yet; kind and arg as open takes them
+local function blank(ws, kind, arg)
+  return { ws = ws, kind = kind, key = kind == 'channel' and arg.id or kind == 'search' and arg or kind, rows = {},
+    latest = {}, dropped = {}, channel = kind == 'channel' and arg.id or nil,
+    name = kind == 'channel' and arg.name or nil, query = kind == 'search' and arg or nil,
+    page = kind == 'search' and 1 or nil }
 end
 
 -- open(ws, kind[, arg, title]): a list in a tab of its own, or in the window of this tab that already shows one:
@@ -597,9 +613,7 @@ function M.open(ws, kind, arg, title)
     pcall(vim.api.nvim_buf_set_name, buf, name)
     vim.bo[buf].filetype = 'slack'
     vim.bo[buf].bufhidden = 'hide'
-    lists[buf] = { ws = ws, kind = kind, key = key, rows = {}, latest = {}, dropped = {},
-      channel = kind == 'channel' and arg.id or nil, name = kind == 'channel' and arg.name or nil,
-      query = kind == 'search' and arg or nil, page = kind == 'search' and 1 or nil }
+    lists[buf] = blank(ws, kind, arg)
     vim.api.nvim_create_autocmd('BufWipeout', { buffer = buf, callback = function() lists[buf] = nil end })
     require('user.slack.keymaps').list_keys(buf)
   end
@@ -693,6 +707,45 @@ local function target(source)
   if sources[source] then return source, source end
   if source:match('^#[^%s]+$') or source:match('^[CDG][A-Z0-9]+$') then return 'channel', source end
   return 'search', source
+end
+
+-- prefetch(): the lists of this Mac's views asked for in the background and kept in the messages cache, one
+-- after another (slackcli is rate limited), so they open at once; a view whose list is open already is left
+-- to it, and a failure (shown by run) stops the rest. Started by user/slack/config shortly after nvim starts;
+-- does nothing without slackcli or a logged-in workspace.
+function M.prefetch()
+  if vim.fn.executable('slackcli') == 0 then return end
+  M.workspaces(function(found)
+    local queue, seen = {}, {}
+    for _, v in ipairs(views(found)) do
+      local kind, key = target(v.source)
+      local id = v.ws .. '\0' .. kind .. '\0' .. key
+      if not seen[id] then
+        seen[id] = true
+        table.insert(queue, { ws = v.ws, kind = kind, key = key })
+      end
+    end
+    local function nxt()
+      local item = table.remove(queue, 1)
+      if not item then return end
+      for _, st in pairs(lists) do
+        if st.ws == item.ws and st.kind == item.kind and st.key == item.key then return nxt() end
+      end
+      local arg
+      if item.kind == 'channel' then
+        arg = { id = item.key, name = item.key:match('^#') and item.key or channel_name(item.ws, item.key) }
+      elseif item.kind == 'search' then
+        arg = item.key
+      end
+      local state = blank(item.ws, item.kind, arg)
+      fetch(state, function(rows, more)
+        table.sort(rows, function(a, b) return (tonumber(a.ts) or 0) > (tonumber(b.ts) or 0) end)
+        remember(state, rows, more)
+        nxt()
+      end, function() end, true)
+    end
+    nxt()
+  end, true)
 end
 
 -- asking[ws] is true while the counts are asked
