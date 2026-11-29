@@ -129,7 +129,7 @@ In a list and in the reader (`;?` lists them):
 | `e` | done: in the unread lists, the whole conversation marked read and its messages gone from the list; in a channel, read up to here; in Later, completed. Then the next message |
 | `s` | save for later (a to-do in Later); then the next message |
 | `U` | the channel marked unread from this message on; then the next message |
-| `+` | react with an emoji (its name, `eyes`, `+1`, without colons) |
+| `+` | react with an emoji, picked from a list (Slack's emoji and the workspace's own, the usual ones first: 👀 👍 ✅ 🙏 🎉 …); a name typed that matches nothing is sent as it is |
 | `g/` | search the workspace |
 | `gS` | save the list as a view, for `;#`, `:Slack` and `slack` |
 | `go` | open the message in Slack (the app, else the browser) |

@@ -765,14 +765,54 @@ function M.save()
   end)
 end
 
--- react(): +, an emoji reaction (its name, without colons) to the message
+-- frequent: the reactions at the top of +'s picker, in this order; the rest follow by name
+local frequent = { 'eyes', '+1', 'white_check_mark', 'pray', 'tada', 'raised_hands', 'heart', 'joy', '100', 'rocket' }
+
+-- own_emoji[ws]: the workspace's own emoji names (slackcli emoji list), asked once per nvim for +'s picker
+local own_emoji = {}
+
+-- pick_emoji(ws, on_pick): Slack's emoji and the workspace's own in a picker, as "👀  :eyes:", the frequent ones
+-- first; Enter calls on_pick(name). A name typed that matches nothing is taken as it is (an emoji added since).
+local function pick_emoji(ws, on_pick)
+  local function show()
+    emoji_names = emoji_names or require('user.slack.emoji')
+    local entries, seen = {}, {}
+    local function add(name, shown)
+      if seen[name] then return end
+      seen[name] = true
+      table.insert(entries, string.format('%s\t%s  :%s:', name, shown, name))
+    end
+    for _, name in ipairs(frequent) do add(name, emoji_names[name]) end
+    local rest = vim.tbl_keys(emoji_names)
+    table.sort(rest)
+    for _, name in ipairs(rest) do
+      if not name:match('^skin%-tone') then add(name, emoji_names[name]) end
+    end
+    for _, name in ipairs(own_emoji[ws or ''] or {}) do add(name, '··') end
+    require('fzf-lua').fzf_exec(entries, require('user.fzf-lua.config').picker('react', {
+      fzf_opts = { ['--no-multi'] = true, ['--delimiter'] = '\t', ['--with-nth'] = '2..' },
+      actions = {
+        enter = function(selected, opts)
+          local name = selected[1] and selected[1]:match('^([^\t]+)\t') or opts.last_query
+          name = name and vim.trim(name):gsub('^:', ''):gsub(':$', '')
+          if name and name ~= '' then on_pick(name) end
+        end,
+      },
+    }))
+  end
+  if own_emoji[ws or ''] then return show() end
+  run(ws, { 'emoji', 'list', '--fields', 'name' }, function(data)
+    own_emoji[ws or ''] = vim.tbl_map(function(e) return e.name end, data.emoji or {})
+    show()
+  end, { quiet = true, on_fail = show })
+end
+
+-- react(): +, an emoji reaction to the message, picked by name (pick_emoji)
 function M.react()
   local ctx = context()
   if not ctx then return end
-  vim.ui.input({ prompt = 'React with: ', default = 'eyes' }, function(emoji)
-    emoji = emoji and vim.trim(emoji):gsub('^:', ''):gsub(':$', '')
-    if not emoji or emoji == '' then return end
-    run(ctx.ws, { 'messages', 'react', '--channel-id', ctx.msg.channel, '--timestamp', ctx.msg.ts, '--emoji', emoji },
+  pick_emoji(ctx.ws, function(name)
+    run(ctx.ws, { 'messages', 'react', '--channel-id', ctx.msg.channel, '--timestamp', ctx.msg.ts, '--emoji', name },
       function()
         if ctx.reader and readers[ctx.reader] then M.read(ctx.row, ctx.list) end
       end)
