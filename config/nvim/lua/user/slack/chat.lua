@@ -11,7 +11,8 @@
 -- unread messages; its counts are the last answer of any unread list (summary), asked in a call of its own
 -- (conversations unread, without --messages) only when no list has brought one.
 --
--- Nothing is kept between sessions but the conversations ;# lists (pick): a list asks slackcli again (R).
+-- The messages cache (user/messages/cache) keeps between sessions the conversations ;# lists (pick); a list asks
+-- slackcli again (R).
 -- Opening a message doesn't mark it read, because Slack keeps one read cursor per channel, so marking one would
 -- mark every message before it: `e` (done) moves the cursor up to the message on purpose. An action on the
 -- message being read goes on to the next one.
@@ -214,18 +215,17 @@ end
 
 -- conversations[ws] = { at, entries }: the conversations you're in ({ id, name }), for ;# and ,#. Listing them
 -- takes minutes, as Slack hands them out a few dozen a page (a hundred pages in a big workspace), so they're
--- kept in nvim's cache directory, slack/<workspace>.json, and listed again in the background once a day old.
--- refreshing[ws] is true while they're being listed.
+-- kept in the messages cache (user/messages/cache, tool slack, key conversations) and listed again in the
+-- background once a day old. refreshing[ws] is true while they're being listed.
 local conversations, refreshing = {}, {}
+local cache = require('user.messages.cache')
 
-local function cache_file(ws) return vim.fn.stdpath('cache') .. '/slack/' .. ws:gsub('[^%w%-_.]', '_') .. '.json' end
-
--- cached(ws): the workspace's conversations as last listed, { at, entries }, from memory or the cache file; nil
--- when they never were
+-- cached(ws): the workspace's conversations as last listed, { at, entries }, from memory or the cache; nil when
+-- they never were
 local function cached(ws)
   if not conversations[ws] then
-    local ok, data = pcall(function() return vim.json.decode(table.concat(vim.fn.readfile(cache_file(ws)), '\n')) end)
-    if ok and type(data) == 'table' and type(data.entries) == 'table' then conversations[ws] = data end
+    local entries, at = cache.get('slack', ws, 'conversations')
+    if type(entries) == 'table' then conversations[ws] = { at = at, entries = entries } end
   end
   return conversations[ws]
 end
@@ -1375,8 +1375,7 @@ local function load(ws, on_done)
       local entries = vim.list_extend(parts[1], parts[2])
       table.sort(entries, function(a, b) return a.name:lower() < b.name:lower() end)
       conversations[ws] = { at = os.time(), entries = entries }
-      vim.fn.mkdir(vim.fs.dirname(cache_file(ws)), 'p')
-      vim.fn.writefile({ vim.json.encode(conversations[ws]) }, cache_file(ws))
+      cache.put('slack', ws, 'conversations', entries)
       if not have then on_done(entries) end
     end
   end

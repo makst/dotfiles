@@ -175,7 +175,7 @@ Config
 |---|---|---|
 | `slackcli` formula | `Brewfile`, from the `shaharia-lab/tap` tap | the CLI, a native arm64 binary |
 | this Mac's views | `~/.config/dotfiles/slack-views.lua` (from `config/machine/slack-views.lua`) | the views, one `{ name, workspace, source }` per line, read by nvim's Slack each time and added to by `gS`; until it's there, nvim reads the repo's starting set |
-| `;#`'s conversations | nvim's cache directory, `~/.cache/nvim/slack/<workspace>.json` | the channels, DMs and group DMs you're in, written by `chat.lua`; delete the file to list them again now |
+| `;#`'s conversations | the messages cache, `~/.cache/nvim/messages/slack/<workspace>/` | the channels, DMs and group DMs you're in, written by `chat.lua` through `user/messages/cache.lua` (directories mode 700, files 600); `:Messages clear-cache slack` lists them again now |
 | the logins | the macOS Keychain (service `slackcli`) with `--secret-backend keychain`, else `~/.config/slackcli/workspaces.json` | each workspace's session and which is the default, written by `slackcli auth`; not in the repo, and nothing to link |
 | `slack` | `zsh/functions/slack.zsh` | `nvim +Slack` |
 | nvim's Slack | `config/nvim/lua/user/slack/` | `chat.lua` the lists, reader and writing; `emoji.lua` Slack's emoji by name, generated from iamcal/emoji-data (its top comment has the command); `keymaps.lua` the keys; `config.lua` `:Slack` and the colours (`SlackReaction`, `SlackReactionMine` for the chips, the rest links to the theme's groups) |
