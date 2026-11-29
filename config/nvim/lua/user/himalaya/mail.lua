@@ -15,9 +15,10 @@
 local M = {}
 
 local ns = vim.api.nvim_create_namespace('user.himalaya')
+local look = require('user.messages.look')
 
--- lists[buf] = { account, mailbox, page, query, envelopes, reader, drafts }: a list buffer's state; reader is its
--- reader, drafts true when the mailbox is the account's drafts (Enter writes a message there instead of reading it)
+-- lists[buf] = { account, mailbox, page, query, envelopes, reader, drafts, loading }: a list buffer's state; reader is
+-- its reader, loading true while himalaya is asked (reload), drafts true when the mailbox is the account's drafts (Enter writes a message there instead of reading it)
 -- readers[buf] = { list, id, html }: a reader buffer's state, list being the list it was opened from
 -- writes[buf] = { kind, account, mailbox, id, list, thread }: a write buffer's state, kind being compose, reply,
 -- forward or draft (a saved draft written again: id is the draft, thread its In-Reply-To and References)
@@ -43,10 +44,12 @@ local function run(account, args, on_done, opts)
         if res.code ~= 0 then
           vim.notify('himalaya' .. (account and ' (' .. account .. ')' or '') .. ': ' .. vim.trim(res.stderr or ''),
             vim.log.levels.ERROR)
+          look.failed('mail:' .. (account or ''), vim.trim(res.stderr or ''))
           if opts.on_fail then opts.on_fail() end
           return
         end
         vim.api.nvim_echo({ { '' } }, false, {})
+        look.failed('mail:' .. (account or ''))
         return on_done(res.stdout or '')
       end
       local ok, data = pcall(vim.json.decode, res.stdout ~= '' and res.stdout or 'null',
@@ -54,8 +57,9 @@ local function run(account, args, on_done, opts)
       if not ok then data = nil end
       if res.code ~= 0 and res.code ~= 3 then
         local msg = type(data) == 'table' and data.error or vim.trim(res.stderr or '')
-        vim.notify('himalaya' .. (account and ' (' .. account .. ')' or '') .. ': ' ..
-          (msg ~= '' and msg or ('exit ' .. res.code)), vim.log.levels.ERROR)
+        msg = msg ~= '' and msg or ('exit ' .. res.code)
+        vim.notify('himalaya' .. (account and ' (' .. account .. ')' or '') .. ': ' .. msg, vim.log.levels.ERROR)
+        look.failed('mail:' .. (account or ''), msg)
         if opts.on_fail then opts.on_fail() end
         return
       end
@@ -64,6 +68,7 @@ local function run(account, args, on_done, opts)
         vim.notify('himalaya: ' .. table.concat(msgs, '\n'), vim.log.levels.WARN)
       end
       vim.api.nvim_echo({ { '' } }, false, {})
+      look.failed('mail:' .. (account or ''))
       on_done(data or {})
     end)
   end)
@@ -81,16 +86,21 @@ local function fit(text, width)
   return text .. string.rep(' ', width - vim.fn.strdisplaywidth(text))
 end
 
--- when(iso[, full]): himalaya's date (2026-11-26T10:00:00Z or with an offset) in local time: the time today,
--- else the day; full, both
-local function when(iso, full)
+-- stamp(iso): himalaya's date (2026-11-26T10:00:00Z or with an offset) as unix time; nil when it isn't one
+local function stamp(iso)
   local y, mo, d, h, mi, s, rest = (iso or ''):match('^(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)(.*)$')
-  if not y then return iso or '' end
+  if not y then return nil end
   local sign, oh, om = rest:match('([+-])(%d%d):?(%d%d)')
   local offset = sign and (sign == '-' and -1 or 1) * (tonumber(oh) * 3600 + tonumber(om) * 60) or 0
   local now = os.time()
   local local_offset = now - os.time(os.date('!*t', now))
-  local t = os.time({ year = y, month = mo, day = d, hour = h, min = mi, sec = s }) + local_offset - offset
+  return os.time({ year = y, month = mo, day = d, hour = h, min = mi, sec = s }) + local_offset - offset
+end
+
+-- when(iso[, full]): himalaya's date in local time: the time today, else the day; full, both
+local function when(iso, full)
+  local t = stamp(iso)
+  if not t then return iso or '' end
   if full then return os.date('%a %Y-%m-%d %H:%M', t) end
   return os.date(os.date('%Y-%m-%d', t) == os.date('%Y-%m-%d') and '%H:%M' or '%Y-%m-%d', t)
 end
@@ -127,36 +137,48 @@ local function has_flag(env, flag)
 end
 
 -- render(buf): writes a list buffer's envelopes, one line each: N unread, * flagged, @ attachment, the date, the
--- sender (the recipient in the sent and drafts mailboxes isn't known here, so always the sender) and the subject
+-- sender (the recipient in the sent and drafts mailboxes isn't known here, so always the sender) and the subject;
+-- each sender has an avatar, and each day a line above its first message (user/messages/look)
 local function render(buf)
   local state = lists[buf]
-  local lines, from_ends = {}, {}
-  for _, env in ipairs(state.envelopes) do
+  local lines, from_ends, names, stamps = {}, {}, {}, {}
+  for i, env in ipairs(state.envelopes) do
     local marks = (has_flag(env, 'seen') and ' ' or 'N') .. (has_flag(env, 'flagged') and '*' or ' ') ..
         (env.hasAttachment and '@' or ' ')
-    local from = fit(env.from and env.from[1] and (env.from[1].name or env.from[1].email) or '', 24)
+    names[i] = env.from and env.from[1] and (env.from[1].name or env.from[1].email) or ''
+    stamps[i] = stamp(env.date)
+    local from = fit(names[i], 24)
     local head = string.format('%s %10s  %s', marks, when(env.date), from)
     table.insert(from_ends, #head)
     table.insert(lines, head .. '  ' .. (env.subject or ''):gsub('[\r\n]', ' '))
   end
-  if #lines == 0 then lines = { state.query and 'No message matches ' .. state.query or 'No messages' } end
+  if #lines == 0 then
+    lines = { state.loading and 'Asking mail…' or state.query and 'No message matches ' .. state.query or 'No messages' }
+  end
   vim.bo[buf].modifiable = true
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
   vim.bo[buf].modifiable = false
   vim.bo[buf].modified = false
   vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+  look.days(buf, ns, stamps)
   for i, env in ipairs(state.envelopes) do
     -- the columns: marks 0-3, the date 4-14, the sender from 16
     vim.api.nvim_buf_set_extmark(buf, ns, i - 1, 0, { end_col = 3, hl_group = 'MailMarks' })
     vim.api.nvim_buf_set_extmark(buf, ns, i - 1, 4, { end_col = 14, hl_group = 'MailDate' })
-    vim.api.nvim_buf_set_extmark(buf, ns, i - 1, 16, { end_col = from_ends[i], hl_group = 'MailFrom' })
+    look.avatar(buf, ns, i - 1, 16, names[i], from_ends[i])
     if not has_flag(env, 'seen') then
       vim.api.nvim_buf_set_extmark(buf, ns, i - 1, 0, { end_col = #lines[i], hl_group = 'MailUnread', priority = 200 })
     end
   end
-  local bar = string.format(' %s: %s  page %d  %d of %s%s', state.account, state.mailbox, state.page, #state.envelopes,
-    state.total or '?', state.query and ('  matching ' .. state.query) or '')
-  for _, win in ipairs(vim.fn.win_findbuf(buf)) do vim.wo[win].winbar = bar end
+  local bar = string.format(' page %d  %d of %s%s', state.page, #state.envelopes, state.total or '?',
+    state.query and ('  matching ' .. state.query) or '')
+  local info = { key = 'mail:' .. state.account, title = function() return state.account .. ': ' .. state.mailbox end,
+    busy = function() return state.loading end,
+    span = function(line) if state.envelopes[line] then return line, line end end }
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    look.window(win, 'list', info)
+    vim.wo[win].winbar = bar
+  end
 end
 
 -- reload(buf[, page, on_done]): asks himalaya for the list buffer's mailbox again (its search when it has one),
@@ -169,13 +191,19 @@ function M.reload(buf, page, on_done)
   local args = state.query and { 'envelope', 'search', '--sort', 'newest-first' } or { 'envelope', 'list' }
   vim.list_extend(args, { '-m', state.mailbox, '--page', tostring(state.page) })
   if state.query then table.insert(args, state.query) end
+  state.loading = true
+  render(buf)
   run(state.account, args, function(data)
+    state.loading = false
     if not vim.api.nvim_buf_is_valid(buf) then return end
     state.envelopes = data.envelopes or {}
     state.total = data.total
     render(buf)
     if on_done then on_done() end
-  end)
+  end, { on_fail = function()
+    state.loading = false
+    look.redraw()
+  end })
 end
 
 -- is_drafts(account, mailbox, on_done): calls on_done(true) when the mailbox is the account's drafts: named
@@ -355,7 +383,8 @@ local function html_text(html)
 end
 
 -- read([env, list]): the message on the cursor's line (or env of list) in the reader below the list, marked as
--- read. The reader shows its headers, its body and its attachments, as Markdown with the markup hidden (bold,
+-- read. The reader shows its headers as a block (the subject, the sender with an avatar, the date, to whom),
+-- its body and its attachments, as Markdown with the markup hidden (bold,
 -- links as their text: gx opens the one under the cursor): the HTML part when there is one, since a mail's
 -- plain-text part is often an afterthought, else the plain text. In the drafts, the message opens for writing
 -- instead (edit).
@@ -370,9 +399,11 @@ function M.read(env, list)
   run(state.account, { 'message', 'read', '-m', state.mailbox, '--seen', env.id }, function(msg)
     if not vim.api.nvim_buf_is_valid(list) then return end
     local h = msg.headers or {}
-    local lines = { 'From: ' .. addresses(h.from), 'To: ' .. addresses(h.to) }
+    local from = addresses(h.from)
+    local lines = { (h.subject or '') ~= '' and h.subject or '(no subject)', from, 'Date: ' .. when(h.date, true),
+      'To: ' .. addresses(h.to) }
     if h.cc and #h.cc > 0 then table.insert(lines, 'Cc: ' .. addresses(h.cc)) end
-    vim.list_extend(lines, { 'Date: ' .. when(h.date, true), 'Subject: ' .. (h.subject or ''), '' })
+    table.insert(lines, '')
     local head_lines = #lines
     local body = (msg.html and html_text(msg.html)) or msg.text or ''
     vim.list_extend(lines, vim.split((body:gsub('\r\n', '\n'):gsub('\n+$', '')), '\n', { plain = true }))
@@ -399,13 +430,19 @@ function M.read(env, list)
     vim.bo[reader].readonly, vim.bo[reader].modifiable = false, true
     vim.api.nvim_buf_set_lines(reader, 0, -1, false, lines)
     -- before nomodifiable: an ftplugin may set options that count as changes
-    vim.bo[reader].filetype = 'markdown'
+    vim.bo[reader].filetype = 'markdown.himalaya'
     vim.bo[reader].modifiable, vim.bo[reader].modified = false, false
     vim.bo[reader].readonly = true
     vim.api.nvim_buf_clear_namespace(reader, ns, 0, -1)
-    for i = 1, head_lines do
-      local name = lines[i]:match('^[%w-]+:')
+    -- the headers' block: the subject in bold, the sender after its avatar, the other headers named
+    for i = 1, head_lines - 1 do
+      vim.api.nvim_buf_set_extmark(reader, ns, i - 1, 0, { line_hl_group = 'MailHeaderBlock' })
+      local name = i > 2 and lines[i]:match('^[%w-]+:')
       if name then vim.api.nvim_buf_set_extmark(reader, ns, i - 1, 0, { end_col = #name, hl_group = 'MailHeader' }) end
+    end
+    vim.api.nvim_buf_set_extmark(reader, ns, 0, 0, { end_col = #lines[1], hl_group = 'MailSubject' })
+    if from ~= '' then
+      look.avatar(reader, ns, 1, 0, h.from[1].name or h.from[1].email, (from:find(' <', 1, true) or #from + 1) - 1)
     end
 
     local win = vim.fn.win_findbuf(reader)[1]
@@ -425,6 +462,13 @@ function M.read(env, list)
       vim.w[win].mail_escapes = vim.fn.matchadd('Conceal', [=[\\\ze[[:punct:]]]=], 10, -1, { window = win, conceal = '' })
     end
     vim.api.nvim_win_set_cursor(win, { 1, 0 })
+    local index = 0
+    for i, e in ipairs(state.envelopes) do if e.id == env.id then index = i end end
+    look.window(win, 'reader', { key = 'mail:' .. state.account,
+      title = function() return state.account .. ': ' .. state.mailbox end, busy = function() return state.loading end,
+      span = function() return 1, vim.api.nvim_buf_line_count(reader) end })
+    vim.wo[win].winbar = ' message ' .. (index > 0 and index or '?') .. ' of ' .. #state.envelopes
+    look.paint(list)
     -- read on the server now: show it so in the list without asking again
     if not has_flag(env, 'seen') then
       env.flags = env.flags or {}

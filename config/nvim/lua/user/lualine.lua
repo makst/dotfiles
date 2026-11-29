@@ -23,4 +23,6 @@ lualine.setup({
     lualine_y = { 'progress' },
     lualine_z = { 'location' },
   },
+  -- mail's and Slack's lists and readers: their own sections, from user/messages/look
+  extensions = { require('user.messages.look').lualine },
 })

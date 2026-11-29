@@ -14,6 +14,7 @@
 local M = {}
 
 local ns = vim.api.nvim_create_namespace('user.slack')
+local look = require('user.messages.look')
 
 -- lists[buf] = { ws, kind, title, channel, name, query, page, latest, rows, reader, more, loading, dropped }: a
 -- list buffer's state. kind is one of sources (below), channel (channel is its id, name how it's shown) or
@@ -50,8 +51,9 @@ local function run(ws, args, on_done, opts)
         local ok, err = pcall(vim.json.decode, lines[#lines] or '')
         local msg = ok and type(err) == 'table' and err.error and
             (err.error.message .. (err.error.hint and ('; ' .. err.error.hint) or '')) or vim.trim(res.stderr or '')
-        vim.notify('slackcli' .. (ws and ' (' .. ws .. ')' or '') .. ': ' .. (msg ~= '' and msg or ('exit ' .. res.code)),
-          vim.log.levels.ERROR)
+        msg = msg ~= '' and msg or ('exit ' .. res.code)
+        vim.notify('slackcli' .. (ws and ' (' .. ws .. ')' or '') .. ': ' .. msg, vim.log.levels.ERROR)
+        look.failed('slack:' .. (ws or ''), msg)
         if opts.on_fail then opts.on_fail() end
         return
       end
@@ -63,6 +65,7 @@ local function run(ws, args, on_done, opts)
         names[ws or ''][u.id] = (u.real_name and u.real_name ~= '') and u.real_name or u.name
       end
       vim.api.nvim_echo({ { '' } }, false, {})
+      look.failed('slack:' .. (ws or ''))
       on_done(data)
     end)
   end)
@@ -249,8 +252,16 @@ local sources = {
   saved = { label = 'saved for later', empty = 'Nothing saved for later' },
 }
 
+-- list_title(state): what the list's status line calls it: the workspace and the view, source, channel or search
+local function list_title(state)
+  local src = sources[state.kind]
+  return state.ws .. ': ' .. (state.title or src and src.label or state.kind == 'search' and
+    'matching ' .. (state.query or '') or state.name)
+end
+
 -- render(buf): writes a list buffer's rows, one line each: + when it has a thread, the date, the channel (not
--- in a channel's own list), the sender and the first line of the text
+-- in a channel's own list), the sender and the first line of the text; each sender has an avatar, and each day
+-- a line above its first row (user/messages/look). A message's reactions aren't in the list, only in the reader.
 local function render(buf)
   local state = lists[buf]
   local src = sources[state.kind]
@@ -262,7 +273,7 @@ local function render(buf)
     if wide then head = head .. fit(row.cname, 16) .. '  ' end
     local c2 = #head
     head = head .. fit(who(state.ws, row.user, row.username), 18)
-    table.insert(cols, { c1, c2, #head })
+    table.insert(cols, { c1, c2, #head, who(state.ws, row.user, row.username) })
     table.insert(lines, head .. '  ' .. (text(state.ws, row, true):match('^[^\n]*') or ''))
   end
   if #lines == 0 and state.loading then
@@ -274,19 +285,25 @@ local function render(buf)
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
   vim.bo[buf].modifiable, vim.bo[buf].modified = false, false
   vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+  local stamps = {}
+  for i, row in ipairs(state.rows) do stamps[i] = tonumber(row.ts) end
+  look.days(buf, ns, stamps)
   for i, c in ipairs(cols) do
     vim.api.nvim_buf_set_extmark(buf, ns, i - 1, 0, { end_col = 1, hl_group = 'SlackMarks' })
     vim.api.nvim_buf_set_extmark(buf, ns, i - 1, 2, { end_col = c[1] - 2, hl_group = 'SlackDate' })
     if wide then vim.api.nvim_buf_set_extmark(buf, ns, i - 1, c[1], { end_col = c[2] - 2, hl_group = 'SlackChannel' }) end
-    vim.api.nvim_buf_set_extmark(buf, ns, i - 1, c[2], { end_col = c[3], hl_group = 'SlackFrom' })
+    look.avatar(buf, ns, i - 1, c[2], c[4], c[3])
   end
-  local what = state.title or src and src.label or state.kind == 'search' and 'matching ' .. (state.query or '') or
-      state.name
-  local bar = string.format(' %s: %s  %s%s%s%s', state.ws, what, count(#state.rows, 'message'),
+  local bar = string.format(' %s%s%s', count(#state.rows, 'message'),
     state.page and ('  page ' .. state.page .. ' of ' .. (state.pages or '?')) or '',
-    (state.more or 0) > 0 and ('  ' .. count(state.more, 'more conversation') .. ' unread: R after e') or '',
-    state.loading and '  refreshing…' or '')
-  for _, win in ipairs(vim.fn.win_findbuf(buf)) do vim.wo[win].winbar = bar end
+    (state.more or 0) > 0 and ('  ' .. count(state.more, 'more conversation') .. ' unread: R after e') or '')
+  local info = { key = 'slack:' .. state.ws, title = function() return list_title(state) end,
+    busy = function() return state.loading end,
+    span = function(line) if state.rows[line] then return line, line end end }
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    look.window(win, 'list', info)
+    vim.wo[win].winbar = bar
+  end
 end
 
 -- row_of(ws, msg, channel, cname): a message of slackcli's answer as a list row
@@ -355,6 +372,7 @@ function M.reload(buf, on_done, quiet)
         if row.channel .. '/' .. row.ts == id then vim.api.nvim_win_set_cursor(w, { i, 0 }) end
       end
     end
+    look.paint(buf)
     if on_done then on_done() end
   end
   local ws = state.ws
@@ -558,6 +576,20 @@ function M.command(args)
   end)
 end
 
+-- me[ws]: your user id in the workspace (slackcli auth whoami), asked once per nvim, so - lists only yours and the
+-- reader marks your reactions
+local me = {}
+
+-- whoami(ws, on_done): calls on_done(your user id in the workspace)
+local function whoami(ws, on_done)
+  if me[ws or ''] then return on_done(me[ws or '']) end
+  run(ws, { 'auth', 'whoami' }, function(data)
+    if not data.user_id then return vim.notify('slackcli auth whoami gave no user', vim.log.levels.ERROR) end
+    me[ws or ''] = data.user_id
+    on_done(data.user_id)
+  end, { quiet = true })
+end
+
 -- context(): what an action acts on: { list, ws, row (the list's row), msg (the message itself: in a reader,
 -- the one on the cursor's line, maybe a reply in the row's thread), reader (the list's reader buffer or nil) }
 local function context()
@@ -581,11 +613,32 @@ local function context()
   return { list = list, ws = state.ws, row = row, msg = msg, reader = reader and buf or state.reader }
 end
 
+-- the reactions' chips of the reader buffer: each one's text on a background of its own (SlackReaction), yours
+-- in SlackReactionMine, so they read as buttons; theirs have the user ids of who reacted, yours the workspace's
+-- whoami (asked once, then painted again)
+local chips_ns = vim.api.nvim_create_namespace('user.slack.chips')
+
+local function paint_chips(buf)
+  local reader = readers[buf]
+  if not reader then return end
+  vim.api.nvim_buf_clear_namespace(buf, chips_ns, 0, -1)
+  local mine = me[reader.ws or '']
+  local ask = false
+  for _, c in ipairs(reader.chips) do
+    local is_mine = mine and vim.tbl_contains(c[4] or {}, mine)
+    ask = ask or (c[4] and not mine)
+    vim.api.nvim_buf_set_extmark(buf, chips_ns, c[1], c[2], { end_col = c[3],
+      hl_group = is_mine and 'SlackReactionMine' or 'SlackReaction', strict = false })
+  end
+  if ask then whoami(reader.ws, function() if readers[buf] == reader then paint_chips(buf) end end) end
+end
+
 -- read([row, list]): the thread of the row on the cursor's line (or row of list) in the reader below the list,
 -- laid out as Slack does: the message, a "── 2 replies" line, then the replies indented behind a bar, each under
 -- its sender and time (only the time when it's the message's day) with its reactions below it. The indent is
 -- two spaces of text, which Markdown reads the same, so wrapped lines keep it (breakindent); the bar is drawn
--- over the first. Nothing is marked read (e does that).
+-- over the first. Each sender has an avatar, a day line shows where a thread goes on another day and the
+-- reactions are chips (chips). Nothing is marked read (e does that).
 function M.read(row, list)
   if not list then
     local ctx = context()
@@ -600,6 +653,9 @@ function M.read(row, list)
       if #msgs == 0 then msgs = { row } end
       -- marks: { line (0-based), group, from column } to colour; bars: the reply lines (0-based) the bar goes on
       local lines, at, marks, bars = { row.cname .. (#msgs > 1 and '  thread' or ''), '' }, {}, {}, {}
+      -- senders[line] = { column, name }, stamps[line] = the time of the message starting there, ranges[i] = the
+      -- first and last line (1-based) of message i, chips = { line, from column, to column, users } (0-based line)
+      local senders, stamps, ranges, chips = {}, {}, {}, {}
       local day = os.date('%Y-%m-%d', tonumber(msgs[1].ts) or 0)
       for i, msg in ipairs(msgs) do
         local indent = i > 1 and '  ' or ''
@@ -611,19 +667,25 @@ function M.read(row, list)
         local first = #lines
         local t = tonumber(msg.ts)
         local time = (i > 1 and t and os.date('%Y-%m-%d', t) == day) and os.date('%H:%M', t) or when(msg.ts, true)
-        table.insert(marks, { #lines, 'SlackFrom', #indent })
+        local name = sender(state.ws, msg)
+        table.insert(marks, { #lines, 'SlackDate', #indent + #name })
+        senders[#lines] = { #indent, name }
+        stamps[#lines + 1] = t
         at[#lines + 1] = i
-        table.insert(lines, indent .. sender(state.ws, msg) .. '  ' .. time)
+        table.insert(lines, indent .. name .. '  ' .. time)
         for _, l in ipairs(vim.split(text(state.ws, msg), '\n', { plain = true })) do
           table.insert(lines, l == '' and '' or indent .. l)
         end
-        local reactions = vim.tbl_map(function(r)
-          return emoji(':' .. r.name .. ':') .. ' ' .. (r.count or 1)
-        end, msg.reactions or {})
-        if #reactions > 0 then
-          table.insert(marks, { #lines, 'SlackDate', #indent })
-          table.insert(lines, indent .. table.concat(reactions, '  '))
+        if #(msg.reactions or {}) > 0 then
+          local line, col = indent, #indent
+          for _, r in ipairs(msg.reactions) do
+            local chip = ' ' .. emoji(':' .. r.name .. ':') .. ' ' .. (r.count or 1) .. ' '
+            table.insert(chips, { #lines, col, col + #chip, r.users })
+            line, col = line .. chip .. ' ', col + #chip + 1
+          end
+          table.insert(lines, line)
         end
+        ranges[i] = { first + 1, #lines }
         if i > 1 then for l = first, #lines - 1 do table.insert(bars, l) end end
         table.insert(lines, '')
       end
@@ -636,17 +698,20 @@ function M.read(row, list)
         vim.api.nvim_create_autocmd('BufWipeout', { buffer = reader, callback = function() readers[reader] = nil end })
         require('user.slack.keymaps').read_keys(reader)
       end
-      readers[reader] = { list = list, row = row, msgs = msgs, at = at }
+      readers[reader] = { list = list, row = row, msgs = msgs, at = at, ws = state.ws, chips = chips }
       pcall(vim.api.nvim_buf_set_name, reader, 'slack://' .. state.ws .. '/' .. row.channel .. '/' .. row.ts)
       vim.bo[reader].readonly, vim.bo[reader].modifiable = false, true
       vim.api.nvim_buf_set_lines(reader, 0, -1, false, lines)
-      vim.bo[reader].filetype = 'markdown'
+      vim.bo[reader].filetype = 'markdown.slack'
       vim.bo[reader].modifiable, vim.bo[reader].modified, vim.bo[reader].readonly = false, false, true
       vim.api.nvim_buf_clear_namespace(reader, ns, 0, -1)
       vim.api.nvim_buf_set_extmark(reader, ns, 0, 0, { end_col = #lines[1], hl_group = 'SlackChannel' })
       for _, m in ipairs(marks) do
         vim.api.nvim_buf_set_extmark(reader, ns, m[1], m[3], { end_col = #lines[m[1] + 1], hl_group = m[2] })
       end
+      for l, s in pairs(senders) do look.avatar(reader, ns, l, s[1], s[2], s[1] + #s[2]) end
+      look.days(reader, ns, stamps, { spans = true })
+      paint_chips(reader)
       for _, l in ipairs(bars) do
         vim.api.nvim_buf_set_extmark(reader, ns, l, 0, { virt_text = { { '▎', 'SlackThread' } }, virt_text_pos = 'overlay' })
       end
@@ -664,6 +729,18 @@ function M.read(row, list)
       vim.wo[win].wrap, vim.wo[win].linebreak, vim.wo[win].breakindent = true, true, true
       vim.wo[win].conceallevel, vim.wo[win].concealcursor = 2, 'nc'
       vim.api.nvim_win_set_cursor(win, { 1, 0 })
+      -- the message under the cursor: the last one that starts on or above its line (the first above them all)
+      local function span(line)
+        local at_line = 1
+        for i, r in ipairs(ranges) do if r[1] <= line then at_line = i end end
+        return ranges[at_line][1], ranges[at_line][2]
+      end
+      local index = 0
+      for i, r in ipairs(state.rows) do if r == row then index = i end end
+      look.window(win, 'reader', { key = 'slack:' .. state.ws, title = function() return list_title(state) end,
+        busy = function() return state.loading end, span = span })
+      vim.wo[win].winbar = string.format(' %s of %d', index > 0 and 'message ' .. index or 'message', #state.rows)
+      look.paint(list)
     end)
 end
 
@@ -807,9 +884,6 @@ local function pick_emoji(ws, on_pick)
   end, { quiet = true, on_fail = show })
 end
 
--- me[ws]: your user id in the workspace (slackcli auth whoami), asked once per nvim, so - lists only yours
-local me = {}
-
 -- unreact(): -, one of your reactions taken off the message: the message is asked again (so a reaction just
 -- added counts), then the only one of yours goes at once, or you pick it when there are more
 function M.unreact()
@@ -847,12 +921,7 @@ function M.unreact()
       }))
     end, { quiet = true })
   end
-  if me[ctx.ws or ''] then return choose(me[ctx.ws or '']) end
-  run(ctx.ws, { 'auth', 'whoami' }, function(data)
-    if not data.user_id then return vim.notify('slackcli auth whoami gave no user', vim.log.levels.ERROR) end
-    me[ctx.ws or ''] = data.user_id
-    choose(data.user_id)
-  end, { quiet = true })
+  whoami(ctx.ws, choose)
 end
 
 -- react(): +, an emoji reaction to the message, picked by name (pick_emoji)

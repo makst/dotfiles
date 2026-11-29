@@ -23,6 +23,12 @@ What it is
   `── 2 replies` line, then the replies indented behind a bar. `:wave:` and reactions show as the emoji (a
   workspace's own emoji stay `:name:`), a link preview or a bot's card as a quote with its title, text and
   buttons as links, and a bot slackcli can't name as `bot`.
+  Each sender has an avatar (two initials on a colour picked from the name, the name in the same colour) and
+  each day a line above its first message (`── Today ──`, `── Yesterday ──`, then `24 Nov`; in a thread only
+  when it spans days). Reactions are chips, yours underlined in the accent; the list leaves them out. The
+  message under the cursor has a green bar in the sign column (all its lines, in the reader), the status line
+  shows the mode, the list's name and `● ok`, `refreshing…` or the last error, and the
+  focused window's bar is in the accent, the other one dim.
   `config/nvim/lua/user/slack` is a thin layer: every list and action is a `slackcli --json` command, so nvim
   shows what Slack has; only the conversations `;#` lists are kept, as listing them takes minutes.
 - **The keys are mail's.** The same action has the same key as in [himalaya](himalaya.md#keys): `e` done, `s`
@@ -164,7 +170,8 @@ Config
 | `;#`'s conversations | nvim's cache directory, `~/.cache/nvim/slack/<workspace>.json` | the channels, DMs and group DMs you're in, written by `chat.lua`; delete the file to list them again now |
 | the logins | the macOS Keychain (service `slackcli`) with `--secret-backend keychain`, else `~/.config/slackcli/workspaces.json` | each workspace's session and which is the default, written by `slackcli auth`; not in the repo, and nothing to link |
 | `slack` | `zsh/functions/slack.zsh` | `nvim +Slack` |
-| nvim's Slack | `config/nvim/lua/user/slack/` | `chat.lua` the lists, reader and writing; `emoji.lua` Slack's emoji by name, generated from iamcal/emoji-data (its top comment has the command); `keymaps.lua` the keys; `config.lua` `:Slack` and the colours |
+| nvim's Slack | `config/nvim/lua/user/slack/` | `chat.lua` the lists, reader and writing; `emoji.lua` Slack's emoji by name, generated from iamcal/emoji-data (its top comment has the command); `keymaps.lua` the keys; `config.lua` `:Slack` and the colours (`SlackReaction`, `SlackReactionMine` for the chips, the rest links to the theme's groups) |
+| how messages look | `config/nvim/lua/user/messages/` | shared with mail: `look.lua` the avatars, day lines, current-message bar, status line (a lualine extension, listed in `lualine.lua`) and winbar focus; `config.lua` the colours `MessagesAvatar1`–`6` and `MessagesName1`–`6` (made from the theme's red, yellow, green, cyan, blue and magenta), `MessagesBar`, `MessagesDay`, `MessagesWinBar`, `MessagesStatus*` |
 
 To look out for
 ---

@@ -61,7 +61,9 @@ What it is
   breakpoints and debug there ([debugging](debugging.md)). Xcode (`,io`) and Android Studio (`,ao`) do the
   same for apps ([mobile](mobile.md)).
 - **Status line** (lualine, one for all splits, flat blocks like tmux's): mode, git branch and diff counts,
-  path relative to the working directory, diagnostics, active language servers, position.
+  path relative to the working directory, diagnostics, active language servers, position. Mail's and Slack's
+  lists and readers have sections of their own (mode, the list's name, `;? keys`, `● ok` / `refreshing…` / the
+  last error), from `lua/user/messages/look.lua`, listed as a lualine extension.
 
 Adding a plugin
 ---
