@@ -12,7 +12,7 @@
 -- (conversations unread, without --messages) only when no list has brought one.
 --
 -- The messages cache (user/messages/cache) keeps between sessions the conversations ;# lists (pick), each list's
--- last answer and the names it shows; a list asks slackcli again (R).
+-- last answer and the names it shows, and each thread read; a list asks slackcli again (R).
 -- Opening a message doesn't mark it read, because Slack keeps one read cursor per channel, so marking one would
 -- mark every message before it: `e` (done) moves the cursor up to the message on purpose. An action on the
 -- message being read goes on to the next one.
@@ -321,7 +321,7 @@ local function row_of(msg, channel, cname)
   return { channel = channel, cname = cname, ts = msg.ts, thread_ts = msg.thread_ts, user = msg.user or msg.bot_id,
     username = msg.username or (msg.bot_profile and msg.bot_profile.name) or (msg.bot_id and 'bot'), text = msg.text,
     files = msg.files,
-    attachments = msg.attachments, replies = msg.reply_count, permalink = msg.permalink }
+    attachments = msg.attachments, replies = msg.reply_count, latest_reply = msg.latest_reply, permalink = msg.permalink }
 end
 
 -- conversation_name(ws, c): how a conversation is shown: #channel, @person for a DM, @ and the names for a group
@@ -425,12 +425,13 @@ local function last_answer(state)
 end
 
 -- reload(buf[, on_done, quiet]): asks slackcli for the list's source again, keeping the cursor on the message
--- it was on (else its line), then calls on_done(). Every list is newest first, as mail's are, whatever order
+-- it was on (else its line), then calls on_done(). In a reader (R there), the thread is asked again instead. Every list is newest first, as mail's are, whatever order
 -- slackcli gives. While it's asked, the list shows what it had (or its last answer, results) and the bar says
 -- "refreshing"; one ask at a time. Rows an action took out meanwhile (state.dropped, by after) stay out of the
 -- answer. quiet (the background refresh): no "slackcli …" message, and nothing said when one is running.
 function M.reload(buf, on_done, quiet)
   buf = buf or vim.api.nvim_get_current_buf()
+  if readers[buf] then return M.read(readers[buf].row, readers[buf].list, true) end
   local state = lists[buf]
   if not state then return end
   if state.loading then
@@ -897,114 +898,155 @@ local function paint_chips(buf)
   if ask then whoami(reader.ws, function() if readers[buf] == reader then paint_chips(buf) end end) end
 end
 
--- read([row, list]): the thread of the row on the cursor's line (or row of list) in the reader below the list,
--- laid out as Slack does: the message, a "── 2 replies" line, then the replies indented behind a bar, each under
--- its sender and time (only the time when it's the message's day) with its reactions below it. The indent is
--- two spaces of text, which Markdown reads the same, so wrapped lines keep it (breakindent); the bar is drawn
--- over the first. Each sender has an avatar, a day line shows where a thread goes on another day and the
--- reactions are chips (chips). Nothing is marked read (e does that).
-function M.read(row, list)
+-- thread_key(row), thread_fresh(cached, row): a thread's key in the messages cache (channel and the thread's ts),
+-- and whether a cached copy is still the thread: when the row of the list says what it knew then, the number of
+-- replies and the newest one's ts (a message without replies has neither). A row that is itself a reply (a
+-- search hit) says nothing of its thread, so its cached copy is never taken.
+local function thread_key(row) return 'thread:' .. row.channel .. ':' .. (row.thread_ts or row.ts) end
+
+local function thread_fresh(cached, row)
+  if row.thread_ts and row.thread_ts ~= row.ts then return false end
+  if type(cached) ~= 'table' or type(cached.msgs) ~= 'table' or #cached.msgs == 0 then return false end
+  return (cached.replies or 0) == (row.replies or 0) and cached.latest == row.latest_reply
+end
+
+-- save_thread(ws, row, msgs): the thread kept in the cache with what the row knew of it
+local function save_thread(ws, row, msgs)
+  cache.put('slack', ws, thread_key(row), { msgs = msgs, replies = row.replies or 0, latest = row.latest_reply })
+  save_names(ws)
+end
+
+-- show(list, row, msgs[, keep]): the thread of the list's row, msgs, in the reader below the list, laid out as
+-- Slack does: the message, a "── 2 replies" line, then the replies indented behind a bar, each under its sender
+-- and time (only the time when it's the message's day) with its reactions below it. The indent is two spaces of
+-- text, which Markdown reads the same, so wrapped lines keep it (breakindent); the bar is drawn over the first.
+-- Each sender has an avatar, a day line shows where a thread goes on another day and the reactions are chips
+-- (chips). keep: the cursor stays where it was (the thread changed under it) instead of going to the top.
+local function show(list, row, msgs, keep)
+  local state = lists[list]
+  if not (state and vim.api.nvim_buf_is_valid(list)) then return end
+  -- marks: { line (0-based), group, from column } to colour; bars: the reply lines (0-based) the bar goes on
+  local lines, at, marks, bars = { row.cname .. (#msgs > 1 and '  thread' or ''), '' }, {}, {}, {}
+  -- senders[line] = { column, name }, stamps[line] = the time of the message starting there, ranges[i] = the
+  -- first and last line (1-based) of message i, chips = { line, from column, to column, users } (0-based line)
+  local senders, stamps, ranges, chips = {}, {}, {}, {}
+  local day = os.date('%Y-%m-%d', tonumber(msgs[1].ts) or 0)
+  for i, msg in ipairs(msgs) do
+    local indent = i > 1 and '  ' or ''
+    if i == 2 then
+      table.insert(marks, { #lines, 'SlackDate', 0 })
+      table.insert(lines, '── ' .. count(#msgs - 1, 'reply', 'replies'))
+      table.insert(lines, '')
+    end
+    local first = #lines
+    local t = tonumber(msg.ts)
+    local time = (i > 1 and t and os.date('%Y-%m-%d', t) == day) and os.date('%H:%M', t) or when(msg.ts, true)
+    local name = sender(state.ws, msg)
+    table.insert(marks, { #lines, 'SlackDate', #indent + #name })
+    senders[#lines] = { #indent, name }
+    stamps[#lines + 1] = t
+    at[#lines + 1] = i
+    table.insert(lines, indent .. name .. '  ' .. time)
+    for _, l in ipairs(vim.split(text(state.ws, msg), '\n', { plain = true })) do
+      table.insert(lines, l == '' and '' or indent .. l)
+    end
+    if #(msg.reactions or {}) > 0 then
+      local line, col = indent, #indent
+      for _, r in ipairs(msg.reactions) do
+        local chip = ' ' .. emoji(':' .. r.name .. ':') .. ' ' .. (r.count or 1) .. ' '
+        table.insert(chips, { #lines, col, col + #chip, r.users })
+        line, col = line .. chip .. ' ', col + #chip + 1
+      end
+      table.insert(lines, line)
+    end
+    ranges[i] = { first + 1, #lines }
+    if i > 1 then for l = first, #lines - 1 do table.insert(bars, l) end end
+    table.insert(lines, '')
+  end
+
+  local reader = state.reader
+  local kept = keep and reader and vim.api.nvim_buf_is_valid(reader) and vim.fn.win_findbuf(reader)[1]
+  kept = kept and vim.api.nvim_win_get_cursor(kept)
+  if not (reader and vim.api.nvim_buf_is_valid(reader)) then
+    reader = vim.api.nvim_create_buf(false, true)
+    state.reader = reader
+    vim.bo[reader].bufhidden = 'hide'
+    vim.api.nvim_create_autocmd('BufWipeout', { buffer = reader, callback = function() readers[reader] = nil end })
+    require('user.slack.keymaps').read_keys(reader)
+  end
+  readers[reader] = { list = list, row = row, msgs = msgs, at = at, ws = state.ws, chips = chips }
+  pcall(vim.api.nvim_buf_set_name, reader, 'slack://' .. state.ws .. '/' .. row.channel .. '/' .. row.ts)
+  vim.bo[reader].readonly, vim.bo[reader].modifiable = false, true
+  vim.api.nvim_buf_set_lines(reader, 0, -1, false, lines)
+  vim.bo[reader].filetype = 'markdown.slack'
+  vim.bo[reader].modifiable, vim.bo[reader].modified, vim.bo[reader].readonly = false, false, true
+  vim.api.nvim_buf_clear_namespace(reader, ns, 0, -1)
+  vim.api.nvim_buf_set_extmark(reader, ns, 0, 0, { end_col = #lines[1], hl_group = 'SlackChannel' })
+  for _, m in ipairs(marks) do
+    vim.api.nvim_buf_set_extmark(reader, ns, m[1], m[3], { end_col = #lines[m[1] + 1], hl_group = m[2] })
+  end
+  for l, s in pairs(senders) do look.avatar(reader, ns, l, s[1], s[2], s[1] + #s[2]) end
+  look.days(reader, ns, stamps, { spans = true })
+  paint_chips(reader)
+  for _, l in ipairs(bars) do
+    vim.api.nvim_buf_set_extmark(reader, ns, l, 0, { virt_text = { { '▎', 'SlackThread' } }, virt_text_pos = 'overlay' })
+  end
+
+  local win = vim.fn.win_findbuf(reader)[1]
+  if not win then
+    local list_win = vim.fn.win_findbuf(list)[1]
+    if list_win then vim.api.nvim_set_current_win(list_win) end
+    vim.cmd('belowright split')
+    win = vim.api.nvim_get_current_win()
+    vim.api.nvim_win_set_buf(win, reader)
+    vim.api.nvim_win_set_height(win, math.floor(vim.o.lines * 0.6))
+    if list_win then vim.api.nvim_set_current_win(list_win) end
+  end
+  vim.wo[win].wrap, vim.wo[win].linebreak, vim.wo[win].breakindent = true, true, true
+  vim.wo[win].conceallevel, vim.wo[win].concealcursor = 2, 'nc'
+  if kept then
+    vim.api.nvim_win_set_cursor(win, { math.min(kept[1], #lines), kept[2] })
+  else
+    vim.api.nvim_win_set_cursor(win, { 1, 0 })
+  end
+  -- the message under the cursor: the last one that starts on or above its line (the first above them all)
+  local function span(line)
+    local at_line = 1
+    for i, r in ipairs(ranges) do if r[1] <= line then at_line = i end end
+    return ranges[at_line][1], ranges[at_line][2]
+  end
+  local index = 0
+  for i, r in ipairs(state.rows) do if r == row then index = i end end
+  look.window(win, 'reader', { key = 'slack:' .. state.ws, title = function() return list_title(state) end,
+    busy = function() return state.loading end, span = span })
+  vim.wo[win].winbar = string.format(' %s of %d', index > 0 and 'message ' .. index or 'message', #state.rows)
+  look.paint(list)
+end
+
+-- read([row, list, force]): the thread of the row on the cursor's line (or row of list) in the reader (show).
+-- Its cached copy is shown at once when the row says nothing newer came (thread_fresh); else, or with force
+-- (R, and after sending), slackcli is asked and the answer cached. Nothing is marked read (e does that).
+function M.read(row, list, force)
   if not list then
     local ctx = context()
     if not ctx then return end
     row, list = row or ctx.row, ctx.list
   end
   local state = lists[list]
+  if not force then
+    local saved = cache.get('slack', state.ws, thread_key(row))
+    if thread_fresh(saved, row) then
+      load_names(state.ws)
+      return show(list, row, saved.msgs)
+    end
+  end
   run(state.ws, { 'conversations', 'read', row.channel, '--thread-ts', row.thread_ts or row.ts, '--limit', '200' },
     function(data)
       if not vim.api.nvim_buf_is_valid(list) then return end
       local msgs = data.messages or {}
       if #msgs == 0 then msgs = { row } end
-      -- marks: { line (0-based), group, from column } to colour; bars: the reply lines (0-based) the bar goes on
-      local lines, at, marks, bars = { row.cname .. (#msgs > 1 and '  thread' or ''), '' }, {}, {}, {}
-      -- senders[line] = { column, name }, stamps[line] = the time of the message starting there, ranges[i] = the
-      -- first and last line (1-based) of message i, chips = { line, from column, to column, users } (0-based line)
-      local senders, stamps, ranges, chips = {}, {}, {}, {}
-      local day = os.date('%Y-%m-%d', tonumber(msgs[1].ts) or 0)
-      for i, msg in ipairs(msgs) do
-        local indent = i > 1 and '  ' or ''
-        if i == 2 then
-          table.insert(marks, { #lines, 'SlackDate', 0 })
-          table.insert(lines, '── ' .. count(#msgs - 1, 'reply', 'replies'))
-          table.insert(lines, '')
-        end
-        local first = #lines
-        local t = tonumber(msg.ts)
-        local time = (i > 1 and t and os.date('%Y-%m-%d', t) == day) and os.date('%H:%M', t) or when(msg.ts, true)
-        local name = sender(state.ws, msg)
-        table.insert(marks, { #lines, 'SlackDate', #indent + #name })
-        senders[#lines] = { #indent, name }
-        stamps[#lines + 1] = t
-        at[#lines + 1] = i
-        table.insert(lines, indent .. name .. '  ' .. time)
-        for _, l in ipairs(vim.split(text(state.ws, msg), '\n', { plain = true })) do
-          table.insert(lines, l == '' and '' or indent .. l)
-        end
-        if #(msg.reactions or {}) > 0 then
-          local line, col = indent, #indent
-          for _, r in ipairs(msg.reactions) do
-            local chip = ' ' .. emoji(':' .. r.name .. ':') .. ' ' .. (r.count or 1) .. ' '
-            table.insert(chips, { #lines, col, col + #chip, r.users })
-            line, col = line .. chip .. ' ', col + #chip + 1
-          end
-          table.insert(lines, line)
-        end
-        ranges[i] = { first + 1, #lines }
-        if i > 1 then for l = first, #lines - 1 do table.insert(bars, l) end end
-        table.insert(lines, '')
-      end
-
-      local reader = state.reader
-      if not (reader and vim.api.nvim_buf_is_valid(reader)) then
-        reader = vim.api.nvim_create_buf(false, true)
-        state.reader = reader
-        vim.bo[reader].bufhidden = 'hide'
-        vim.api.nvim_create_autocmd('BufWipeout', { buffer = reader, callback = function() readers[reader] = nil end })
-        require('user.slack.keymaps').read_keys(reader)
-      end
-      readers[reader] = { list = list, row = row, msgs = msgs, at = at, ws = state.ws, chips = chips }
-      pcall(vim.api.nvim_buf_set_name, reader, 'slack://' .. state.ws .. '/' .. row.channel .. '/' .. row.ts)
-      vim.bo[reader].readonly, vim.bo[reader].modifiable = false, true
-      vim.api.nvim_buf_set_lines(reader, 0, -1, false, lines)
-      vim.bo[reader].filetype = 'markdown.slack'
-      vim.bo[reader].modifiable, vim.bo[reader].modified, vim.bo[reader].readonly = false, false, true
-      vim.api.nvim_buf_clear_namespace(reader, ns, 0, -1)
-      vim.api.nvim_buf_set_extmark(reader, ns, 0, 0, { end_col = #lines[1], hl_group = 'SlackChannel' })
-      for _, m in ipairs(marks) do
-        vim.api.nvim_buf_set_extmark(reader, ns, m[1], m[3], { end_col = #lines[m[1] + 1], hl_group = m[2] })
-      end
-      for l, s in pairs(senders) do look.avatar(reader, ns, l, s[1], s[2], s[1] + #s[2]) end
-      look.days(reader, ns, stamps, { spans = true })
-      paint_chips(reader)
-      for _, l in ipairs(bars) do
-        vim.api.nvim_buf_set_extmark(reader, ns, l, 0, { virt_text = { { '▎', 'SlackThread' } }, virt_text_pos = 'overlay' })
-      end
-
-      local win = vim.fn.win_findbuf(reader)[1]
-      if not win then
-        local list_win = vim.fn.win_findbuf(list)[1]
-        if list_win then vim.api.nvim_set_current_win(list_win) end
-        vim.cmd('belowright split')
-        win = vim.api.nvim_get_current_win()
-        vim.api.nvim_win_set_buf(win, reader)
-        vim.api.nvim_win_set_height(win, math.floor(vim.o.lines * 0.6))
-        if list_win then vim.api.nvim_set_current_win(list_win) end
-      end
-      vim.wo[win].wrap, vim.wo[win].linebreak, vim.wo[win].breakindent = true, true, true
-      vim.wo[win].conceallevel, vim.wo[win].concealcursor = 2, 'nc'
-      vim.api.nvim_win_set_cursor(win, { 1, 0 })
-      -- the message under the cursor: the last one that starts on or above its line (the first above them all)
-      local function span(line)
-        local at_line = 1
-        for i, r in ipairs(ranges) do if r[1] <= line then at_line = i end end
-        return ranges[at_line][1], ranges[at_line][2]
-      end
-      local index = 0
-      for i, r in ipairs(state.rows) do if r == row then index = i end end
-      look.window(win, 'reader', { key = 'slack:' .. state.ws, title = function() return list_title(state) end,
-        busy = function() return state.loading end, span = span })
-      vim.wo[win].winbar = string.format(' %s of %d', index > 0 and 'message ' .. index or 'message', #state.rows)
-      look.paint(list)
+      save_thread(state.ws, row, msgs)
+      show(list, row, msgs)
     end)
 end
 
@@ -1156,7 +1198,7 @@ function M.unreact()
   if not ctx then return end
   local msg = ctx.msg
   local function refresh()
-    if ctx.reader and readers[ctx.reader] then M.read(ctx.row, ctx.list) end
+    if ctx.reader and readers[ctx.reader] then M.read(ctx.row, ctx.list, true) end
   end
   local function remove(name)
     run(ctx.ws, { 'messages', 'unreact', '--channel-id', msg.channel, '--timestamp', msg.ts, '--emoji', name },
@@ -1196,7 +1238,7 @@ function M.react()
   pick_emoji(ctx.ws, function(name)
     run(ctx.ws, { 'messages', 'react', '--channel-id', ctx.msg.channel, '--timestamp', ctx.msg.ts, '--emoji', name },
       function()
-        if ctx.reader and readers[ctx.reader] then M.read(ctx.row, ctx.list) end
+        if ctx.reader and readers[ctx.reader] then M.read(ctx.row, ctx.list, true) end
       end)
   end)
 end
@@ -1371,7 +1413,7 @@ function M.finish(buf)
       if vim.api.nvim_buf_is_valid(buf) then vim.api.nvim_buf_delete(buf, { force = true }) end
     end
     local reader = state.reader and readers[state.reader]
-    if reader and state.thread_ts and not draft then M.read(reader.row, reader.list) end
+    if reader and state.thread_ts and not draft then M.read(reader.row, reader.list, true) end
   end, { stdin = body })
 end
 
