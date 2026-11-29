@@ -15,10 +15,11 @@ local M = {}
 
 local ns = vim.api.nvim_create_namespace('user.slack')
 
--- lists[buf] = { ws, kind, title, channel, name, query, page, latest, rows, reader, more }: a list buffer's
--- state. kind is one of sources (below), channel (channel is its id, name how it's shown) or search (query);
--- title the view's name it was opened as; page is the search's page, latest the channel page's end (older
--- pages: a stack of them); more the unread conversations not read.
+-- lists[buf] = { ws, kind, title, channel, name, query, page, latest, rows, reader, more, loading, dropped }: a
+-- list buffer's state. kind is one of sources (below), channel (channel is its id, name how it's shown) or
+-- search (query); title the view's name it was opened as; page is the search's page, latest the channel page's
+-- end (older pages: a stack of them); more the unread conversations not read; loading true while slackcli is
+-- asked (reload), asked when it last was (os.time), dropped the rows ("channel/ts") actions took out since.
 -- A row is a message: { channel, cname, ts, thread_ts, user, text, replies, permalink }.
 -- readers[buf] = { list, row, msgs, at }: a reader's state: the thread of the list's row, its messages, and at[line]
 -- the message shown on each line
@@ -233,13 +234,16 @@ end
 
 -- sources[kind]: the lists that are neither a channel nor a search, by the name :Slack and a view give them:
 -- label (in the bar), empty (shown when there's nothing) and, for the unread ones (unread = true), types
--- (slackcli's --types) and keep(c) (which unread conversations are listed). threads is the threads with unread
+-- (slackcli's --types), keep(c) (which unread conversations are listed) and max (how many conversations' messages
+-- are read: each costs Slack calls for the messages and every author's and channel's name, which slackcli looks
+-- up again each time, 200 ms apart; the rest wait for R). slackcli reads the ones mentioning you first, so
+-- mentions needs fewer. threads is the threads with unread
 -- replies (Slack's Threads view), saved Later's to-dos.
 local sources = {
-  unread = { label = 'unread', empty = 'All caught up', unread = true },
-  channels = { label = 'unread in channels', empty = 'No unread channels', unread = true, types = 'channels' },
-  dms = { label = 'unread DMs', empty = 'No unread DMs', unread = true, types = 'dms,groups' },
-  mentions = { label = 'unread, mentioning you', empty = 'No unread mentions', unread = true,
+  unread = { label = 'unread', empty = 'All caught up', unread = true, max = 15 },
+  channels = { label = 'unread in channels', empty = 'No unread channels', unread = true, types = 'channels', max = 15 },
+  dms = { label = 'unread DMs', empty = 'No unread DMs', unread = true, types = 'dms,groups', max = 15 },
+  mentions = { label = 'unread, mentioning you', empty = 'No unread mentions', unread = true, max = 10,
     keep = function(c) return (c.mention_count or 0) > 0 end },
   threads = { label = 'unread threads', empty = 'No unread thread replies' },
   saved = { label = 'saved for later', empty = 'Nothing saved for later' },
@@ -261,7 +265,9 @@ local function render(buf)
     table.insert(cols, { c1, c2, #head })
     table.insert(lines, head .. '  ' .. (text(state.ws, row, true):match('^[^\n]*') or ''))
   end
-  if #lines == 0 then
+  if #lines == 0 and state.loading then
+    lines = { 'Asking Slack…' }
+  elseif #lines == 0 then
     lines = { src and src.empty or state.kind == 'search' and 'Nothing matches ' .. (state.query or '') or 'No messages' }
   end
   vim.bo[buf].modifiable = true
@@ -276,9 +282,10 @@ local function render(buf)
   end
   local what = state.title or src and src.label or state.kind == 'search' and 'matching ' .. (state.query or '') or
       state.name
-  local bar = string.format(' %s: %s  %s%s%s', state.ws, what, count(#state.rows, 'message'),
+  local bar = string.format(' %s: %s  %s%s%s%s', state.ws, what, count(#state.rows, 'message'),
     state.page and ('  page ' .. state.page .. ' of ' .. (state.pages or '?')) or '',
-    (state.more or 0) > 0 and ('  ' .. count(state.more, 'more conversation') .. ' unread: R after e') or '')
+    (state.more or 0) > 0 and ('  ' .. count(state.more, 'more conversation') .. ' unread: R after e') or '',
+    state.loading and '  refreshing…' or '')
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do vim.wo[win].winbar = bar end
 end
 
@@ -300,23 +307,60 @@ local function conversation_name(ws, c)
   return '#' .. (c.name or c.id or '')
 end
 
--- reload(buf[, on_done]): asks slackcli for the list's source again, keeping the cursor's line, then calls
--- on_done(). Every list is newest first, as mail's are, whatever order slackcli gives.
-function M.reload(buf, on_done)
+-- results[key] = { rows, more }: each list's last answer (its first page), by result_key, kept while nvim runs
+-- so a list opened again shows it at once while slackcli is asked again, which takes up to a minute
+local results = {}
+
+local function result_key(state)
+  if (state.page or 1) > 1 or #state.latest > 0 then return nil end
+  return state.ws .. '\0' .. state.kind .. '\0' .. tostring(state.key)
+end
+
+-- reload(buf[, on_done, quiet]): asks slackcli for the list's source again, keeping the cursor on the message
+-- it was on (else its line), then calls on_done(). Every list is newest first, as mail's are, whatever order
+-- slackcli gives. While it's asked, the list shows what it had (or its last answer, results) and the bar says
+-- "refreshing"; one ask at a time. Rows an action took out meanwhile (state.dropped, by after) stay out of the
+-- answer. quiet (the background refresh): no "slackcli …" message, and nothing said when one is running.
+function M.reload(buf, on_done, quiet)
   buf = buf or vim.api.nvim_get_current_buf()
   local state = lists[buf]
   if not state then return end
+  if state.loading then
+    if not quiet then vim.notify('Still refreshing this list', vim.log.levels.INFO) end
+    return
+  end
+  state.loading, state.dropped, state.asked = true, {}, os.time()
+  render(buf)
+  local function fail()
+    state.loading = false
+    if vim.api.nvim_buf_is_valid(buf) then render(buf) end
+  end
   local function done(rows, more)
+    state.loading = false
     if not vim.api.nvim_buf_is_valid(buf) then return end
+    rows = vim.tbl_filter(function(row) return not state.dropped[row.channel .. '/' .. row.ts] end, rows)
     table.sort(rows, function(a, b) return (tonumber(a.ts) or 0) > (tonumber(b.ts) or 0) end)
+    -- the message under each window's cursor, to put it back on after the rows change
+    local at = {}
+    for _, w in ipairs(vim.fn.win_findbuf(buf)) do
+      local row = state.rows[vim.api.nvim_win_get_cursor(w)[1]]
+      if row then at[w] = row.channel .. '/' .. row.ts end
+    end
     state.rows, state.more = rows, more
+    local key = result_key(state)
+    if key then results[key] = { rows = rows, more = more } end
     render(buf)
+    for w, id in pairs(at) do
+      for i, row in ipairs(rows) do
+        if row.channel .. '/' .. row.ts == id then vim.api.nvim_win_set_cursor(w, { i, 0 }) end
+      end
+    end
     if on_done then on_done() end
   end
   local ws = state.ws
   local src = sources[state.kind]
   if src and src.unread then
-    local args = { 'conversations', 'unread', '--messages', '--max-conversations', '30', '--limit', '50' }
+    local args = { 'conversations', 'unread', '--messages', '--max-conversations', tostring(src.max), '--limit', '50' }
     if src.types then vim.list_extend(args, { '--types', src.types }) end
     run(ws, args, function(data)
       local rows, more = {}, 0
@@ -329,7 +373,7 @@ function M.reload(buf, on_done)
         end
       end
       done(rows, more)
-    end)
+    end, { on_fail = fail, quiet = quiet })
   elseif state.kind == 'threads' then
     -- the threads come with any unread call; one group DM is the least it reads besides
     run(ws, { 'conversations', 'unread', '--messages', '--types', 'groups', '--max-conversations', '1', '--limit', '1' },
@@ -339,7 +383,7 @@ function M.reload(buf, on_done)
           if t.root then table.insert(rows, row_of(t.root, t.channel_id, channel_name(ws, t.channel_id))) end
         end
         done(rows)
-      end)
+      end, { on_fail = fail, quiet = quiet })
   elseif state.kind == 'saved' then
     run(ws, { 'saved', 'list', '--limit', '200' }, function(data)
       local rows = {}
@@ -350,7 +394,7 @@ function M.reload(buf, on_done)
         end
       end
       done(rows)
-    end)
+    end, { on_fail = fail, quiet = quiet })
   elseif state.kind == 'search' then
     run(ws, { 'search', 'messages', state.query, '--limit', '50', '--page', tostring(state.page) }, function(data)
       state.pages = data.pages
@@ -361,7 +405,7 @@ function M.reload(buf, on_done)
         table.insert(rows, row_of(m, ch.id, cname))
       end
       done(rows)
-    end)
+    end, { on_fail = fail, quiet = quiet })
   else
     local args = { 'conversations', 'read', state.channel, '--limit', '50' }
     if state.latest[#state.latest] then vim.list_extend(args, { '--latest', state.latest[#state.latest] }) end
@@ -370,8 +414,27 @@ function M.reload(buf, on_done)
       local rows = {}
       for _, msg in ipairs(data.messages or {}) do table.insert(rows, row_of(msg, state.channel, state.name)) end
       done(rows)
-    end)
+    end, { on_fail = fail, quiet = quiet })
   end
+end
+
+-- refresh_every: how often a list on screen is asked again by itself, in seconds. The timer looks once a
+-- minute and reloads (quietly) each list shown in a window whose last ask is older than that; a list nobody
+-- sees isn't asked, as each ask costs about 100 Slack calls. Started by the first list opened (open).
+local refresh_every = 300
+local refresher
+
+local function start_refresher()
+  if refresher then return end
+  refresher = vim.uv.new_timer()
+  refresher:start(60000, 60000, vim.schedule_wrap(function()
+    for buf, state in pairs(lists) do
+      if vim.api.nvim_buf_is_valid(buf) and #vim.fn.win_findbuf(buf) > 0 and not state.loading and
+          os.time() - (state.asked or 0) >= refresh_every then
+        M.reload(buf, nil, true)
+      end
+    end
+  end))
 end
 
 local ws_names
@@ -421,13 +484,15 @@ function M.open(ws, kind, arg, title)
     pcall(vim.api.nvim_buf_set_name, buf, name)
     vim.bo[buf].filetype = 'slack'
     vim.bo[buf].bufhidden = 'hide'
-    lists[buf] = { ws = ws, kind = kind, key = key, rows = {}, latest = {},
+    lists[buf] = { ws = ws, kind = kind, key = key, rows = {}, latest = {}, dropped = {},
       channel = kind == 'channel' and arg.id or nil, name = kind == 'channel' and arg.name or nil,
       query = kind == 'search' and arg or nil, page = kind == 'search' and 1 or nil }
     vim.api.nvim_create_autocmd('BufWipeout', { buffer = buf, callback = function() lists[buf] = nil end })
     require('user.slack.keymaps').list_keys(buf)
   end
   lists[buf].title = title
+  local last = #lists[buf].rows == 0 and result_key(lists[buf]) and results[result_key(lists[buf])]
+  if last then lists[buf].rows, lists[buf].more = last.rows, last.more end
   local old = vim.api.nvim_get_current_buf()
   -- the list this window showed takes its reader with it
   if old ~= buf and lists[old] then close_reader(old) end
@@ -437,6 +502,7 @@ function M.open(ws, kind, arg, title)
     pcall(vim.api.nvim_buf_delete, old, {})
   end
   vim.wo.cursorline, vim.wo.wrap, vim.wo.number, vim.wo.relativenumber = true, false, false, false
+  start_refresher()
   M.reload(buf)
 end
 
@@ -629,7 +695,14 @@ local function after(ctx, drop)
       end
     end
   end
-  if drop then state.rows = vim.tbl_filter(function(r) return not drop(r) end, state.rows) end
+  if drop then
+    for _, r in ipairs(state.rows) do
+      if drop(r) then state.dropped[r.channel .. '/' .. r.ts] = true end
+    end
+    state.rows = vim.tbl_filter(function(r) return not drop(r) end, state.rows)
+    local key = result_key(state)
+    if key and results[key] then results[key].rows = state.rows end
+  end
   render(ctx.list)
   if not on_shown then return end
   if not next_row then

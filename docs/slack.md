@@ -54,8 +54,10 @@ Going through what's unread
 3. `e` is done with the whole conversation: it's marked read and all its messages leave the list, the older
    ones further down too. Slack keeps one read cursor per channel, so marking one message marks every older
    one as well; read a conversation's messages before pressing `e` on one. Opening a message marks nothing.
-4. The first 30 conversations are read; the bar says how many more are unread. `R` after you're done reads
-   them.
+4. The first 15 conversations are read (10 in `mentions`, which slackcli reads first); the bar says how many
+   more are unread. `R` after you're done reads them. A list opened again shows its last answer at once, with
+   `refreshing…` in the bar until Slack's comes, and a list on screen asks again by itself every 5 minutes,
+   the cursor staying on its message.
 5. Narrower views of what's unread, with the same keys ([Views](#views)): `★ DMs` (DMs and group DMs),
    `★ mentions` (conversations that mention you), `★ channels` (channels only) and `★ threads` (threads you
    follow with unread replies, as in Slack's Threads view).
@@ -180,11 +182,14 @@ To look out for
   thread read), so it's back after `R`.
 - The mentions view lists a conversation that mentions you with all its unread messages, not only the ones
   with the mention.
-- A list doesn't update by itself: `R` asks again. `;#`'s conversations are kept a day: a channel you joined
-  or a DM started since shows after the next listing (or after deleting the cache file).
+- A list updates by itself only while it's on screen, every 5 minutes; `R` asks at once. `;#`'s
+  conversations are kept a day: a channel you joined or a DM started since shows after the next listing (or
+  after deleting the cache file).
 - A draft needs the browser session; with an app token `d` fails.
-- slackcli waits between calls (at most two at once, 200 ms apart) and backs off when Slack limits it: the
-  unread list costs a call or two per conversation, so a big one takes a few seconds.
+- An unread list takes 20–30 s: slackcli waits between calls (at most two at once, 200 ms apart, about
+  Slack's own limit) and looks up every conversation's and author's name again each time, about 100 calls for
+  15 conversations. The last answer of each list is kept while nvim runs, not on disk, so the first open after
+  starting nvim waits.
 
 Decisions
 ---
@@ -199,6 +204,8 @@ Decisions
 - **Views per Mac, as mail's**: a work Mac and a home Mac want different views, and a view of one workspace
   would name it, which the repo can't; so the views are a file in `~/.config/dotfiles` next to mail's, and the
   repo only has the starting set, every view of every workspace (`'*'`).
+- **The last answer kept in memory, not on disk**: a file would only spare the wait of the first open after
+  starting nvim, as Slack has to be asked anyway, and would keep work messages in a plain file.
 - **Nothing marked read on opening**: Slack's read cursor is per channel, so `e` moves it on purpose.
 - **Newest first, and `e` done with a whole conversation**: every list reads like mail's. Marking one message
   read marks the older ones in its channel too, which in a newest-first list are the ones not seen yet, so
