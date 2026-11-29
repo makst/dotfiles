@@ -6,6 +6,10 @@
 -- The sidebar of views and unread conversations is user/messages/sidebar.
 --
 --   look.initials(name)  "AL" for "Ada Lindqvist", "ada.lindqvist@example.com" and "Ada"'s first two letters
+--   look.name(buf, ns, line, col, name, name_end[, quiet])
+--                        the name from col to name_end (columns of the 0-based line) in its hue, without initials
+--   look.day(t)          the day of the unix time t as a list writes it: Today, Yesterday, 24 Nov (with the year
+--                        when it isn't this one)
 --   look.hue(name)       1 to 6, the same one for the same name everywhere (MessagesAvatar<n>, MessagesName<n>)
 --   look.avatar(buf, ns, line, col, name[, name_end[, quiet]])
 --                        the initials before col of the 0-based line, drawn inline in the name's hue (coloured
@@ -29,7 +33,8 @@
 --                        ':sync' is the account's syncing (mail's neverest), shown when its calls are fine
 --   look.redraw()        the status line again, after a busy state changed
 -- A window is let go (its options reset) when another buffer comes into it or it closes. The readers' filetype
--- is markdown.slack or markdown.himalaya: markdown for treesitter and its ftplugin, the second part for lualine.
+-- is markdown.slack or markdown.himalaya: the second part for lualine; markdown for treesitter in mail's reader
+-- (Slack's draws its own text, user/slack/chat, and stops markdown's highlighting).
 local M = {}
 
 local bar_ns = vim.api.nvim_create_namespace('user.messages.bar')
@@ -54,19 +59,20 @@ function M.hue(name)
   return sum % hues + 1
 end
 
-function M.avatar(buf, ns, line, col, name, name_end, quiet)
-  local hue = M.hue(name)
-  local initials, named = quiet and 'MessagesQuiet' or 'MessagesAvatar' .. hue, quiet and 'MessagesQuiet' or 'MessagesName' .. hue
-  vim.api.nvim_buf_set_extmark(buf, ns, line, col, { virt_text = { { M.initials(name) .. ' ', initials } },
-    virt_text_pos = 'inline', strict = false })
-  if name_end and name_end > col then
-    vim.api.nvim_buf_set_extmark(buf, ns, line, col, { end_col = name_end, hl_group = named, priority = 150,
-      strict = false })
-  end
+function M.name(buf, ns, line, col, name, name_end, quiet)
+  if not (name_end and name_end > col) then return end
+  vim.api.nvim_buf_set_extmark(buf, ns, line, col, { end_col = name_end,
+    hl_group = quiet and 'MessagesQuiet' or 'MessagesName' .. M.hue(name), priority = 150, strict = false })
 end
 
--- label(t): Today, Yesterday, else the day (24 Nov, with the year when it isn't this one)
-local function label(t)
+function M.avatar(buf, ns, line, col, name, name_end, quiet)
+  vim.api.nvim_buf_set_extmark(buf, ns, line, col, { virt_text = { { M.initials(name) .. ' ',
+    quiet and 'MessagesQuiet' or 'MessagesAvatar' .. M.hue(name) } }, virt_text_pos = 'inline', strict = false })
+  M.name(buf, ns, line, col, name, name_end, quiet)
+end
+
+-- day(t): Today, Yesterday, else the day (24 Nov, with the year when it isn't this one)
+function M.day(t)
   local day, today = os.date('%Y-%m-%d', t), os.time()
   if day == os.date('%Y-%m-%d', today) then return 'Today' end
   if day == os.date('%Y-%m-%d', today - 86400) then return 'Yesterday' end
@@ -85,7 +91,7 @@ function M.days(buf, ns, stamps, opts)
   end
   if opts and opts.spans and #days <= 1 then return end
   for _, l in ipairs(days) do
-    vim.api.nvim_buf_set_extmark(buf, ns, l - 1, 0, { virt_lines = { { { label(stamps[l]), 'MessagesDay' } } },
+    vim.api.nvim_buf_set_extmark(buf, ns, l - 1, 0, { virt_lines = { { { M.day(stamps[l]), 'MessagesDay' } } },
       virt_lines_above = true, strict = false })
   end
 end

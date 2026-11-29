@@ -20,6 +20,8 @@ local M = {}
 
 local ns = vim.api.nvim_create_namespace('user.slack')
 local look = require('user.messages.look')
+local wrap = require('user.messages.wrap')
+local mrkdwn = require('user.slack.mrkdwn')
 
 -- lists[buf] = { ws, kind, title, channel, name, query, page, latest, rows, reader, more, loading, dropped, acting }: a
 -- list buffer's state. kind is one of sources (below), channel (channel is its id, name how it's shown) or
@@ -108,11 +110,13 @@ local function fit(text, width)
 end
 
 -- when(ts[, full]): a Slack timestamp (seconds.micro) in local time: the time (a list's day lines give the day);
--- full, the day too
+-- full, the day too: Wed 26 Nov 09:04, with the year when it isn't this one
 local function when(ts, full)
   local t = tonumber(ts)
   if not t then return '' end
-  return os.date(full and '%a %Y-%m-%d %H:%M' or '%H:%M', t)
+  if not full then return os.date('%H:%M', t) end
+  local year = os.date('%Y', t) == os.date('%Y') and '' or ' %Y'
+  return os.date('%a ', t) .. tonumber(os.date('%d', t)) .. os.date(' %b' .. year .. ' %H:%M', t)
 end
 
 local emoji_names
@@ -122,32 +126,6 @@ local emoji_names
 local function emoji(t)
   emoji_names = emoji_names or require('user.slack.emoji')
   return (t:gsub(':([%w_%+%-\']+):', function(name) return emoji_names[name] end))
-end
-
--- markdown(t): Slack's mrkdwn as Markdown, so the reader shows it as Markdown with the markup hidden: *bold*,
--- _italic_ and ~struck~ become **bold**, *italic* and ~~struck~~, a ```block``` gets fences on lines of its own,
--- :emoji: the emoji; code (between backticks) is left as it is
-local function markdown(t)
-  local out, i = {}, 1
-  local function prose(s)
-    s = ('\n' .. emoji(s)):gsub('([%s%(%[\"\'])%*([^%*\n]-[^%s%*\n])%*', '%1**%2**')
-        :gsub('([%s%(%[\"\'])_([^_\n]-[^%s_\n])_', '%1*%2*')
-        :gsub('([%s%(%[\"\'])~([^~\n]-[^%s~\n])~', '%1~~%2~~')
-    s = s:gsub('\n(>[^\n]*)\n([^>\n])', '\n%1\n\n%2')  -- a quote ends where its > lines do
-    return s:sub(2)
-  end
-  while i <= #t do
-    local s, e, code = t:find('```(.-)```', i)
-    local chunk = t:sub(i, (s or #t + 1) - 1)
-    local parts = vim.split(chunk, '`', { plain = true })
-    for k = 1, #parts, 2 do parts[k] = prose(parts[k]) end
-    table.insert(out, table.concat(parts, '`'))
-    if not s then break end
-    table.insert(out, '\n```\n' .. code:gsub('^\n', ''):gsub('\n$', '') .. '\n```\n')
-    i = e + 1
-  end
-  return (table.concat(out):gsub('[ \t]+\n', '\n'):gsub('\n```\n[ \t]+', '\n```\n'):gsub('^\n', '')
-    :gsub('\n\n\n+', '\n\n'))
 end
 
 -- attachment(a): what an attachment (a link's preview, a bot's card) shows, in Slack's mrkdwn: its pretext, its
@@ -176,30 +154,54 @@ local function attachment(a)
   return table.concat(parts, '\n')
 end
 
--- text(ws, msg[, plain]): a message's text as you'd read it, as Markdown: Slack's <@U…>, <#C…|name>, <!here>
--- and <url|label> markup as @name, #name, @here and [label](url), its entities decoded, its mrkdwn as Markdown
--- (markdown), and its files and attachments (attachment) after it, an attachment as a quote. plain (a list's
--- line): links as their label, the mrkdwn left as Slack wrote it, the emoji shown.
-local function text(ws, msg, plain)
-  local function readable(t)
-    t = t:gsub('<@([%w]+)|?([^>]*)>', function(id, name)
-      return '@' .. (name ~= '' and name or who(ws, id))
-    end):gsub('<#[%w]+|([^>]*)>', '#%1'):gsub('<#([%w]+)>', '#%1')
-        :gsub('<!subteam%^[%w]+|?([^>]*)>', '%1'):gsub('<!([%w]+)|?[^>]*>', '@%1')
-        :gsub('<([^|>]+)|([^>]+)>', function(url, label)
-          if plain or url:gsub('^mailto:', '') == label then return label end
-          return '[' .. label .. '](' .. url .. ')'
-        end):gsub('<([^>]+)>', '%1')
-        :gsub('&lt;', '<'):gsub('&gt;', '>'):gsub('&amp;', '&')
-    return plain and emoji(t) or markdown(t)
-  end
-  local t = readable(msg.text or '')
-  for _, f in ipairs(msg.files or {}) do t = t .. '\n[file] ' .. (f.name or f.title or f.id or '') end
+-- readable(ws, t): Slack's text with its <…> markup resolved, for user/slack/mrkdwn: <@U…> and <#C…|name> as a
+-- mention (@name, #name), <!here> as @here, <url|label> and <url> as a link, a user group by its name, the
+-- entities decoded and :emoji: shown
+local function readable(ws, t)
+  local L, N = mrkdwn.LINK, mrkdwn.MENTION
+  t = (t or ''):gsub('<@([%w]+)|?([^>]*)>', function(id, name)
+    return N.open .. '@' .. (name ~= '' and name or who(ws, id)) .. N.close
+  end):gsub('<#[%w]+|([^>]*)>', N.open .. '#%1' .. N.close):gsub('<#([%w]+)>', N.open .. '#%1' .. N.close)
+      :gsub('<!subteam%^[%w]+|?([^>]*)>', N.open .. '%1' .. N.close)
+      :gsub('<!([%w]+)|?[^>]*>', N.open .. '@%1' .. N.close)
+      :gsub('<([^|>]+)|([^>]+)>', L.open .. '%2' .. L.mid .. '%1' .. L.close)
+      :gsub('<([^>]+)>', function(url)
+        return L.open .. url:gsub('^mailto:', '') .. L.mid .. url .. L.close
+      end)
+      :gsub('&lt;', '<'):gsub('&gt;', '>'):gsub('&amp;', '&')
+  return emoji(t)
+end
+
+-- parts(ws, msg): what a message says, in the order the reader shows it: { { kind = 'text', text } for its
+-- text, { kind = 'quote', head, text } for each attachment (a shared message, a link's preview, a bot's card;
+-- head says who posted a shared message and where), { kind = 'file', text } for each file }; the text readable
+-- (readable), in mrkdwn
+local function parts(ws, msg)
+  local out = {}
+  if (msg.text or '') ~= '' then table.insert(out, { kind = 'text', text = readable(ws, msg.text) }) end
   for _, a in ipairs(msg.attachments or {}) do
     local a_text = attachment(a)
-    if a_text ~= '' then t = t .. '\n\n> ' .. readable(a_text):gsub('\n', '\n> ') end
+    if a_text ~= '' then
+      local head = a.author_name or a.author_subname
+      if head and a.channel_name then head = head .. ' in #' .. a.channel_name end
+      table.insert(out, { kind = 'quote', head = head, text = readable(ws, a_text) })
+    end
   end
-  return t
+  for _, f in ipairs(msg.files or {}) do
+    table.insert(out, { kind = 'file', text = '📎 ' .. (f.name or f.title or f.id or '') })
+  end
+  return out
+end
+
+-- preview(ws, msg, width): the message on one line of at most width columns for a list: its text (else the first
+-- attachment's) with the lines joined and the markup drawn; { text, marks, links } as user/messages/wrap gives it
+local function preview(ws, msg, width)
+  local p = parts(ws, msg)[1]
+  local flat = p and p.text:gsub('```', ''):gsub('\n>%s?', '\n'):gsub('^>%s?', ''):gsub('%s*\n%s*', '  ') or ''
+  local lines = wrap.lines(mrkdwn.spans(flat), math.max(width - 1, 1))
+  local line = lines[1]
+  if #lines > 1 then line.text = line.text .. '…' end
+  return line
 end
 
 -- sender(ws, msg): who sent a message: the person's name, else the name a bot or integration gave, else "bot"
@@ -282,22 +284,56 @@ local function list_title(state)
     'matching ' .. (state.query or '') or state.name)
 end
 
--- render(buf): writes a list buffer's rows, one line each: + when it has a thread, the time, the channel (not
--- in a channel's own list, quiet), the sender and the first line of the text; each sender has their initials, and
--- each day a line above its first row (user/messages/look). A bot's row is quiet all through. A message's reactions aren't in the list, only in the reader.
+-- short(name): a person's name as a list shows it, the last word cut to its initial: "Penelope C.",
+-- "M. Reza N."; one word, or a name that isn't a person's (@here, #channel), as it is
+local function short(name)
+  local words = vim.split(vim.trim(name or ''), '%s+')
+  if #words < 2 or name:match('^[@#]') then return name end
+  words[#words] = vim.fn.strcharpart(words[#words], 0, 1) .. '.'
+  return table.concat(words, ' ')
+end
+
+-- render(buf): writes a list buffer's rows, one line each: the time, the channel (not in a channel's own list,
+-- quiet), the sender (short), the message on one line with its markup drawn (preview) and, when it has replies,
+-- "↳ n" at the end. In a list whose days mostly have one message the day goes in the row (left out where the row
+-- above has it), else a line above each day's first row (user/messages/look). Each sender has their initials,
+-- except in a channel's own list, where the coloured name is enough; a bot's row is quiet all through. A
+-- message's reactions aren't in the list, only in the reader.
 local function render(buf)
   local state = lists[buf]
   local src = sources[state.kind]
   local lines, cols = {}, {}
   local wide = state.kind ~= 'channel'
+  local seen, n_days = {}, 0
   for _, row in ipairs(state.rows) do
-    local head = string.format('%s %5s  ', (row.replies or 0) > 0 and '+' or ' ', when(row.ts))
+    local day = os.date('%Y-%m-%d', tonumber(row.ts) or 0)
+    if not seen[day] then seen[day], n_days = true, n_days + 1 end
+  end
+  local dated = n_days * 2 > #state.rows
+  local win = vim.fn.win_findbuf(buf)[1]
+  -- the sign column takes 2, the initials 3
+  local width = (win and vim.api.nvim_win_get_width(win) or vim.o.columns) - 2 - (wide and 3 or 0)
+  local last_day
+  for _, row in ipairs(state.rows) do
+    local t = tonumber(row.ts)
+    local day = t and os.date('%Y-%m-%d', t)
+    local date = (dated and t and day ~= last_day) and look.day(t) or ''
+    last_day = day
+    local head = dated and string.format('%9s %5s  ', date, when(row.ts)) or string.format('%5s  ', when(row.ts))
     local c1 = #head
     if wide then head = head .. fit(row.cname, 16) .. '  ' end
     local c2 = #head
-    head = head .. fit(who(state.ws, row.user, row.username), 14)
-    table.insert(cols, { c1, c2, #head, who(state.ws, row.user, row.username) })
-    table.insert(lines, head .. '  ' .. (text(state.ws, row, true):match('^[^\n]*') or ''))
+    local name = who(state.ws, row.user, row.username)
+    head = head .. fit(short(name), 16)
+    local c3 = #head
+    head = head .. '  '
+    local replies = (row.replies or 0) > 0 and ('  ↳ ' .. row.replies) or ''
+    local room = math.max(20, width - wrap.width(head) - (replies ~= '' and 8 or 0))
+    local p = preview(state.ws, row, room)
+    local body = p.text
+    if replies ~= '' then body = body .. string.rep(' ', room - wrap.width(body)) .. replies end
+    table.insert(cols, { c1, c2, c3, name, #head, p.marks, replies ~= '' and #head + #p.text })
+    table.insert(lines, head .. body)
   end
   if #lines == 0 and state.loading then
     lines = { 'Asking Slack…' }
@@ -308,18 +344,25 @@ local function render(buf)
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
   vim.bo[buf].modifiable, vim.bo[buf].modified = false, false
   vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
-  local stamps = {}
-  for i, row in ipairs(state.rows) do stamps[i] = tonumber(row.ts) end
-  look.days(buf, ns, stamps)
-  for i, c in ipairs(cols) do
-    vim.api.nvim_buf_set_extmark(buf, ns, i - 1, 0, { end_col = 1, hl_group = 'SlackMarks' })
-    vim.api.nvim_buf_set_extmark(buf, ns, i - 1, 2, { end_col = c[1] - 2, hl_group = 'SlackDate' })
-    if wide then vim.api.nvim_buf_set_extmark(buf, ns, i - 1, c[1], { end_col = c[2] - 2, hl_group = 'SlackListChannel' }) end
-    local bot = state.rows[i].bot
-    look.avatar(buf, ns, i - 1, c[2], c[4], c[3], bot)
-    if bot then vim.api.nvim_buf_set_extmark(buf, ns, i - 1, c[3], { end_col = #lines[i], hl_group = 'MessagesQuiet' }) end
+  if not dated then
+    local stamps = {}
+    for i, row in ipairs(state.rows) do stamps[i] = tonumber(row.ts) end
+    look.days(buf, ns, stamps)
   end
-  local bar = string.format(' %s%s%s', count(#state.rows, 'message'),
+  for i, c in ipairs(cols) do
+    local l = i - 1
+    vim.api.nvim_buf_set_extmark(buf, ns, l, 0, { end_col = c[1] - 2, hl_group = 'SlackDate' })
+    if wide then vim.api.nvim_buf_set_extmark(buf, ns, l, c[1], { end_col = c[2] - 2, hl_group = 'SlackListChannel' }) end
+    local bot = state.rows[i].bot
+    if wide then look.avatar(buf, ns, l, c[2], c[4], c[3], bot) else look.name(buf, ns, l, c[2], c[4], c[3], bot) end
+    for _, m in ipairs(c[6]) do
+      vim.api.nvim_buf_set_extmark(buf, ns, l, c[5] + m[1], { end_col = c[5] + m[2], hl_group = m[3], strict = false })
+    end
+    if bot then vim.api.nvim_buf_set_extmark(buf, ns, l, c[3], { end_col = #lines[i], hl_group = 'MessagesQuiet', priority = 200 }) end
+    if c[7] then vim.api.nvim_buf_set_extmark(buf, ns, l, c[7], { end_col = #lines[i], hl_group = 'MessagesQuiet' }) end
+  end
+  local bar = string.format(' %s%s%s%s', state.kind == 'channel' and (state.name or '') .. '  ' or '',
+    count(#state.rows, 'message'),
     state.page and ('  page ' .. state.page .. ' of ' .. (state.pages or '?')) or '',
     (state.more or 0) > 0 and ('  ' .. count(state.more, 'more conversation') .. ' unread: R after e') or '')
   local info = { key = 'slack:' .. state.ws, title = function() return list_title(state) end,
@@ -1109,51 +1152,94 @@ local function save_thread(ws, row, msgs)
 end
 
 -- show(list, row, msgs[, keep]): the thread of the list's row, msgs, in the reader below the list, laid out as
--- Slack does: the message, a "── 2 replies" line, then the replies indented behind a bar, each under its sender
--- and time (only the time when it's the message's day) with its reactions below it. The indent is two spaces of
--- text, which Markdown reads the same, so wrapped lines keep it (breakindent); the bar is drawn over the first.
--- Each sender has an avatar, a day line shows where a thread goes on another day and the reactions are chips
--- (chips). keep: the cursor stays where it was (the thread changed under it) instead of going to the top.
+-- Slack does: each message under a line with its sender's initials, name and time (only the time on the thread's
+-- own day), its text indented under the name, then what it shares or previews as a quote behind a bar (with who
+-- posted it, and where), its files and its reactions as chips (chips); a "2 replies ───" line, then the replies
+-- indented behind a bar. The text is laid out here (user/slack/mrkdwn, user/messages/wrap), not by the window:
+-- at most 80 columns of text, the indent and the quote's bar on every line, a list's or an emoji's marker hanging,
+-- the markup drawn and links as their label (links: gx opens the one under the cursor). A day line shows where a
+-- thread goes on another day. keep: the cursor stays where it was (the thread changed under it, or the window was
+-- resized) instead of going to the top.
 local function show(list, row, msgs, keep)
   local state = lists[list]
   if not (state and vim.api.nvim_buf_is_valid(list)) then return end
-  -- marks: { line (0-based), group, from column } to colour; bars: the reply lines (0-based) the bar goes on
-  local lines, at, marks, bars = { row.cname .. (#msgs > 1 and '  thread' or ''), '' }, {}, {}, {}
+  local win_now = (state.reader and vim.api.nvim_buf_is_valid(state.reader) and vim.fn.win_findbuf(state.reader)[1])
+      or vim.fn.win_findbuf(list)[1]
+  local win_width = (win_now and vim.api.nvim_win_get_width(win_now) or vim.o.columns) - 2
+  -- hls: { line, from, to, group } (0-based line, byte columns); links: { line, from, to, url }; bars: the reply
+  -- lines (0-based) the bar goes on
+  local lines, at, hls, links, bars = {}, {}, {}, {}, {}
+  local function put(text, group)
+    table.insert(lines, text)
+    if group then table.insert(hls, { #lines - 1, 0, #text, group }) end
+  end
+  local function put_wrapped(wl)
+    for _, l in ipairs(wl) do
+      table.insert(lines, l.text)
+      for _, m in ipairs(l.marks) do table.insert(hls, { #lines - 1, m[1], m[2], m[3] }) end
+      for _, k in ipairs(l.links) do table.insert(links, { #lines - 1, k[1], k[2], k[3] }) end
+    end
+  end
   -- senders[line] = { column, name }, stamps[line] = the time of the message starting there, ranges[i] = the
   -- first and last line (1-based) of message i, chips = { line, from column, to column, users } (0-based line)
   local senders, stamps, ranges, chips = {}, {}, {}, {}
   local day = os.date('%Y-%m-%d', tonumber(msgs[1].ts) or 0)
+  local bar = { { text = '┃ ', hls = { 'SlackQuoteBar' } } }
   for i, msg in ipairs(msgs) do
     local indent = i > 1 and '  ' or ''
     if i == 2 then
-      table.insert(marks, { #lines, 'SlackDate', 0 })
-      table.insert(lines, '── ' .. count(#msgs - 1, 'reply', 'replies'))
-      table.insert(lines, '')
+      put('  ' .. count(#msgs - 1, 'reply', 'replies') .. ' ' .. string.rep('─', 40), 'MessagesQuiet')
+      put('')
     end
     local first = #lines
     local t = tonumber(msg.ts)
     local time = (i > 1 and t and os.date('%Y-%m-%d', t) == day) and os.date('%H:%M', t) or when(msg.ts, true)
     local name = sender(state.ws, msg)
-    table.insert(marks, { #lines, 'SlackDate', #indent + #name })
     senders[#lines] = { #indent, name }
     stamps[#lines + 1] = t
     at[#lines + 1] = i
-    table.insert(lines, indent .. name .. '  ' .. time)
-    for _, l in ipairs(vim.split(text(state.ws, msg), '\n', { plain = true })) do
-      table.insert(lines, l == '' and '' or indent .. l)
+    put(indent .. name .. '   ' .. time)
+    table.insert(hls, { #lines - 1, #indent + #name, #lines[#lines], 'SlackDate' })
+    -- the text goes under the name, after the initials (3 columns)
+    local body = indent .. '   '
+    local width = math.min(win_width, wrap.width(body) + 80)
+    local function lay(block, quoted)
+      local lead = { { text = body } }
+      if quoted then lead = { lead[1], bar[1] } end
+      if block.kind == 'blank' then
+        if quoted then put_wrapped(wrap.lines({}, width, lead)) else put('') end
+      elseif block.kind == 'code' then
+        put_wrapped(wrap.lines({ { text = block.text, hls = { 'SlackCode' } } }, math.huge, lead))
+      else
+        local hang = vim.list_extend({}, lead)
+        table.insert(hang, { text = string.rep(' ', mrkdwn.hang(block.text)) })
+        put_wrapped(wrap.lines(mrkdwn.spans(block.text), width, lead, hang))
+      end
+    end
+    for k, part in ipairs(parts(state.ws, msg)) do
+      if part.kind == 'file' then
+        put(body .. part.text, 'MessagesQuiet')
+      else
+        if k > 1 then put('') end
+        if part.head then
+          put_wrapped(wrap.lines({ { text = part.head, hls = { 'MessagesQuiet' } } }, width, { { text = body }, bar[1] }))
+        end
+        for _, block in ipairs(mrkdwn.blocks(part.text)) do lay(block, part.kind == 'quote' or block.kind == 'quote') end
+      end
     end
     if #(msg.reactions or {}) > 0 then
-      local line, col = indent, #indent
+      put('')
+      local line, col = body, #body
       for _, r in ipairs(msg.reactions) do
         local chip = ' ' .. emoji(':' .. r.name .. ':') .. ' ' .. (r.count or 1) .. ' '
         table.insert(chips, { #lines, col, col + #chip, r.users })
         line, col = line .. chip .. ' ', col + #chip + 1
       end
-      table.insert(lines, line)
+      put(line)
     end
     ranges[i] = { first + 1, #lines }
     if i > 1 then for l = first, #lines - 1 do table.insert(bars, l) end end
-    table.insert(lines, '')
+    put('')
   end
 
   local reader = state.reader
@@ -1166,16 +1252,18 @@ local function show(list, row, msgs, keep)
     vim.api.nvim_create_autocmd('BufWipeout', { buffer = reader, callback = function() readers[reader] = nil end })
     require('user.slack.keymaps').read_keys(reader)
   end
-  readers[reader] = { list = list, row = row, msgs = msgs, at = at, ws = state.ws, chips = chips }
+  readers[reader] = { list = list, row = row, msgs = msgs, at = at, ws = state.ws, chips = chips, links = links }
   pcall(vim.api.nvim_buf_set_name, reader, 'slack://' .. state.ws .. '/' .. row.channel .. '/' .. row.ts)
   vim.bo[reader].readonly, vim.bo[reader].modifiable = false, true
   vim.api.nvim_buf_set_lines(reader, 0, -1, false, lines)
-  vim.bo[reader].filetype = 'markdown.slack'
+  -- the filetype for lualine and the ftplugin; the highlighting is this function's, so markdown's is stopped
+  if vim.bo[reader].filetype ~= 'markdown.slack' then vim.bo[reader].filetype = 'markdown.slack' end
+  pcall(vim.treesitter.stop, reader)
+  vim.bo[reader].syntax = 'OFF'
   vim.bo[reader].modifiable, vim.bo[reader].modified, vim.bo[reader].readonly = false, false, true
   vim.api.nvim_buf_clear_namespace(reader, ns, 0, -1)
-  vim.api.nvim_buf_set_extmark(reader, ns, 0, 0, { end_col = #lines[1], hl_group = 'SlackChannel' })
-  for _, m in ipairs(marks) do
-    vim.api.nvim_buf_set_extmark(reader, ns, m[1], m[3], { end_col = #lines[m[1] + 1], hl_group = m[2] })
+  for _, m in ipairs(hls) do
+    vim.api.nvim_buf_set_extmark(reader, ns, m[1], m[2], { end_col = m[3], hl_group = m[4], strict = false })
   end
   for l, s in pairs(senders) do look.avatar(reader, ns, l, s[1], s[2], s[1] + #s[2]) end
   look.days(reader, ns, stamps, { spans = true })
@@ -1195,7 +1283,7 @@ local function show(list, row, msgs, keep)
     if list_win then vim.api.nvim_set_current_win(list_win) end
   end
   vim.wo[win].wrap, vim.wo[win].linebreak, vim.wo[win].breakindent = true, true, true
-  vim.wo[win].conceallevel, vim.wo[win].concealcursor = 2, 'nc'
+  vim.wo[win].conceallevel = 0
   if kept then
     vim.api.nvim_win_set_cursor(win, { math.min(kept[1], #lines), kept[2] })
   else
@@ -1211,7 +1299,9 @@ local function show(list, row, msgs, keep)
   for i, r in ipairs(state.rows) do if row_id(r) == row_id(row) then index = i end end
   look.window(win, 'reader', { key = 'slack:' .. state.ws, title = function() return list_title(state) end,
     busy = function() return state.loading end, span = span })
-  vim.wo[win].winbar = string.format(' %s of %d', index > 0 and 'message ' .. index or 'message', #state.rows)
+  vim.wo[win].winbar = ' ' .. row.cname:gsub('%%', '%%%%') ..
+      (#msgs > 1 and ('  ·  thread, ' .. count(#msgs - 1, 'reply', 'replies')) or '') ..
+      '%=' .. (index > 0 and (index .. ' of ' .. #state.rows .. ' ') or '')
   look.paint(list)
 end
 
@@ -1870,5 +1960,28 @@ function M.pick(title, on_pick)
     end
   end)
 end
+
+-- link(): gx in the reader: opens the link under the cursor (the text shows only its label, the address is kept
+-- in readers[buf].links); elsewhere, or off a link, the address under the cursor
+function M.link()
+  local buf = vim.api.nvim_get_current_buf()
+  local pos = vim.api.nvim_win_get_cursor(0)
+  for _, k in ipairs((readers[buf] or {}).links or {}) do
+    if k[1] == pos[1] - 1 and pos[2] >= k[2] and pos[2] < k[3] then return vim.ui.open(k[4]) end
+  end
+  local word = vim.fn.expand('<cfile>')
+  if word:match('^%a[%w+.-]*://') then vim.ui.open(word) end
+end
+
+-- a window that changed width lays its list or reader out again for it
+vim.api.nvim_create_autocmd('WinResized', { group = vim.api.nvim_create_augroup('user.slack.resize', { clear = true }),
+  callback = function()
+    for _, win in ipairs(vim.v.event.windows or {}) do
+      local buf = vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_buf(win)
+      if buf and lists[buf] then render(buf) end
+      local r = buf and readers[buf]
+      if r and lists[r.list] then show(r.list, r.row, r.msgs, true) end
+    end
+  end })
 
 return M

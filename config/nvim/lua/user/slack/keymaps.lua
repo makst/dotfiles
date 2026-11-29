@@ -42,6 +42,7 @@ function M.read_keys(buf)
   shared(buf)
   vim.keymap.set('n', ']]', function() chat().step(1) end, { buffer = buf, desc = 'Slack: next message' })
   vim.keymap.set('n', '[[', function() chat().step(-1) end, { buffer = buf, desc = 'Slack: previous message' })
+  vim.keymap.set('n', 'gx', function() chat().link() end, { buffer = buf, desc = 'Slack: open the link under the cursor' })
 end
 
 -- ;#: pick a saved view or a conversation and list it

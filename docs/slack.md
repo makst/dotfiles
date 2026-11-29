@@ -18,18 +18,23 @@ What it is
   own: a view (what's unread, the unread DMs, mentions, threads, …), a channel, a search or the messages saved
   for later (Later), one message per line. Enter opens the message's thread in the reader below it; `r`
   answers in the thread, `c` writes in the channel.
-  The thread reads as Markdown: Slack's `*bold*`, `_italic_`, `~struck~`, code and quotes are shown as such
-  with the markup hidden, a link shows its label and `gx` opens it. It's laid out as in Slack: the message, a
-  `── 2 replies` line, then the replies indented behind a bar. `:wave:` and reactions show as the emoji (a
-  workspace's own emoji stay `:name:`), a link preview or a bot's card as a quote with its title, text and
-  buttons as links, and a bot slackcli can't name as `bot`.
-  A list row shows the time, the channel (dim), the sender and the first line. Each sender has two initials
-  in a colour picked from the name, the name in the same colour, and a bot's row is dim all through; each day
-  has a dim line above its first message (`Today`, `Yesterday`, then `24 Nov`; in a thread only when it spans
-  days). Reactions are chips, yours underlined in the accent; the list leaves them out. The
-  message under the cursor has a green bar in the sign column (all its lines, in the reader), the status line
-  shows the mode, the list's name and `● ok`, `refreshing…` or the last error, and the
-  focused window's bar is in the accent, the other one dim.
+  The reader lays a thread out as Slack does: each message under a line with the sender's initials, name and
+  day and time, its text indented under the name and wrapped at 80 columns, then what it shares or previews (a
+  shared message, a link's preview, a bot's card) as a quote behind a thin bar with who posted it, its files
+  and its reactions; a `2 replies ───` line, then the replies indented behind a bar. Slack's `*bold*`,
+  `_italic_`, `~struck~` and code are drawn with the markup gone, a link shows only its label, underlined
+  (`gx` opens it), `:wave:` shows as the emoji (a workspace's own emoji stay `:name:`), and a bot slackcli
+  can't name is `bot`. A bullet's or an emoji's wrapped lines go on under the text after it; the window's
+  bar names the channel and the thread, and which message of the list it is.
+  A list row shows the time, the channel (dim), the sender (`Penelope C.`), the message on one line with its
+  markup drawn and, when it has replies, `↳ 12` at the end. Each sender's name is in a colour picked from the
+  name, after two initials in the same colour (not in a channel's own list), and a bot's row is dim all
+  through. Where most days have one message (a quiet channel), the day goes in the row and is left out where
+  the row above has it; elsewhere each day has a dim line above its first message (`Today`, `Yesterday`, then
+  `24 Nov`; in a thread only when it spans days). Reactions are chips, yours underlined in the accent; the
+  list leaves them out. The message under the cursor has a green bar in the sign column (all its lines, in the
+  reader), the status line shows the mode, the list's name and `● ok`, `refreshing…` or the last error, and
+  the focused window's bar is in the accent, the other one dim.
   A sidebar on the left of the tab lists this Mac's views and the channels and DMs that have unread messages,
   each with a count in bold on the right (the number of unread messages, `3+` when more are unread than were
   read, `•` when Slack only says there are some, `@1` in orange for mentions of you; a DM with mentions shows
@@ -153,6 +158,7 @@ In a list and in the reader (`;?` lists them):
 | `g/` | search the workspace |
 | `gS` | save the list as a view, for `;#`, `:Slack` and `slack` |
 | `go` | open the message in Slack (the app, else the browser) |
+| `gx` | in the reader, open the link under the cursor (its text shows only the label) |
 | `R` | read the list again (in the reader: the thread, from Slack) |
 | `,e` | show / hide the sidebar (and move into it when showing) |
 | `q` | close the reader, or the list and its tab |
@@ -185,8 +191,8 @@ Config
 | prefetch | `config/nvim/lua/user/slack/config.lua`, `vim.g.slack_prefetch` | `true` (the default) asks Slack for this Mac's views in the background five seconds after nvim starts or opens its first list (with `slackcli` installed and a workspace logged in), in the nvims that [To look out for](#to-look-out-for) lists; `false` only asks when a list is opened |
 | the logins | the macOS Keychain (service `slackcli`) with `--secret-backend keychain`, else `~/.config/slackcli/workspaces.json` | each workspace's session and which is the default, written by `slackcli auth`; not in the repo, and nothing to link |
 | `slack` | `zsh/functions/slack.zsh` | `nvim +Slack` |
-| nvim's Slack | `config/nvim/lua/user/slack/` | `chat.lua` the lists, reader and writing; `emoji.lua` Slack's emoji by name, generated from iamcal/emoji-data (its top comment has the command); `keymaps.lua` the keys; `config.lua` `:Slack` and the colours (`SlackReaction`, `SlackReactionMine` for the chips, the rest links to the theme's groups) |
-| how messages look | `config/nvim/lua/user/messages/` | shared with mail: `cache.lua` the messages cache (`get`, `put`, `clear`; its top comment says what it writes); `look.lua` the initials, day lines, current-message bar, status line (a lualine extension, listed in `lualine.lua`) and winbar focus; `config.lua` the colours `MessagesAvatar1`–`6` and `MessagesName1`–`6` (made from the theme's red, yellow, green, cyan, blue and magenta), `MessagesQuiet` (dates, bots, day lines: the comment colour without italics), `MessagesBar`, `MessagesDay`, `MessagesWinBar`, `MessagesStatus*`, `MessagesSide*` and `MessagesBadge*` for the sidebar |
+| nvim's Slack | `config/nvim/lua/user/slack/` | `chat.lua` the lists, reader and writing; `mrkdwn.lua` Slack's markup as styled text for them; `emoji.lua` Slack's emoji by name, generated from iamcal/emoji-data (its top comment has the command); `keymaps.lua` the keys; `config.lua` `:Slack` and the colours (`SlackReaction`, `SlackReactionMine` for the chips, `SlackLink` underlined in the accent, `SlackBold`, `SlackItalic`, `SlackStrike`, `SlackCode`, `SlackMention`, `SlackQuoteBar` for the reader's text, the rest links to the theme's groups) |
+| how messages look | `config/nvim/lua/user/messages/` | shared with mail: `wrap.lua` lays styled text out in lines of a width, with an indent or a quote's bar on each; `cache.lua` the messages cache (`get`, `put`, `clear`; its top comment says what it writes); `look.lua` the initials, day lines, current-message bar, status line (a lualine extension, listed in `lualine.lua`) and winbar focus; `config.lua` the colours `MessagesAvatar1`–`6` and `MessagesName1`–`6` (made from the theme's red, yellow, green, cyan, blue and magenta), `MessagesQuiet` (dates, bots, day lines: the comment colour without italics), `MessagesBar`, `MessagesDay`, `MessagesWinBar`, `MessagesStatus*`, `MessagesSide*` and `MessagesBadge*` for the sidebar |
 | the sidebar | `config/nvim/lua/user/messages/sidebar.lua`, `keymaps.lua` | the window on the left (30 columns, manual folds) and its keys, shared with mail; Slack's part is at the end of `chat.lua`'s lists: which views and conversations, and the counts |
 
 To look out for
@@ -243,6 +249,11 @@ To look out for
 
 Decisions
 ---
+- **The reader wraps its own text, not Markdown in the window**: nvim wraps a line by its full width, the
+  hidden address of a concealed link included, so a Markdown reader broke lines in odd places, and a quote
+  needed `>` on every line. Laid out by `wrap.lua`, the text keeps an indent and a quote's bar on every line,
+  and a link's address stays beside the line for `gx`. The reader keeps the `markdown.slack` filetype for
+  lualine, with markdown's highlighting stopped.
 - **slackcli over a Slack app of our own**: the workspace this is for only lets in apps an admin approves, so
   no token can be made; slackcli logs in with the browser's session, and takes an app token as well if one
   is ever approved. It's the most complete of the session-based CLIs (unread, threads, Later, search, JSON on
