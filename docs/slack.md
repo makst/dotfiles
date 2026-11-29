@@ -212,6 +212,9 @@ To look out for
   after `:Messages clear-cache slack`).
 - **Messages are kept on disk**, in plain files in the cache directory (private to you: mode 700 and 600), so
   the work messages of every list and thread you opened are there until `:Messages clear-cache slack`.
+  Exception to "nothing deletes for good" ([design](design.md#safe-to-try)): `:Messages clear-cache`, and the
+  removal of a cache file that can't be read, delete for good, not to the Trash. It is a cache of private work
+  messages that Slack sends again, and a copy in the Trash would sit outside the cache's private directory.
 - A thread shown from the cache is as old as the list row that opened it: a reaction or an edit made by
   someone else shows after the list reads a newer reply, or with `R` in the reader. A thread whose row is
   itself a reply (a search hit) is always asked for.

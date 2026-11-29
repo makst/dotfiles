@@ -300,6 +300,17 @@ do
         problem('cache', 'a corrupt file is not ignored and removed')
       end
     end
+    -- the lock: taken once, then refused while held, taken over when its pid is dead; mode 600
+    if not cache.lock('slack', 'prefetch') then problem('cache', 'the lock is not taken the first time') end
+    if mode(root .. '/slack/prefetch.lock') ~= '600' then problem('cache', 'the lock file is not mode 600') end
+    if cache.lock('slack', 'prefetch') then problem('cache', 'a held lock is taken a second time') end
+    vim.fn.writefile({ '999999999 ' .. os.time() }, root .. '/slack/prefetch.lock')
+    if not cache.lock('slack', 'prefetch') then problem('cache', 'a lock of a dead process is not taken over') end
+    -- a write to a deleted cache directory makes it again
+    cache.clear()
+    cache.put('slack', 'acme', 'again', { 1 })
+    vim.wait(2000, function() return #vim.fn.glob(root .. '/slack/acme/*.json', false, true) == 1 end)
+    if #vim.fn.glob(root .. '/slack/acme/*.json', false, true) ~= 1 then problem('cache', 'put after clear() wrote nothing') end
     cache.clear()
     if vim.uv.fs_stat(root) then problem('cache', 'clear() leaves the cache') end
   end
