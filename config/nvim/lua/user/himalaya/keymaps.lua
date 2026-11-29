@@ -30,7 +30,7 @@ end
 -- list_keys(buf): the keys of a list buffer
 function M.list_keys(buf)
   shared(buf)
-  vim.keymap.set('n', '<CR>', function() mail().read() end, { buffer = buf, desc = 'Mail: read the message' })
+  vim.keymap.set('n', '<CR>', function() mail().read() end, { buffer = buf, desc = 'Mail: read the message (in the drafts: write it)' })
   vim.keymap.set('n', ']]', function() mail().page(1) end, { buffer = buf, desc = 'Mail: next page' })
   vim.keymap.set('n', '[[', function() mail().page(-1) end, { buffer = buf, desc = 'Mail: previous page' })
 end

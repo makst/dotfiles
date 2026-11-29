@@ -7,29 +7,45 @@
 --
 -- Nothing is kept between sessions: each list asks himalaya again (R), and an action reloads the list it came
 -- from. Writing is a buffer of headers and a body; :w asks whether to send it or save it to the drafts, and
--- himalaya builds the message (encoding, threading headers, the answered flag, a forward's attachments).
+-- himalaya builds the message (encoding, threading headers, the answered flag, a forward's attachments). Enter
+-- in the drafts writes a saved draft again; an action on the message being read goes on to the next one.
 local M = {}
 
 local ns = vim.api.nvim_create_namespace('user.himalaya')
 
--- lists[buf] = { account, mailbox, page, query, envelopes, reader }: a list buffer's state; reader is its reader
+-- lists[buf] = { account, mailbox, page, query, envelopes, reader, drafts }: a list buffer's state; reader is its
+-- reader, drafts true when the mailbox is the account's drafts (Enter writes a message there instead of reading it)
 -- readers[buf] = { list, id, html }: a reader buffer's state, list being the list it was opened from
--- writes[buf] = { kind, account, mailbox, id, list }: a write buffer's state, kind being compose, reply or forward
+-- writes[buf] = { kind, account, mailbox, id, list, thread }: a write buffer's state, kind being compose, reply,
+-- forward or draft (a saved draft written again: id is the draft, thread its In-Reply-To and References)
 local lists, readers, writes = {}, {}, {}
 
 -- run(account, args, on_done[, opts]): runs `himalaya --json [-a <account>] <args>` without blocking nvim and calls on_done(data) with its
 -- decoded output. A failure is shown and on_done isn't called; exit 3 (some messages failed, the rest done) shows
 -- the errors and calls it. opts.quiet leaves out the "himalaya …" message while it runs; opts.on_fail is called
--- after a failure is shown.
+-- after a failure is shown; opts.stdin is given to the command; opts.raw runs it without --json and calls
+-- on_done(stdout), for `message compose` printing the message it built.
 local function run(account, args, on_done, opts)
+  opts = opts or {}
   if vim.fn.executable('himalaya') == 0 then
     vim.notify('himalaya is not installed: brew bundle (Brewfile)', vim.log.levels.ERROR)
     return
   end
-  if not (opts and opts.quiet) then vim.api.nvim_echo({ { 'himalaya ' .. args[1] .. ' ' .. (args[2] or '') .. '…' } }, false, {}) end
-  local cmd = account and { 'himalaya', '--json', '-a', account } or { 'himalaya', '--json' }
-  vim.system(vim.list_extend(cmd, args), { text = true }, function(res)
+  if not opts.quiet then vim.api.nvim_echo({ { 'himalaya ' .. args[1] .. ' ' .. (args[2] or '') .. '…' } }, false, {}) end
+  local cmd = opts.raw and { 'himalaya' } or { 'himalaya', '--json' }
+  if account then vim.list_extend(cmd, { '-a', account }) end
+  vim.system(vim.list_extend(cmd, args), { text = true, stdin = opts.stdin }, function(res)
     vim.schedule(function()
+      if opts.raw then
+        if res.code ~= 0 then
+          vim.notify('himalaya' .. (account and ' (' .. account .. ')' or '') .. ': ' .. vim.trim(res.stderr or ''),
+            vim.log.levels.ERROR)
+          if opts.on_fail then opts.on_fail() end
+          return
+        end
+        vim.api.nvim_echo({ { '' } }, false, {})
+        return on_done(res.stdout or '')
+      end
       local ok, data = pcall(vim.json.decode, res.stdout ~= '' and res.stdout or 'null',
         { luanil = { object = true, array = true } })
       if not ok then data = nil end
@@ -37,7 +53,7 @@ local function run(account, args, on_done, opts)
         local msg = type(data) == 'table' and data.error or vim.trim(res.stderr or '')
         vim.notify('himalaya' .. (account and ' (' .. account .. ')' or '') .. ': ' ..
           (msg ~= '' and msg or ('exit ' .. res.code)), vim.log.levels.ERROR)
-        if opts and opts.on_fail then opts.on_fail() end
+        if opts.on_fail then opts.on_fail() end
         return
       end
       if type(data) == 'table' and data.errors and #data.errors > 0 then
@@ -140,9 +156,9 @@ local function render(buf)
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do vim.wo[win].winbar = bar end
 end
 
--- reload(buf[, page]): asks himalaya for the list buffer's mailbox again (its search when it has one), keeping
--- the cursor's line
-function M.reload(buf, page)
+-- reload(buf[, page, on_done]): asks himalaya for the list buffer's mailbox again (its search when it has one),
+-- keeping the cursor's line, then calls on_done()
+function M.reload(buf, page, on_done)
   buf = buf or vim.api.nvim_get_current_buf()
   local state = lists[buf]
   if not state then return end
@@ -155,7 +171,25 @@ function M.reload(buf, page)
     state.envelopes = data.envelopes or {}
     state.total = data.total
     render(buf)
+    if on_done then on_done() end
   end)
+end
+
+-- is_drafts(account, mailbox, on_done): calls on_done(true) when the mailbox is the account's drafts: named
+-- drafts (the role, or Posteo's Drafts) or the one the account marks with the drafts role (Gmail's, in any
+-- language). Each account's roles are asked once per nvim.
+local roles = {}
+local function is_drafts(account, mailbox, on_done)
+  if mailbox:lower() == 'drafts' then return on_done(true) end
+  local function check() on_done(roles[account][mailbox:lower()] == 'drafts') end
+  if roles[account] then return check() end
+  run(account, { 'mailbox', 'list' }, function(data)
+    roles[account] = {}
+    for _, mb in ipairs(data.mailboxes or {}) do
+      if mb.role then roles[account][mb.name:lower()] = mb.role end
+    end
+    check()
+  end, { quiet = true })
 end
 
 -- command(args): :Mail's arguments, [<account>] [<mailbox>]: the account when the first one names one, the
@@ -219,6 +253,7 @@ function M.open(account, mailbox)
     vim.bo[buf].filetype = 'himalaya'
     vim.bo[buf].bufhidden = 'hide'
     lists[buf] = { account = account, mailbox = mailbox, page = 1, envelopes = {} }
+    is_drafts(account, mailbox, function(drafts) if lists[buf] then lists[buf].drafts = drafts end end)
     vim.api.nvim_create_autocmd('BufWipeout', { buffer = buf, callback = function() lists[buf] = nil end })
     require('user.himalaya.keymaps').list_keys(buf)
   end
@@ -233,7 +268,8 @@ function M.open(account, mailbox)
 end
 
 -- context(): what an action acts on: { list = list buffer, account, mailbox, ids, envelopes, reader = reader
--- buffer or nil }. In a list, the message on the cursor's line or the lines of the visual selection; in a reader, its message.
+-- buffer or nil }. In a list, the message on the cursor's line or the lines of the visual selection; in a
+-- reader, its message.
 local function context()
   local buf = vim.api.nvim_get_current_buf()
   local reader = readers[buf]
@@ -283,13 +319,17 @@ local function html_text(html)
   return text
 end
 
--- read([env]): the message on the cursor's line (or env) in the reader below the list, marked as read. The
--- reader shows its headers, its text (an HTML-only message as text) and its attachments.
-function M.read(env)
-  local ctx = context()
-  if not ctx then return end
-  env = env or ctx.envelopes[1]
-  local list, state = ctx.list, lists[ctx.list]
+-- read([env, list]): the message on the cursor's line (or env of list) in the reader below the list, marked as
+-- read. The reader shows its headers, its text (an HTML-only message as text) and its attachments. In the
+-- drafts, the message opens for writing instead (edit).
+function M.read(env, list)
+  if not list then
+    local ctx = context()
+    if not ctx then return end
+    env, list = env or ctx.envelopes[1], ctx.list
+  end
+  local state = lists[list]
+  if state.drafts then return M.edit(list, env) end
   run(state.account, { 'message', 'read', '-m', state.mailbox, '--seen', env.id }, function(msg)
     if not vim.api.nvim_buf_is_valid(list) then return end
     local h = msg.headers or {}
@@ -317,7 +357,8 @@ function M.read(env)
     end
     readers[reader] = { list = list, id = env.id, html = msg.html }
     pcall(vim.api.nvim_buf_set_name, reader, 'mail://' .. state.account .. '/' .. state.mailbox .. '/' .. env.id)
-    vim.bo[reader].modifiable = true
+    -- a reader shown before is readonly: writing the next message into it would warn (W10)
+    vim.bo[reader].readonly, vim.bo[reader].modifiable = false, true
     vim.api.nvim_buf_set_lines(reader, 0, -1, false, lines)
     -- before nomodifiable: nvim's mail ftplugin sets options that count as changes
     vim.bo[reader].filetype = 'mail'
@@ -358,11 +399,32 @@ function M.step(delta)
   end
 end
 
--- after(ctx[, closes]): reloads the list an action came from; closes the reader when the action took its
--- message away (moved or deleted)
-local function after(ctx, closes)
-  if closes and ctx.reader then close_reader(ctx.list) end
-  M.reload(ctx.list)
+-- after(ctx[, removes]): reloads the list an action came from. When the action was on the message the reader
+-- shows (in the reader, or on its line of the list), the reader then shows the list's next message, so a
+-- mailbox is gone through one decision per message. Without a next one (the end of the page, or the action
+-- was on other messages), a message moved or deleted (removes) closes the reader, and one starred or marked
+-- stays in it.
+local function after(ctx, removes)
+  local state = lists[ctx.list]
+  local shown = ctx.reader and readers[ctx.reader]
+  local next_id
+  if shown and #ctx.ids == 1 and shown.id == ctx.ids[1] then
+    for i, env in ipairs(state.envelopes) do
+      if env.id == ctx.ids[1] and state.envelopes[i + 1] then next_id = state.envelopes[i + 1].id end
+    end
+  end
+  if removes and ctx.reader and not next_id then close_reader(ctx.list) end
+  M.reload(ctx.list, nil, function()
+    if not next_id then return end
+    -- by id: the list may have changed (a search for is:unread drops a message once it's read)
+    for i, env in ipairs(state.envelopes) do
+      if env.id == next_id then
+        for _, w in ipairs(vim.fn.win_findbuf(ctx.list)) do vim.api.nvim_win_set_cursor(w, { i, 0 }) end
+        return M.read(env, ctx.list)
+      end
+    end
+    if removes then close_reader(ctx.list) end
+  end)
 end
 
 -- delete(): moves the messages to the trash (deletes them for good when they're in it already)
@@ -454,6 +516,25 @@ end
 
 local header_names = { 'To', 'Cc', 'Bcc', 'Subject', 'Attach' }
 
+-- open_write(lines, state, split, cursor): a write buffer holding lines, in a window opened with split (an Ex
+-- command), the cursor at cursor; state is its writes[] entry, and :w hands it to finish
+local function open_write(lines, state, split, cursor)
+  vim.cmd(split)
+  local buf = vim.api.nvim_create_buf(true, false)
+  vim.api.nvim_win_set_buf(0, buf)
+  vim.api.nvim_buf_set_name(buf, 'mail://write/' .. buf)
+  vim.bo[buf].buftype = 'acwrite'
+  vim.bo[buf].bufhidden = 'wipe'
+  vim.bo[buf].swapfile = false
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  vim.bo[buf].modified = false
+  vim.bo[buf].filetype = 'mail'
+  writes[buf] = state
+  vim.api.nvim_create_autocmd('BufWipeout', { buffer = buf, callback = function() writes[buf] = nil end })
+  vim.api.nvim_create_autocmd('BufWriteCmd', { buffer = buf, callback = function() M.finish(buf) end })
+  vim.api.nvim_win_set_cursor(0, cursor)
+end
+
 -- write(kind[, all]): a buffer to write a message in: kind is compose (new), reply (all = to everyone) or forward,
 -- of the message the cursor is on. It starts with To, Cc, Bcc, Subject and Attach (a file to attach, one per
 -- Attach line) and the body; :w sends it or saves it to the drafts (finish). It goes out from the account of the
@@ -488,27 +569,56 @@ function M.write(kind, all, account)
     -- a reply or forward: a line to write on, then one between it and the quote
     if kind ~= 'compose' then vim.list_extend(lines, { '', '' }) end
     vim.list_extend(lines, body)
-
-    vim.cmd(ctx and 'belowright split' or 'tabnew')
-    local buf = vim.api.nvim_create_buf(true, false)
-    vim.api.nvim_win_set_buf(0, buf)
-    vim.api.nvim_buf_set_name(buf, 'mail://write/' .. buf)
-    vim.bo[buf].buftype = 'acwrite'
-    vim.bo[buf].bufhidden = 'wipe'
-    vim.bo[buf].swapfile = false
-    vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-    vim.bo[buf].modified = false
-    vim.bo[buf].filetype = 'mail'
-    writes[buf] = { kind = kind, account = account, mailbox = ctx and ctx.mailbox, id = ctx and ctx.ids[1], list = ctx and ctx.list }
-    vim.api.nvim_create_autocmd('BufWipeout', { buffer = buf, callback = function() writes[buf] = nil end })
-    vim.api.nvim_create_autocmd('BufWriteCmd', { buffer = buf, callback = function() M.finish(buf) end })
-    vim.api.nvim_win_set_cursor(0, kind == 'reply' and { 7, 0 } or { 1, #lines[1] })
+    open_write(lines, { kind = kind, account = account, mailbox = ctx and ctx.mailbox, id = ctx and ctx.ids[1],
+      list = ctx and ctx.list }, ctx and 'belowright split' or 'tabnew', kind == 'reply' and { 7, 0 } or { 1, #lines[1] })
   end)
+end
+
+-- edit(list, env): a saved draft of the list's mailbox in a write buffer, its attachments saved to a directory
+-- of nvim's temp directory as Attach lines. :w sends it or saves it again, the old draft then going to the trash.
+function M.edit(list, env)
+  local state = lists[list]
+  local account, mailbox = state.account, state.mailbox
+  run(account, { 'message', 'read', '-m', mailbox, env.id }, function(msg)
+    local h = msg.headers or {}
+    local function open(files)
+      local lines = { 'To: ' .. addresses(h.to), 'Cc: ' .. addresses(h.cc), 'Bcc: ' .. addresses(h.bcc),
+        'Subject: ' .. (h.subject or '') }
+      for _, file in ipairs(#files > 0 and files or { '' }) do table.insert(lines, 'Attach: ' .. file) end
+      table.insert(lines, '')
+      local start = #lines + 1
+      local body = msg.text or (msg.html and html_text(msg.html)) or ''
+      vim.list_extend(lines, vim.split((body:gsub('\r\n', '\n'):gsub('\n+$', '')), '\n', { plain = true }))
+      open_write(lines, { kind = 'draft', account = account, mailbox = mailbox, id = env.id, list = list,
+        thread = { reply = h.inReplyTo or {}, refs = h.references or {} } }, 'belowright split', { math.min(start, #lines), 0 })
+    end
+    local has_files = false
+    for _, p in ipairs(msg.parts or {}) do has_files = has_files or p.role == 'attachment' end
+    if not has_files then return open({}) end
+    local dir = vim.fn.tempname()
+    vim.fn.mkdir(dir, 'p')
+    run(account, { 'attachment', 'download', '-m', mailbox, '-d', dir, env.id }, function(data)
+      open(vim.tbl_map(function(a) return a.path end, data.attachments or {}))
+    end)
+  end)
+end
+
+-- with_thread(raw, thread): the raw message with the In-Reply-To and References of a draft's thread on top, so
+-- a reply written again still answers its thread (message compose, which builds it, has no flag for them)
+local function with_thread(raw, thread)
+  local nl = raw:find('\r\n') and '\r\n' or '\n'
+  local function ids(list) return table.concat(vim.tbl_map(function(id) return '<' .. id .. '>' end, list), ' ') end
+  local head = ''
+  if #thread.reply > 0 then head = head .. 'In-Reply-To: ' .. ids(thread.reply) .. nl end
+  if #thread.refs > 0 then head = head .. 'References: ' .. ids(thread.refs) .. nl end
+  return head .. raw
 end
 
 -- finish(buf): asks whether to send the write buffer or save it to the drafts, then hands its headers and body
 -- to himalaya (message compose, or reply / forward of the message it started from, which keeps the thread and a
--- forward's attachments). Sent, the buffer closes and the list it came from reloads.
+-- forward's attachments). A draft written again is built by message compose, given its thread's headers
+-- (with_thread) and sent or saved as it is (message send / add, send leaving Bcc out of what goes out); the
+-- old draft then goes to the trash. Done, the buffer closes and the list it came from reloads.
 function M.finish(buf)
   local state = writes[buf]
   if not state then return end
@@ -536,8 +646,9 @@ function M.finish(buf)
     return
   end
 
-  local args = { 'message', state.kind }
-  if state.id then vim.list_extend(args, { '-m', state.mailbox, state.id, '-P', 'none' }) end
+  local draft = state.kind == 'draft'
+  local args = { 'message', draft and 'compose' or state.kind }
+  if state.id and not draft then vim.list_extend(args, { '-m', state.mailbox, state.id, '-P', 'none' }) end
   for _, field in ipairs({ { 'To', '--to' }, { 'Cc', '--cc' }, { 'Bcc', '--bcc' } }) do
     for _, a in ipairs(split_addresses(headers[field[1]] or '')) do vim.list_extend(args, { field[2], a }) end
   end
@@ -552,8 +663,8 @@ function M.finish(buf)
   local body_file = vim.fn.tempname()
   vim.fn.writefile(vim.list_slice(lines, body_start), body_file)
   vim.list_extend(args, { '--body-file', body_file })
-  vim.list_extend(args, choice == 1 and { '--send' } or { '--save', 'drafts' })
-  run(state.account, args, function()
+  if not draft then vim.list_extend(args, choice == 1 and { '--send' } or { '--save', 'drafts' }) end
+  local function done()
     vim.fn.delete(body_file)
     vim.notify(choice == 1 and 'Sent' or 'Saved to the drafts', vim.log.levels.INFO)
     if vim.api.nvim_buf_is_valid(buf) then
@@ -566,7 +677,15 @@ function M.finish(buf)
       if vim.api.nvim_buf_is_valid(buf) then vim.api.nvim_buf_delete(buf, { force = true }) end
     end
     if state.list and lists[state.list] then M.reload(state.list) end
-  end)
+  end
+  if not draft then return run(state.account, args, done) end
+  run(state.account, args, function(raw)
+    local put = choice == 1 and { 'message', 'send' } or { 'message', 'add', '-m', state.mailbox, '-f', 'seen', '-f', 'draft' }
+    run(state.account, put, function()
+      -- sent or saved anew: the old draft goes, and the buffer closes even if that fails
+      run(state.account, { 'message', 'delete', '-m', state.mailbox, state.id }, done, { quiet = true, on_fail = done })
+    end, { stdin = with_thread(raw, state.thread) })
+  end, { raw = true })
 end
 
 -- pick_mailbox([title, on_pick, account]): the mailboxes of every account (or of one) in a picker, as

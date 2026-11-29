@@ -42,8 +42,9 @@ Reading mail
    pick any account's mailbox (Gmail's labels are mailboxes too).
 2. `j`/`k` and Enter: the message opens below the list and is marked read; `]]` / `[[` in it go to the next
    / previous one.
-3. `e` archives, `dd` deletes, `s` stars, `M` moves to another mailbox. In the list, `V` selects several
-   messages for the same keys.
+3. `e` archives, `dd` deletes, `s` stars, `U` marks unread, `M` moves to another mailbox. Done on the message
+   the reader shows (in the reader, or on its line of the list), the reader then shows the next one. In the
+   list, `V` selects several messages for the same keys.
 4. `g/` searches the mailbox: `from:alice is:unread has:attachment date:2w "a phrase"`; an empty search lists
    everything again.
 
@@ -52,6 +53,16 @@ Writing mail
 1. `,@` (or `c` in the list) for a new message, `r` / `a` / `f` to reply, reply to everyone or forward.
 2. Fill in `To:` (several, comma-separated), write the body; one `Attach: <file>` line per attachment.
 3. `:w` and `s` sends it, `d` saves it to the drafts. Sent, the buffer closes. `:q!` drops it.
+4. A saved draft: open the drafts (`;@`, or `:Mail drafts`) and press Enter on it. It opens for writing, its
+   attachments as `Attach:` lines; `:w` sends it or saves it again, and the old draft goes to the trash.
+
+Going through a mailbox
+---
+1. Open it and narrow it: `g/` `is:unread` (or `from:…`, `date:2w`); `ggVG` and `e` or `d` clears a whole
+   sender's mail at once. An empty `g/` lists everything again.
+2. Enter on the first message, then one key per message: `e` done, `dd` not wanted, `r` / `a` and `:w` `s` to
+   answer, `s` to do later, `U` to read again, `M` to file it. Each opens the next message; `]]` skips one.
+3. What's starred is what's left to do: Gmail's `[Gmail]/Starred` (`;@`) lists it across labels.
 
 Keys
 ---
@@ -66,14 +77,14 @@ In a list and in the reader (`;?` lists them):
 
 | Key | Does |
 |---|---|
-| `Enter` | read the message (list) |
+| `Enter` | read the message (list); in the drafts, write it |
 | `]]` / `[[` | next / previous page (list), next / previous message (reader) |
 | `r` / `a` / `f` | reply / reply to everyone / forward |
 | `c` | write a new message from the list's account |
-| `e` | archive: out of the inbox, still in All Mail |
-| `dd` (`d` on a selection) | delete: to the trash, for good when it's there already |
-| `M` | move to a mailbox of the same account, picked from the list (Gmail: a label) |
-| `s` / `U` | star or unstar / mark read or unread |
+| `e` | archive: out of the inbox, still in All Mail; then the next message |
+| `dd` (`d` on a selection) | delete: to the trash, for good when it's there already; then the next message |
+| `M` | move to a mailbox of the same account, picked from the list (Gmail: a label); then the next message |
+| `s` / `U` | star or unstar / mark read or unread; then the next message |
 | `g/` | search the mailbox |
 | `R` | reload the list |
 | `ga` / `go` | save the attachments to `~/Downloads` / open the HTML in the browser (reader) |
@@ -122,8 +133,9 @@ To look out for
 - Posteo: if `e` says the mailbox `Archive` doesn't exist, make it (step 6 of "Once per Mac"). If Sent,
   Drafts or Trash isn't found, `himalaya -a posteo mailbox list` shows the names to set as `mailbox.alias.*`.
 - Moving a message to another account isn't possible: `M` lists the same account's mailboxes only.
-- A draft saved with `d` opens in the reader, not for writing; to send it, reply or forward it, or send it
-  from Gmail.
+- A reply sent from a draft written again stays in its thread, but the message it answers isn't marked
+  answered; one sent straight from `r` is.
+- A draft written again and sent or saved leaves the old one in the trash.
 
 Decisions
 ---
@@ -143,4 +155,10 @@ Decisions
   vim's; `dd` deletes as it deletes a line; `]]` / `[[` are next / previous. `f`, `e` and `M` give up find,
   end of word and the middle of the window there.
 - **`@` for mail, not a letter**: `,m` / `;m` were harpoon's marks; `@` is the mail sign.
+- **A draft is built again, not changed**: IMAP can't change a stored message, and `message compose` has no
+  flag for a thread. So the draft is built with compose, its `In-Reply-To` and `References` put back on top,
+  sent or saved as it is (`message send` takes the Bcc addresses off what goes out), and the old one moved to
+  the trash.
+- **The next message after an action**: going through a mailbox is one decision per message, so an action on
+  the message being read shows the next one instead of leaving you in the list.
 - **`:w` asks before it sends**: writing is where you save; a send that can't be taken back gets a question.
