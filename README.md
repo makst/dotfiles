@@ -40,6 +40,7 @@ flowchart TB
 | Google Cloud | gcloud, bq, gsutil on work Macs; Claude Code reads, can't change | [gcloud](docs/gcloud.md) |
 | Containers | podman in a VM as `docker` and `docker compose`, no Docker Desktop | [podman](docs/podman.md) |
 | Mail | himalaya CLI for Gmail and Posteo, read and written in nvim (`inbox`, `;@`), scripted from the shell | [himalaya](docs/himalaya.md) |
+| Slack | slackcli, logged in with the browser's session: what's unread, channels, threads and searches read and answered in nvim (`slack`, `;#`) with mail's keys | [slack](docs/slack.md) |
 | Kubernetes deploys | argocd CLI: what's deployed, healthy, in sync | [argocd](docs/argocd.md) |
 | GitHub | a watcher: notifications and a tmux mark for your pull requests' checks and reviews, mentions, comments | [github](docs/github.md) |
 | Debugging | VS Code next to nvim (`,vo`), for backends and the web | [debugging](docs/debugging.md) |

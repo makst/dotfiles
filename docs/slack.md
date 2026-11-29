@@ -1,0 +1,158 @@
+slack
+===
+
+Slack from the terminal: what's unread, channels, threads and searches read and answered in nvim, and scripted
+from the shell, all through the slackcli CLI.
+
+What it is
+---
+- **slackcli is the Slack tool.** One command per action (`slackcli conversations unread`, `conversations read`,
+  `messages send`, `search messages`), `--json` on every one; `--workspace <name>` picks a workspace, the
+  default one answers without it. Scripts, agents and nvim all use it, so each workspace is logged in to once.
+- **It logs in as you, without a Slack app.** A workspace that only lets in apps an admin approved leaves no
+  way to make a token of your own, so slackcli uses the session of a browser you sign in to (the `xoxc` token
+  and the `d` cookie the Slack web app uses). It sees what you see and acts as you. That isn't an API Slack
+  offers to other programs: it can change, and a session ends when you sign out or change your password. Check
+  that your workspace's rules allow it before using it there (see [To look out for](#to-look-out-for)).
+- **nvim is where you read and write.** `slack` in the shell, `:Slack` or `;#` opens a list in a tab of its
+  own: what's unread, a channel, a search or the messages saved for later (Later), one message per line. Enter
+  opens the message's thread in the reader below it; `r` answers in the thread, `c` writes in the channel.
+  `config/nvim/lua/user/slack` is a thin layer: every list and action is a `slackcli --json` command, so nvim
+  shows what Slack has and nothing is stored in between.
+- **The keys are mail's.** The same action has the same key as in [himalaya](himalaya.md#keys): `e` done, `s`
+  for later, `U` unread, `r` reply, `g/` search, `]]` the next message. Going through what's unread is going
+  through an inbox: one key per message, and the reader goes on to the next one.
+
+Once per Mac
+---
+1. `setup_brew` (`brew bundle`) installs slackcli from its tap. Homebrew refuses while the Command Line Tools
+   are out of date: update them in Software Update first.
+2. In Firefox, open the workspace (`https://<workspace>.slack.com`) and sign in. Open the developer tools
+   (`cmd+opt+i`), Network tab, and type the workspace's name in its filter; click around in Slack until
+   requests show.
+3. Right-click a request to `<workspace>.slack.com/api/…` (`client.counts`, `conversations.history`; an
+   Enterprise Grid org's `<org>.enterprise.slack.com` works too): Copy Value → Copy as cURL. Not one to
+   `edgeapi.slack.com`: slackcli takes the workspace from the request's host, and fails with a 404 there.
+4. `slackcli auth parse-curl --from-clipboard --login --secret-backend keychain`: slackcli takes the session
+   (the `xoxc` token and the `d` cookie) out of the request and keeps it in the macOS Keychain (service
+   `slackcli`) instead of a plain file. Steps 2–4 again for each further workspace.
+5. `slackcli auth list --check`: each workspace and `ok`. `slackcli auth set-default <workspace>` picks the
+   one `slack` opens first.
+
+Going through what's unread
+---
+1. `slack` in the shell, `:Slack` in nvim, or `;#` and `★ <workspace>  unread`: the unread messages, the
+   newest first, as every list here is (mail's too).
+2. Enter on the first one: its thread opens below. Then one key per message: `e` done, `r` and `:w` `s` to
+   answer in the thread, `s` to do later, `+` to react, `]]` to skip it. `e` and `s` open the next one.
+3. `e` is done with the whole conversation: it's marked read and all its messages leave the list, the older
+   ones further down too. Slack keeps one read cursor per channel, so marking one message marks every older
+   one as well; read a conversation's messages before pressing `e` on one. Opening a message marks nothing.
+4. The first 30 conversations are read; the bar says how many more are unread. `R` after you're done reads
+   them.
+
+Reading a channel and searching
+---
+1. `;#` lists every workspace's channels, DMs and group DMs you're in; Enter opens one, its newest messages at
+   the top. `]]` goes to older ones, `[[` back. In the shell, `slack '#deploys'` (quoted: zsh reads an
+   unquoted `#` as a comment).
+2. `g/` searches the workspace in Slack's own language: `from:@ada in:#deploys has:link after:2026-11-01 "a
+   phrase"`; from a channel it starts with `in:#channel`. The results are a list of their own, newest first.
+   In the shell, `slack deploy failed` searches the default workspace, `slack <workspace> deploy failed`
+   another.
+3. `s` saves a message for later; `;#` and `★ <workspace>  saved` (or `slack saved`) lists what's there, and
+   `e` in it marks one completed.
+
+Writing
+---
+1. `r` on a message answers in its thread, `c` writes a new message in its channel, `,#` asks for a
+   conversation and writes there.
+2. The buffer is the message's text, in Slack's markup (`*bold*`, `_italic_`, `` `code` ``, `>` quotes); the
+   bar above it says where it goes.
+3. `:w` and `s` sends it; the thread in the reader reads itself again. `:q!` drops it.
+
+Keys
+---
+Everywhere in nvim:
+
+| Key | Does |
+|---|---|
+| `;#` | pick what's unread, the saved messages or a channel, DM or group DM of any workspace and list it |
+| `,#` | write a new message to a conversation picked from the same list |
+
+In a list and in the reader (`;?` lists them):
+
+| Key | Does |
+|---|---|
+| `Enter` | read the message and its thread (list) |
+| `]]` / `[[` | next / previous page (list: a search's pages, a channel's older / newer messages), next / previous message (reader) |
+| `r` | reply in the message's thread |
+| `c` | write a new message in the message's channel |
+| `e` | done: in the unread list, the whole conversation marked read and its messages gone from the list; in a channel, read up to here; in Later, completed. Then the next message |
+| `s` | save for later (a to-do in Later); then the next message |
+| `U` | the channel marked unread from this message on; then the next message |
+| `+` | react with an emoji (its name, `eyes`, `+1`, without colons) |
+| `g/` | search the workspace |
+| `go` | open the message in Slack (the app, else the browser) |
+| `R` | read the list again |
+| `q` | close the reader, or the list and its tab |
+
+In the reader, `r`, `s`, `+` and `go` act on the message under the cursor, which may be a reply; `e` and `U`
+on the list's message. In a write buffer, `:w` sends it.
+
+Commands
+---
+| Command | What it does |
+|---|---|
+| `slack [<workspace>] [unread \| saved \| '#<channel>' \| <search>]` | what's unread in the default workspace, or another one, Later, a channel or a search, in nvim |
+| `:Slack [<workspace>] [unread \| saved \| #<channel> \| <search>]` | the same inside nvim |
+| `slackcli <command> --workspace <name> --json` | any command for that workspace, as JSON; `--help` on each says its JSON's shape |
+| `slackcli conversations unread --messages` | the unread messages, a conversation at a time |
+| `slackcli conversations read <channel> [--thread-ts <ts>]` | a channel's messages, or one thread |
+| `slackcli messages send --recipient-id <channel> --message <text> [--thread-ts <ts>]` | post, or answer in a thread |
+| `slackcli search messages <query>` | messages matching a query, as `g/` takes it |
+| `slackcli auth list --check` | the workspaces logged in to, and whether each session still works |
+
+Config
+---
+| Part | Where | What it does |
+|---|---|---|
+| `slackcli` formula | `Brewfile`, from the `shaharia-lab/tap` tap | the CLI, a native arm64 binary |
+| the logins | the macOS Keychain (service `slackcli`) with `--secret-backend keychain`, else `~/.config/slackcli/workspaces.json` | each workspace's session and which is the default, written by `slackcli auth`; not in the repo, and nothing to link |
+| `slack` | `zsh/functions/slack.zsh` | `nvim +Slack` |
+| nvim's Slack | `config/nvim/lua/user/slack/` | `chat.lua` the lists, reader and writing; `keymaps.lua` the keys; `config.lua` `:Slack` and the colours |
+
+To look out for
+---
+- A work workspace's rules may forbid a tool that logs in with your browser session instead of an approved
+  app, and its security team can see the session in use from another program. Ask first; with an app an admin
+  approves, `slackcli auth login --token xoxp-…` logs in the supported way, and nvim's Slack works the same
+  (except for Later, `s`, and the unread list, which need the browser session).
+- The session is Firefox's own: signing out of Slack in Firefox, clearing its cookies, changing your password
+  or an admin ending it ends slackcli's too, and every command then fails, its error saying auth_failed. Copy
+  a request again ("Once per Mac", steps 2–4); the new session replaces the old one.
+- What you copy in step 3 is a live session: paste it only into slackcli, don't keep it in a file, and clear
+  the clipboard after (`pbcopy < /dev/null`).
+- Unread thread replies aren't in the unread list, and `e` can't mark them read: Slack keeps a read state per
+  thread, which slackcli can't change. The Threads view in Slack shows them.
+- `@name` in a message you write is sent as text; whether Slack turns it into a mention hasn't been checked.
+- A list doesn't update by itself: `R` asks again. `;#`'s conversations are kept ten minutes; a channel you
+  joined since shows after that.
+- slackcli waits between calls (at most two at once, 200 ms apart) and backs off when Slack limits it: the
+  unread list costs a call or two per conversation, so a big one takes a few seconds.
+
+Decisions
+---
+- **slackcli over a Slack app of our own**: the workspace this is for only lets in apps an admin approves, so
+  no token can be made; slackcli logs in with the browser's session, and takes an app token as well if one
+  is ever approved. It's the most complete of the session-based CLIs (unread, threads, Later, search, JSON on
+  everything) and comes as a native binary from a Homebrew tap.
+- **Mail's shape and keys**: a list, the thread below it and a buffer to write in, as in
+  [himalaya](himalaya.md), so going through Slack is going through mail and nothing new is learnt. A message
+  is a line, as in mail, rather than a chat window: the job is catching up and answering, not chatting live,
+  which the Slack app does better.
+- **Nothing marked read on opening**: Slack's read cursor is per channel, so `e` moves it on purpose.
+- **Newest first, and `e` done with a whole conversation**: every list reads like mail's. Marking one message
+  read marks the older ones in its channel too, which in a newest-first list are the ones not seen yet, so
+  in the unread list `e` says what Slack does: the conversation is done. A thread still reads oldest first,
+  as a conversation does.

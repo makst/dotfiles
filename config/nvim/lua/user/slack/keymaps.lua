@@ -1,0 +1,51 @@
+-- Slack's keys: ;# and ,# everywhere, and the keys of the list and reader buffers, which user/slack/chat sets
+-- through list_keys and read_keys when it makes one. Loaded by user/slack/init.lua. ;? shows them all.
+--
+-- They are mail's keys (user/himalaya/keymaps.lua) for the same actions, so one set is learnt for both: r reply
+-- (in the thread), c write a new message (in the channel), e done (unread: the conversation marked read; a
+-- channel: read up to here; Later: completed), s save for later, U unread from here, g/ search, R reload,
+-- ]] / [[ next / previous (a page in the list, a message in the reader), go open it in Slack, q close. + reacts,
+-- which mail has no use for.
+local M = {}
+
+local function chat() return require('user.slack.chat') end
+
+-- shared(buf): the actions the list and the reader both have
+local function shared(buf)
+  local function map(lhs, rhs, desc) vim.keymap.set('n', lhs, rhs, { buffer = buf, desc = 'Slack: ' .. desc }) end
+  map('r', function() chat().write('reply') end, 'reply in the thread')
+  map('c', function() chat().write('compose') end, 'write a new message in the channel')
+  map('e', function() chat().done() end, 'done: the conversation read (a channel: up to here; Later: completed); then the next message')
+  map('s', function() chat().save() end, 'save for later; then the next message')
+  map('U', function() chat().unread() end, 'mark the channel unread from this message')
+  map('+', function() chat().react() end, 'react with an emoji')
+  map('go', function() chat().browser() end, 'open the message in Slack')
+  map('R', function() chat().reload() end, 'reload the list')
+  map('g/', function() chat().search() end, 'search (from:@alice in:#channel has:link after:2026-11-01 …)')
+  map('q', function() chat().close() end, 'close')
+end
+
+-- list_keys(buf): the keys of a list buffer
+function M.list_keys(buf)
+  shared(buf)
+  vim.keymap.set('n', '<CR>', function() chat().read() end, { buffer = buf, desc = 'Slack: read the message and its thread' })
+  vim.keymap.set('n', ']]', function() chat().page(1) end, { buffer = buf, desc = 'Slack: next page (a channel: older)' })
+  vim.keymap.set('n', '[[', function() chat().page(-1) end, { buffer = buf, desc = 'Slack: previous page (a channel: newer)' })
+end
+
+-- read_keys(buf): the keys of a reader buffer
+function M.read_keys(buf)
+  shared(buf)
+  vim.keymap.set('n', ']]', function() chat().step(1) end, { buffer = buf, desc = 'Slack: next message' })
+  vim.keymap.set('n', '[[', function() chat().step(-1) end, { buffer = buf, desc = 'Slack: previous message' })
+end
+
+-- ;#: pick what's unread, the saved items or a conversation and list it
+vim.keymap.set('n', ';#', function() chat().pick() end, { desc = 'Slack: pick a channel, DM or list and open it' })
+
+-- ,#: write a new message to a conversation picked from the list
+vim.keymap.set('n', '<leader>#', function()
+  chat().pick('write to', function(ws, channel) chat().write('compose', ws, channel) end)
+end, { desc = 'Slack: write a new message' })
+
+return M

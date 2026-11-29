@@ -8,6 +8,7 @@
 kind = File.read(File.expand_path("~/.config/dotfiles/kind")).strip rescue ""
 
 tap "nikitabobko/tap"              # aerospace
+tap "shaharia-lab/tap"            # slackcli
 
 # --- Used by these dotfiles
 brew "git"                         # newer than Apple's, config/git/.gitconfig
@@ -63,6 +64,7 @@ brew "just"                        # project task runner: `just <recipe>` from a
 brew "xh"                          # HTTP requests, httpie-compatible syntax
 brew "argocd"                      # Argo CD from the command line: deploys, health, sync (docs/argocd.md)
 brew "himalaya"                    # mail from the command line, and nvim's mail (;@, user/himalaya); setup_himalaya
+brew "shaharia-lab/tap/slackcli"   # Slack from the command line, and nvim's Slack (;#, user/slack), `slack`
 brew "btop"                        # TUI: processes, CPU, memory, network; config/btop, setup_btop
 brew "yazi"                        # TUI: file manager with previews; ,e in zsh's normal mode (config/fzf/fzf.zsh)
 brew "chafa"                       # images in the terminal, `img`

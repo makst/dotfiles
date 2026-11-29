@@ -110,6 +110,7 @@ hand the job to it instead of doing it their own way.
 | Telling you something happened elsewhere | a macOS notification (terminal-notifier) you can click, and a mark in tmux's status line | the agent tools' hooks for agents that wait or finish, the GitHub watcher for pull requests ([github](github.md)) |
 | Files to open | nvim-tree inside nvim, yazi in the shell, both on `,e` | one key, the tool depends on where you are ([nvim](nvim.md#decisions)) |
 | Mail | himalaya, the CLI, with Gmail and Posteo over IMAP and SMTP | nvim's mail (`;@`, `inbox`) and scripts run its commands with `--json`; an agent gets it as `himalaya mcp` ([himalaya](himalaya.md)) |
+| Slack | slackcli, the CLI, logged in with a browser's Slack session | nvim's Slack (`;#`, `slack`) and scripts run its commands with `--json`; the Slack app stays for live chat and calls ([slack](slack.md)) |
 | Formatting | the formatter the project configures (prettier, ruff, stylua, shfmt, gofmt, …) | conform in nvim on save, Claude Code's format hook after its edits; neither brings a style of its own |
 | Language versions | fnm for node, uv for python | `setup_node` and `setup_python`; fnm installs a project's pinned node on `cd`; Homebrew's node, which nvim's language servers run on, stays off `PATH` ([nvim](nvim.md#decisions)) |
 | Containers | podman in its VM | `docker` and `docker compose` are podman ([podman](podman.md)) |
@@ -271,7 +272,8 @@ In zsh's completion list (fzf-tab), `[` / `]` go to the previous / next group of
 In nvim, one letter is one area: `,` plus the letter acts on it, `;` plus the letter lists it. `,m` / `;m` mark a
 file / list the marked ones (harpoon), `,n` / `;n` write a review comment / list them, `,g…` / `;g` act through
 git / list the branch's changed files, `,@` / `;@` write a message / list a mailbox (mail,
-[himalaya](himalaya.md)).
+[himalaya](himalaya.md)), `,#` / `;#` write a message / list a channel (Slack, [slack](slack.md)), in which mail's
+keys do the same.
 `?` lists the keys, searchable: `;?` in nvim (VS Code and Android Studio too), `C-a ?` in tmux, `g?` in fugitive's
 buffers, and `?` in normal mode in every picker; `ctrl+/` shows / hides a picker's preview.
 

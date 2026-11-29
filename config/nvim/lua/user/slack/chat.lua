@@ -1,0 +1,696 @@
+-- Slack in nvim over the slackcli CLI (docs/slack.md): a list of messages, the thread of one below it and a
+-- buffer to write in, all from `slackcli … --json`, so whatever workspaces `slackcli auth` logged in to are what
+-- nvim shows. A list holds one source of one workspace: what's unread, a channel, a search or the saved items
+-- (Later); everything done from it goes through that workspace (`--workspace`). Used by user/slack/keymaps (the
+-- keys, which call the M. functions below) and user/slack/config (:Slack). Relies on `slackcli` on PATH and the
+-- JSON its commands print (each command's --help, "Notes", gives the shape); the rest is plain Lua.
+--
+-- Nothing is kept between sessions: a list asks slackcli again (R). Opening a message doesn't mark it read,
+-- because Slack keeps one read cursor per channel, so marking one would mark every message before it: `e` (done)
+-- moves the cursor up to the message on purpose. An action on the message being read goes on to the next one.
+local M = {}
+
+local ns = vim.api.nvim_create_namespace('user.slack')
+
+-- lists[buf] = { ws, kind, channel, name, query, page, latest, rows, reader, more }: a list buffer's state. kind
+-- is unread, channel (channel is its id, name how it's shown), search (query) or saved; page is the search's
+-- page, latest the channel page's end (older pages: a stack of them); more the unread conversations not read.
+-- A row is a message: { channel, cname, ts, thread_ts, user, text, replies, permalink }.
+-- readers[buf] = { list, row, msgs, at }: a reader's state: the thread of the list's row, its messages, and at[line]
+-- the message shown on each line
+-- writes[buf] = { ws, channel, thread_ts, list, reader }: a write buffer's state, thread_ts nil for a new message
+local lists, readers, writes = {}, {}, {}
+
+-- names[ws][user id] = the name to show; filled from the users every slackcli answer lists
+local names = {}
+
+-- run(ws, args, on_done[, opts]): runs `slackcli <args> --json [--workspace <ws>]` without blocking nvim and calls
+-- on_done(data) with its decoded output ({} when it printed nothing, which an empty result does). A failure is
+-- shown, with slackcli's hint, and on_done isn't called; opts.on_fail is called after it. opts.stdin is given to
+-- the command; opts.quiet leaves out the "slackcli …" message while it runs.
+local function run(ws, args, on_done, opts)
+  opts = opts or {}
+  if vim.fn.executable('slackcli') == 0 then
+    vim.notify('slackcli is not installed: brew bundle (Brewfile)', vim.log.levels.ERROR)
+    return
+  end
+  if not opts.quiet then vim.api.nvim_echo({ { 'slackcli ' .. args[1] .. ' ' .. (args[2] or '') .. '…' } }, false, {}) end
+  local cmd = vim.list_extend({ 'slackcli' }, args)
+  table.insert(cmd, '--json')
+  if ws then vim.list_extend(cmd, { '--workspace', ws }) end
+  vim.system(cmd, { text = true, stdin = opts.stdin, env = { SLACKCLI_NO_UPDATE_NOTIFIER = '1' } }, function(res)
+    vim.schedule(function()
+      if res.code ~= 0 then
+        local lines = vim.split(vim.trim(res.stderr or ''), '\n', { plain = true })
+        local ok, err = pcall(vim.json.decode, lines[#lines] or '')
+        local msg = ok and type(err) == 'table' and err.error and
+            (err.error.message .. (err.error.hint and ('; ' .. err.error.hint) or '')) or vim.trim(res.stderr or '')
+        vim.notify('slackcli' .. (ws and ' (' .. ws .. ')' or '') .. ': ' .. (msg ~= '' and msg or ('exit ' .. res.code)),
+          vim.log.levels.ERROR)
+        if opts.on_fail then opts.on_fail() end
+        return
+      end
+      local ok, data = pcall(vim.json.decode, vim.trim(res.stdout or '') ~= '' and res.stdout or '{}',
+        { luanil = { object = true, array = true } })
+      if not ok or type(data) ~= 'table' then data = {} end
+      names[ws or ''] = names[ws or ''] or {}
+      for _, u in ipairs(data.users or {}) do
+        names[ws or ''][u.id] = (u.real_name and u.real_name ~= '') and u.real_name or u.name
+      end
+      vim.api.nvim_echo({ { '' } }, false, {})
+      on_done(data)
+    end)
+  end)
+end
+
+-- count(n, one[, many]): n with the word for one or more of it, "1 reply", "3 replies"
+local function count(n, one, many) return n .. ' ' .. (n == 1 and one or many or one .. 's') end
+
+local function who(ws, id, fallback)
+  return (names[ws or ''] or {})[id] or fallback or id or ''
+end
+
+-- fit(text, width): text on one line, cut with … or padded with spaces to width columns (emoji take two)
+local function fit(text, width)
+  text = (text or ''):gsub('[\r\n\t]', ' ')
+  if vim.fn.strdisplaywidth(text) > width then
+    while vim.fn.strdisplaywidth(text) > width - 1 do
+      text = vim.fn.strcharpart(text, 0, vim.fn.strchars(text) - 1)
+    end
+    text = text .. '…'
+  end
+  return text .. string.rep(' ', width - vim.fn.strdisplaywidth(text))
+end
+
+-- when(ts[, full]): a Slack timestamp (seconds.micro) in local time: the time today, else the day; full, both
+local function when(ts, full)
+  local t = tonumber(ts)
+  if not t then return '' end
+  if full then return os.date('%a %Y-%m-%d %H:%M', t) end
+  return os.date(os.date('%Y-%m-%d', t) == os.date('%Y-%m-%d') and '%H:%M' or '%Y-%m-%d', t)
+end
+
+-- text(ws, msg): a message's text as you'd read it: Slack's <@U…>, <#C…|name>, <!here> and <url|label> markup
+-- as @name, #name, @here and "label (url)", its entities decoded, and its files and attachments named after it
+local function text(ws, msg)
+  local t = (msg.text or ''):gsub('<@([%w]+)|?([^>]*)>', function(id, name)
+    return '@' .. (name ~= '' and name or who(ws, id))
+  end):gsub('<#[%w]+|([^>]*)>', '#%1'):gsub('<#([%w]+)>', '#%1')
+      :gsub('<!subteam%^[%w]+|?([^>]*)>', '%1'):gsub('<!([%w]+)|?[^>]*>', '@%1')
+      :gsub('<([^|>]+)|([^>]+)>', function(url, label)
+        return url:gsub('^mailto:', '') == label and label or label .. ' (' .. url .. ')'
+      end):gsub('<([^>]+)>', '%1')
+      :gsub('&lt;', '<'):gsub('&gt;', '>'):gsub('&amp;', '&')
+  for _, f in ipairs(msg.files or {}) do t = t .. '\n[file] ' .. (f.name or f.title or f.id or '') end
+  for _, a in ipairs(msg.attachments or {}) do
+    local a_text = a.fallback or a.text or a.title
+    if a_text and a_text ~= '' then t = t .. '\n> ' .. a_text:gsub('\n', '\n> ') end
+  end
+  return t
+end
+
+-- unread_from(ts): the timestamp just before ts, so a read cursor set to it leaves ts itself unread
+local function unread_from(ts)
+  local s, us = ts:match('^(%d+)%.(%d+)$')
+  if not s then return ts end
+  local n = tonumber(s) * 1000000 + tonumber(us) - 1
+  return string.format('%d.%06d', math.floor(n / 1000000), n % 1000000)
+end
+
+-- close_reader(list): closes the windows showing the list's reader and wipes it
+local function close_reader(list)
+  local state = lists[list]
+  local reader = state and state.reader
+  if reader and vim.api.nvim_buf_is_valid(reader) then vim.api.nvim_buf_delete(reader, { force = true }) end
+  if state then state.reader = nil end
+end
+
+-- render(buf): writes a list buffer's rows, one line each: + when it has a thread, the date, the channel (not
+-- in a channel's own list), the sender and the first line of the text
+local function render(buf)
+  local state = lists[buf]
+  local lines, cols = {}, {}
+  local wide = state.kind ~= 'channel'
+  for _, row in ipairs(state.rows) do
+    local head = string.format('%s %10s  ', (row.replies or 0) > 0 and '+' or ' ', when(row.ts))
+    local c1 = #head
+    if wide then head = head .. fit(row.cname, 16) .. '  ' end
+    local c2 = #head
+    head = head .. fit(who(state.ws, row.user, row.username), 18)
+    table.insert(cols, { c1, c2, #head })
+    table.insert(lines, head .. '  ' .. (text(state.ws, row):match('^[^\n]*') or ''))
+  end
+  if #lines == 0 then
+    lines = { ({ unread = 'All caught up', saved = 'Nothing saved for later', search = 'Nothing matches ' ..
+      (state.query or '') })[state.kind] or 'No messages' }
+  end
+  vim.bo[buf].modifiable = true
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  vim.bo[buf].modifiable, vim.bo[buf].modified = false, false
+  vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+  for i, c in ipairs(cols) do
+    vim.api.nvim_buf_set_extmark(buf, ns, i - 1, 0, { end_col = 1, hl_group = 'SlackMarks' })
+    vim.api.nvim_buf_set_extmark(buf, ns, i - 1, 2, { end_col = c[1] - 2, hl_group = 'SlackDate' })
+    if wide then vim.api.nvim_buf_set_extmark(buf, ns, i - 1, c[1], { end_col = c[2] - 2, hl_group = 'SlackChannel' }) end
+    vim.api.nvim_buf_set_extmark(buf, ns, i - 1, c[2], { end_col = c[3], hl_group = 'SlackFrom' })
+  end
+  local what = ({ unread = 'unread', saved = 'saved for later', search = 'matching ' .. (state.query or ''),
+    channel = state.name })[state.kind]
+  local bar = string.format(' %s: %s  %s%s%s', state.ws, what, count(#state.rows, 'message'),
+    state.page and ('  page ' .. state.page .. ' of ' .. (state.pages or '?')) or '',
+    (state.more or 0) > 0 and ('  ' .. count(state.more, 'more conversation') .. ' unread: R after e') or '')
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do vim.wo[win].winbar = bar end
+end
+
+-- row_of(ws, msg, channel, cname): a message of slackcli's answer as a list row
+local function row_of(msg, channel, cname)
+  return { channel = channel, cname = cname, ts = msg.ts, thread_ts = msg.thread_ts, user = msg.user or msg.bot_id,
+    username = msg.username or (msg.bot_profile and msg.bot_profile.name), text = msg.text, files = msg.files,
+    attachments = msg.attachments, replies = msg.reply_count, permalink = msg.permalink }
+end
+
+-- conversation_name(ws, c): how a conversation is shown: #channel, @person for a DM, the names for a group DM
+local function conversation_name(ws, c)
+  if c.is_im then return '@' .. who(ws, c.user, c.name) end
+  if c.is_mpim then return (c.name or ''):gsub('^mpdm%-', ''):gsub('%-%d+$', ''):gsub('%-%-', ', ') end
+  return '#' .. (c.name or c.id or '')
+end
+
+-- reload(buf[, on_done]): asks slackcli for the list's source again, keeping the cursor's line, then calls
+-- on_done(). Every list is newest first, as mail's are, whatever order slackcli gives.
+function M.reload(buf, on_done)
+  buf = buf or vim.api.nvim_get_current_buf()
+  local state = lists[buf]
+  if not state then return end
+  local function done(rows, more)
+    if not vim.api.nvim_buf_is_valid(buf) then return end
+    table.sort(rows, function(a, b) return (tonumber(a.ts) or 0) > (tonumber(b.ts) or 0) end)
+    state.rows, state.more = rows, more
+    render(buf)
+    if on_done then on_done() end
+  end
+  local ws = state.ws
+  if state.kind == 'unread' then
+    run(ws, { 'conversations', 'unread', '--messages', '--max-conversations', '30', '--limit', '50' }, function(data)
+      local rows, more = {}, 0
+      for _, c in ipairs(data.unread_channels or {}) do
+        if c.messages then
+          for _, msg in ipairs(c.messages) do table.insert(rows, row_of(msg, c.id, conversation_name(ws, c))) end
+        else
+          more = more + 1
+        end
+      end
+      done(rows, more)
+    end)
+  elseif state.kind == 'saved' then
+    run(ws, { 'saved', 'list', '--limit', '200' }, function(data)
+      local rows = {}
+      for _, item in ipairs(data.items or {}) do
+        if item.message and item.todo_state ~= 'completed' then
+          local channel = item.channel_id or item.channel
+          table.insert(rows, row_of(item.message, channel, item.channel_name and '#' .. item.channel_name or channel))
+        end
+      end
+      done(rows)
+    end)
+  elseif state.kind == 'search' then
+    run(ws, { 'search', 'messages', state.query, '--limit', '50', '--page', tostring(state.page) }, function(data)
+      state.pages = data.pages
+      local rows = {}
+      for _, m in ipairs(data.matches or {}) do
+        local ch = m.channel or {}
+        local cname = ch.is_im and '@' .. who(ws, ch.user, ch.name) or '#' .. (ch.name or ch.id or '')
+        table.insert(rows, row_of(m, ch.id, cname))
+      end
+      done(rows)
+    end)
+  else
+    local args = { 'conversations', 'read', state.channel, '--limit', '50' }
+    if state.latest[#state.latest] then vim.list_extend(args, { '--latest', state.latest[#state.latest] }) end
+    run(ws, args, function(data)
+      state.channel = data.channel_id or state.channel
+      local rows = {}
+      for _, msg in ipairs(data.messages or {}) do table.insert(rows, row_of(msg, state.channel, state.name)) end
+      done(rows)
+    end)
+  end
+end
+
+local ws_names
+
+-- workspaces(on_done): calls on_done(names) with the workspaces slackcli is logged in to, the default first;
+-- asked once per nvim
+function M.workspaces(on_done)
+  if ws_names then return on_done(ws_names) end
+  run(nil, { 'auth', 'list' }, function(data)
+    local found = {}
+    for _, w in ipairs(data.workspaces or {}) do
+      if w.is_default then table.insert(found, 1, w.profile) else table.insert(found, w.profile) end
+    end
+    if #found == 0 then
+      vim.notify('No Slack workspace: slackcli auth parse-curl --from-clipboard --login --secret-backend keychain (docs/slack.md, "Once per Mac")',
+        vim.log.levels.ERROR)
+      return
+    end
+    ws_names = found
+    on_done(found)
+  end, { quiet = true })
+end
+
+-- open(ws, kind[, arg]): a list in a tab of its own, or in the window of this tab that already shows one: kind
+-- unread or saved, search (arg the query) or channel (arg { id, name }: an id, or a #name slackcli looks up)
+function M.open(ws, kind, arg)
+  if not ws then return M.workspaces(function(found) M.open(found[1], kind, arg) end) end
+  local win
+  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    if lists[vim.api.nvim_win_get_buf(w)] then win = w end
+  end
+  local cur = vim.api.nvim_get_current_buf()
+  local empty = vim.api.nvim_buf_get_name(cur) == '' and not vim.bo[cur].modified and
+      vim.api.nvim_buf_line_count(cur) <= 1 and vim.api.nvim_buf_get_lines(cur, 0, 1, false)[1] == ''
+  if win then vim.api.nvim_set_current_win(win) elseif not empty then vim.cmd.tabnew() end
+  local key = kind == 'channel' and arg.id or kind == 'search' and arg or kind
+  local buf
+  for b, st in pairs(lists) do
+    if st.ws == ws and st.kind == kind and (st.key == key) then buf = b end
+  end
+  if not buf then
+    local name = 'slack://' .. ws .. '/' .. (kind == 'channel' and arg.name or kind == 'search' and 'search/' .. arg or kind)
+    local stale = vim.fn.bufnr('^' .. vim.fn.escape(name, '^$.*~[]\\') .. '$')
+    if stale ~= -1 and not lists[stale] then pcall(vim.api.nvim_buf_delete, stale, { force = true }) end
+    buf = vim.api.nvim_create_buf(false, true)
+    pcall(vim.api.nvim_buf_set_name, buf, name)
+    vim.bo[buf].filetype = 'slack'
+    vim.bo[buf].bufhidden = 'hide'
+    lists[buf] = { ws = ws, kind = kind, key = key, rows = {}, latest = {},
+      channel = kind == 'channel' and arg.id or nil, name = kind == 'channel' and arg.name or nil,
+      query = kind == 'search' and arg or nil, page = kind == 'search' and 1 or nil }
+    vim.api.nvim_create_autocmd('BufWipeout', { buffer = buf, callback = function() lists[buf] = nil end })
+    require('user.slack.keymaps').list_keys(buf)
+  end
+  local old = vim.api.nvim_get_current_buf()
+  -- the list this window showed takes its reader with it
+  if old ~= buf and lists[old] then close_reader(old) end
+  vim.api.nvim_win_set_buf(0, buf)
+  if old ~= buf and vim.api.nvim_buf_get_name(old) == '' and not vim.bo[old].modified and
+      vim.api.nvim_buf_line_count(old) <= 1 then
+    pcall(vim.api.nvim_buf_delete, old, {})
+  end
+  vim.wo.cursorline, vim.wo.wrap, vim.wo.number, vim.wo.relativenumber = true, false, false, false
+  M.reload(buf)
+end
+
+-- command(args): :Slack's arguments, [<workspace>] [unread | saved | #<channel> | <search>]: the workspace when
+-- the first one names one; then what's unread (without more), the saved items, a channel by name, or a search
+function M.command(args)
+  M.workspaces(function(found)
+    local ws = (args[1] and vim.tbl_contains(found, args[1])) and table.remove(args, 1) or found[1]
+    local rest = vim.trim(table.concat(args, ' '))
+    if rest == '' or rest == 'unread' then return M.open(ws, 'unread') end
+    if rest == 'saved' then return M.open(ws, 'saved') end
+    if rest:match('^#[^%s]+$') then return M.open(ws, 'channel', { id = rest, name = rest }) end
+    M.open(ws, 'search', rest)
+  end)
+end
+
+-- context(): what an action acts on: { list, ws, row (the list's row), msg (the message itself: in a reader,
+-- the one on the cursor's line, maybe a reply in the row's thread), reader (the list's reader buffer or nil) }
+local function context()
+  local buf = vim.api.nvim_get_current_buf()
+  local reader = readers[buf]
+  local list = reader and reader.list or buf
+  local state = lists[list]
+  if not state then return nil end
+  local row, msg
+  if reader then
+    row = reader.row
+    local line = vim.fn.line('.')
+    while line > 0 and not reader.at[line] do line = line - 1 end
+    msg = reader.at[line] and reader.msgs[reader.at[line]] or reader.msgs[1]
+    msg = msg and vim.tbl_extend('keep', { channel = row.channel }, msg) or row
+  else
+    row = state.rows[vim.fn.line('.')]
+    msg = row
+  end
+  if not row then return nil end
+  return { list = list, ws = state.ws, row = row, msg = msg, reader = reader and buf or state.reader }
+end
+
+-- read([row, list]): the thread of the row on the cursor's line (or row of list) in the reader below the list:
+-- the message, then its replies, each under its sender and time. Nothing is marked read (e does that).
+function M.read(row, list)
+  if not list then
+    local ctx = context()
+    if not ctx then return end
+    row, list = row or ctx.row, ctx.list
+  end
+  local state = lists[list]
+  run(state.ws, { 'conversations', 'read', row.channel, '--thread-ts', row.thread_ts or row.ts, '--limit', '200' },
+    function(data)
+      if not vim.api.nvim_buf_is_valid(list) then return end
+      local msgs = data.messages or {}
+      if #msgs == 0 then msgs = { row } end
+      local lines, at, heads = { row.cname .. (#msgs > 1 and ('  thread, ' .. count(#msgs - 1, 'reply', 'replies')) or ''), '' }, {}, {}
+      for i, msg in ipairs(msgs) do
+        table.insert(heads, #lines)
+        at[#lines + 1] = i
+        table.insert(lines, who(state.ws, msg.user or msg.bot_id, msg.username) .. '  ' .. when(msg.ts, true))
+        vim.list_extend(lines, vim.split(text(state.ws, msg), '\n', { plain = true }))
+        local reactions = vim.tbl_map(function(r) return ':' .. r.name .. ': ' .. (r.count or 1) end, msg.reactions or {})
+        if #reactions > 0 then table.insert(lines, table.concat(reactions, '  ')) end
+        table.insert(lines, '')
+      end
+
+      local reader = state.reader
+      if not (reader and vim.api.nvim_buf_is_valid(reader)) then
+        reader = vim.api.nvim_create_buf(false, true)
+        state.reader = reader
+        vim.bo[reader].bufhidden = 'hide'
+        vim.api.nvim_create_autocmd('BufWipeout', { buffer = reader, callback = function() readers[reader] = nil end })
+        require('user.slack.keymaps').read_keys(reader)
+      end
+      readers[reader] = { list = list, row = row, msgs = msgs, at = at }
+      pcall(vim.api.nvim_buf_set_name, reader, 'slack://' .. state.ws .. '/' .. row.channel .. '/' .. row.ts)
+      vim.bo[reader].readonly, vim.bo[reader].modifiable = false, true
+      vim.api.nvim_buf_set_lines(reader, 0, -1, false, lines)
+      vim.bo[reader].modifiable, vim.bo[reader].modified, vim.bo[reader].readonly = false, false, true
+      vim.api.nvim_buf_clear_namespace(reader, ns, 0, -1)
+      vim.api.nvim_buf_set_extmark(reader, ns, 0, 0, { end_col = #lines[1], hl_group = 'SlackChannel' })
+      for _, h in ipairs(heads) do
+        vim.api.nvim_buf_set_extmark(reader, ns, h, 0, { end_col = #lines[h + 1], hl_group = 'SlackFrom' })
+      end
+
+      local win = vim.fn.win_findbuf(reader)[1]
+      if not win then
+        local list_win = vim.fn.win_findbuf(list)[1]
+        if list_win then vim.api.nvim_set_current_win(list_win) end
+        vim.cmd('belowright split')
+        win = vim.api.nvim_get_current_win()
+        vim.api.nvim_win_set_buf(win, reader)
+        vim.api.nvim_win_set_height(win, math.floor(vim.o.lines * 0.6))
+        if list_win then vim.api.nvim_set_current_win(list_win) end
+      end
+      vim.wo[win].wrap, vim.wo[win].linebreak = true, true
+      vim.api.nvim_win_set_cursor(win, { 1, 0 })
+    end)
+end
+
+-- step(delta): the next (1) or previous (-1) row of the list in the reader
+function M.step(delta)
+  local ctx = context()
+  if not ctx then return end
+  local rows = lists[ctx.list].rows
+  for i, row in ipairs(rows) do
+    if row == ctx.row and rows[i + delta] then
+      for _, w in ipairs(vim.fn.win_findbuf(ctx.list)) do vim.api.nvim_win_set_cursor(w, { i + delta, 0 }) end
+      return M.read(rows[i + delta], ctx.list)
+    end
+  end
+end
+
+-- after(ctx, drop): what follows an action on a row: the rows drop(row) is true for leave the list (without
+-- asking slackcli again, which for what's unread is one call per conversation), and when the action was on
+-- the row the reader shows, the reader goes on to the next row left; without one, it closes
+local function after(ctx, drop)
+  local state = lists[ctx.list]
+  local shown = ctx.reader and readers[ctx.reader]
+  local on_shown = shown and shown.row == ctx.row
+  local next_row
+  for i, row in ipairs(state.rows) do
+    if row == ctx.row then
+      for j = i + 1, #state.rows do
+        if not (drop and drop(state.rows[j])) then next_row = state.rows[j] break end
+      end
+    end
+  end
+  if drop then state.rows = vim.tbl_filter(function(r) return not drop(r) end, state.rows) end
+  render(ctx.list)
+  if not on_shown then return end
+  if not next_row then
+    if drop then close_reader(ctx.list) end
+    return
+  end
+  for i, row in ipairs(state.rows) do
+    if row == next_row then
+      for _, w in ipairs(vim.fn.win_findbuf(ctx.list)) do vim.api.nvim_win_set_cursor(w, { i, 0 }) end
+    end
+  end
+  M.read(next_row, ctx.list)
+end
+
+-- done(): e, the message dealt with. In what's unread, the whole conversation is: Slack keeps one read cursor
+-- per channel, so marking one message marks every older one too, and in a newest-first list those are below
+-- it, unseen; so the cursor goes to the conversation's newest message and all its rows leave the list. In a
+-- channel, it's marked read up to this message; in the saved items, it's completed. Then the next one. Thread
+-- replies keep their own read state in Slack, which slackcli can't change: e marks the channel.
+function M.done()
+  local ctx = context()
+  if not ctx then return end
+  local state = lists[ctx.list]
+  local row = ctx.row
+  if state.kind == 'saved' then
+    return run(ctx.ws, { 'saved', 'complete', '--channel-id', row.channel, '--timestamp', row.ts },
+      function() after(ctx, function(r) return r == row end) end)
+  end
+  if state.kind == 'search' then return after(ctx) end
+  local ts = row.ts
+  if state.kind == 'unread' then
+    for _, r in ipairs(state.rows) do
+      if r.channel == row.channel and tonumber(r.ts) > tonumber(ts) then ts = r.ts end
+    end
+  end
+  run(ctx.ws, { 'conversations', 'mark-read', row.channel, '--ts', ts, '--yes' }, function()
+    after(ctx, state.kind == 'unread' and function(r) return r.channel == row.channel end or nil)
+  end)
+end
+
+-- unread(): U, the channel marked unread from this message on (its read cursor set just before it)
+function M.unread()
+  local ctx = context()
+  if not ctx then return end
+  run(ctx.ws, { 'conversations', 'mark-read', ctx.row.channel, '--ts', unread_from(ctx.row.ts), '--yes' }, function()
+    vim.notify('Unread from ' .. when(ctx.row.ts, true) .. ' in ' .. ctx.row.cname, vim.log.levels.INFO)
+    after(ctx)
+  end)
+end
+
+-- save(): s, the message (in a reader: the one on the cursor's line) added to Later as a to-do, then the next one
+function M.save()
+  local ctx = context()
+  if not ctx then return end
+  run(ctx.ws, { 'saved', 'add', '--channel-id', ctx.msg.channel, '--timestamp', ctx.msg.ts }, function()
+    vim.notify('Saved for later', vim.log.levels.INFO)
+    after(ctx)
+  end)
+end
+
+-- react(): +, an emoji reaction (its name, without colons) to the message
+function M.react()
+  local ctx = context()
+  if not ctx then return end
+  vim.ui.input({ prompt = 'React with: ', default = 'eyes' }, function(emoji)
+    emoji = emoji and vim.trim(emoji):gsub('^:', ''):gsub(':$', '')
+    if not emoji or emoji == '' then return end
+    run(ctx.ws, { 'messages', 'react', '--channel-id', ctx.msg.channel, '--timestamp', ctx.msg.ts, '--emoji', emoji },
+      function()
+        if ctx.reader and readers[ctx.reader] then M.read(ctx.row, ctx.list) end
+      end)
+  end)
+end
+
+-- domains[ws]: the workspace's domain (acme for acme.slack.com), for links; asked once per nvim
+local domains = {}
+
+-- browser(): go, the message opened through its link (the Slack app takes it, else the browser)
+function M.browser()
+  local ctx = context()
+  if not ctx then return end
+  local msg = ctx.msg
+  if msg.permalink then return vim.ui.open(msg.permalink) end
+  local function go(domain)
+    local url = string.format('https://%s.slack.com/archives/%s/p%s', domain, msg.channel, msg.ts:gsub('%.', ''))
+    if msg.thread_ts and msg.thread_ts ~= msg.ts then url = url .. '?thread_ts=' .. msg.thread_ts end
+    vim.ui.open(url)
+  end
+  if domains[ctx.ws] then return go(domains[ctx.ws]) end
+  run(ctx.ws, { 'team', 'info' }, function(data)
+    if not data.domain then return vim.notify('slackcli team info gave no domain', vim.log.levels.ERROR) end
+    domains[ctx.ws] = data.domain
+    go(data.domain)
+  end, { quiet = true })
+end
+
+-- page(delta): in a search, the next (1) or previous (-1) page; in a channel, older (1) or newer (-1) messages
+function M.page(delta)
+  local ctx = context()
+  local list = ctx and ctx.list or vim.api.nvim_get_current_buf()
+  local state = lists[list]
+  if not state then return end
+  if state.kind == 'search' then
+    if state.page + delta < 1 or (delta > 0 and state.pages and state.page >= state.pages) then return end
+    state.page = state.page + delta
+  elseif state.kind == 'channel' then
+    if delta > 0 then
+      if not state.rows[#state.rows] then return end
+      table.insert(state.latest, state.rows[#state.rows].ts)
+    else
+      if #state.latest == 0 then return end
+      table.remove(state.latest)
+    end
+  else
+    return
+  end
+  close_reader(list)
+  M.reload(list)
+end
+
+-- search(): g/, a search of the list's workspace in Slack's own language (from:@alice in:#deploys has:link
+-- after:2026-11-01 "a phrase"), listed in a list of its own; from a channel it starts with in:<channel>
+function M.search()
+  local ctx = context()
+  local state = lists[ctx and ctx.list or vim.api.nvim_get_current_buf()]
+  if not state then return M.workspaces(function(found) M.open(found[1], 'search', '') end) end
+  local default = state.kind == 'search' and state.query or state.kind == 'channel' and
+      (state.name:match('^#') and 'in:' .. state.name .. ' ' or '') or ''
+  vim.ui.input({ prompt = 'Search ' .. state.ws .. ': ', default = default }, function(query)
+    query = query and vim.trim(query)
+    if not query or query == '' then return end
+    M.open(state.ws, 'search', query)
+  end)
+end
+
+-- close(): in a list, closes its tab (or the buffer, in the last tab) with its reader; in a reader, the reader
+function M.close()
+  local buf = vim.api.nvim_get_current_buf()
+  if readers[buf] then return close_reader(readers[buf].list) end
+  close_reader(buf)
+  if #vim.api.nvim_list_tabpages() > 1 and #vim.api.nvim_tabpage_list_wins(0) == 1 then vim.cmd.tabclose() end
+  if vim.api.nvim_buf_is_valid(buf) then vim.api.nvim_buf_delete(buf, { force = true }) end
+end
+
+-- open_write(state, title, split): a buffer to write a message in, opened with split (an Ex command); its
+-- winbar says where it goes, and :w hands it to finish
+local function open_write(state, title, split)
+  vim.cmd(split)
+  local buf = vim.api.nvim_create_buf(true, false)
+  vim.api.nvim_win_set_buf(0, buf)
+  vim.api.nvim_buf_set_name(buf, 'slack://write/' .. buf)
+  vim.bo[buf].buftype, vim.bo[buf].bufhidden, vim.bo[buf].swapfile = 'acwrite', 'wipe', false
+  vim.bo[buf].filetype = 'markdown'
+  vim.wo.winbar = ' ' .. state.ws .. ': ' .. title .. '   :w sends'
+  writes[buf] = state
+  vim.api.nvim_create_autocmd('BufWipeout', { buffer = buf, callback = function() writes[buf] = nil end })
+  vim.api.nvim_create_autocmd('BufWriteCmd', { buffer = buf, callback = function() M.finish(buf) end })
+end
+
+-- write(kind[, ws, channel]): r replies in the message's thread, c writes a new message in its channel;
+-- with ws and channel ({ id, name }, from ,#'s picker), a new message there
+function M.write(kind, ws, channel)
+  if channel then
+    return open_write({ ws = ws, channel = channel.id }, 'to ' .. channel.name, 'tabnew')
+  end
+  local ctx = context()
+  if not ctx then return end
+  local msg = ctx.msg
+  if kind == 'reply' then
+    open_write({ ws = ctx.ws, channel = msg.channel, thread_ts = msg.thread_ts or msg.ts, list = ctx.list,
+      reader = ctx.reader }, 'reply in the thread in ' .. ctx.row.cname, 'belowright split')
+  else
+    open_write({ ws = ctx.ws, channel = msg.channel, list = ctx.list }, 'to ' .. ctx.row.cname, 'belowright split')
+  end
+end
+
+-- finish(buf): asks whether to send the write buffer, then posts its text (messages send, the text on stdin);
+-- sent, the buffer closes and the reader showing the thread reads it again
+function M.finish(buf)
+  local state = writes[buf]
+  if not state then return end
+  local body = vim.trim(table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n'))
+  if body == '' then return vim.notify('Nothing to send', vim.log.levels.WARN) end
+  local choice = vim.fn.confirm('Send this message?', '&Send\n&Cancel', 1)
+  vim.cmd.redraw() -- clears the confirm prompt, which would make the next message wait for Enter
+  if choice ~= 1 then return end
+  local args = { 'messages', 'send', '--recipient-id', state.channel, '--message-file', '-' }
+  if state.thread_ts then vim.list_extend(args, { '--thread-ts', state.thread_ts }) end
+  run(state.ws, args, function()
+    vim.notify('Sent', vim.log.levels.INFO)
+    if vim.api.nvim_buf_is_valid(buf) then
+      vim.bo[buf].modified = false
+      for _, w in ipairs(vim.fn.win_findbuf(buf)) do
+        if #vim.api.nvim_tabpage_list_wins(vim.api.nvim_win_get_tabpage(w)) > 1 or #vim.api.nvim_list_tabpages() > 1 then
+          vim.api.nvim_win_close(w, true)
+        end
+      end
+      if vim.api.nvim_buf_is_valid(buf) then vim.api.nvim_buf_delete(buf, { force = true }) end
+    end
+    local reader = state.reader and readers[state.reader]
+    if reader and state.thread_ts then M.read(reader.row, reader.list) end
+  end, { stdin = body })
+end
+
+-- conversations[ws] = { at, entries }: the conversations you're in, kept for ten minutes so ;# opens at once
+local conversations = {}
+
+-- pick([title, on_pick]): every workspace's lists (★ what's unread, saved) and the conversations you're in
+-- (channels, DMs, group DMs) in a picker, as "workspace  #channel"; Enter opens the one picked as a list, or
+-- calls on_pick(ws, { id, name }) with a conversation (,# writes to it). The workspaces are asked at once.
+function M.pick(title, on_pick)
+  M.workspaces(function(found)
+    local per, left = {}, #found
+    local function show()
+      local entries, picked = {}, {}
+      if not on_pick then
+        for _, ws in ipairs(found) do
+          for _, kind in ipairs({ 'unread', 'saved' }) do
+            table.insert(picked, { ws, kind })
+            table.insert(entries, string.format('%d\t★ %s  %s', #picked, ws, kind))
+          end
+        end
+      end
+      for i, ws in ipairs(found) do
+        for _, c in ipairs(per[i] or {}) do
+          table.insert(picked, { ws, 'channel', c })
+          table.insert(entries, string.format('%d\t%s  %s', #picked, ws, c.name))
+        end
+      end
+      require('fzf-lua').fzf_exec(entries, require('user.fzf-lua.config').picker(title or 'slack', {
+        fzf_opts = { ['--no-multi'] = true, ['--delimiter'] = '\t', ['--with-nth'] = '2..' },
+        actions = {
+          enter = function(selected)
+            local p = selected[1] and picked[tonumber(selected[1]:match('^(%d+)'))]
+            if not p then return end
+            if on_pick then
+              if p[3] then on_pick(p[1], p[3]) end
+            else
+              M.open(p[1], p[2], p[3])
+            end
+          end,
+        },
+      }))
+    end
+    for i, ws in ipairs(found) do
+      local cached = conversations[ws]
+      if cached and os.time() - cached.at < 600 then
+        per[i], left = cached.entries, left - 1
+        if left == 0 then show() end
+      else
+        local function done(data)
+          local list = {}
+          for _, c in ipairs(data.conversations or {}) do
+            if c.is_member or c.is_im or c.is_mpim then
+              table.insert(list, { id = c.id, name = conversation_name(ws, c) })
+            end
+          end
+          table.sort(list, function(a, b) return a.name:lower() < b.name:lower() end)
+          conversations[ws] = { at = os.time(), entries = list }
+          per[i], left = list, left - 1
+          if left == 0 then show() end
+        end
+        run(ws, { 'conversations', 'list', '--exclude-archived', '--limit', '1000' }, done,
+          { quiet = true, on_fail = function() left = left - 1; if left == 0 then show() end end })
+      end
+    end
+  end)
+end
+
+return M
