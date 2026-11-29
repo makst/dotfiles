@@ -40,6 +40,7 @@ flowchart TB
 | Google Cloud | gcloud, bq, gsutil on work Macs; Claude Code reads, can't change | [gcloud](docs/gcloud.md) |
 | Containers | podman in a VM as `docker` and `docker compose`, no Docker Desktop | [podman](docs/podman.md) |
 | Mail | himalaya CLI for Gmail and Posteo, read and written in nvim (`inbox`, `;@`), scripted from the shell | [himalaya](docs/himalaya.md) |
+| Mail sync | neverest copies an account's mail to a local store that himalaya reads, so lists and messages open at once (Posteo first) | [neverest](docs/neverest.md) |
 | Slack | slackcli, logged in with the browser's session: what's unread, channels, threads and searches read and answered in nvim (`slack`, `;#`) with mail's keys | [slack](docs/slack.md) |
 | Kubernetes deploys | argocd CLI: what's deployed, healthy, in sync | [argocd](docs/argocd.md) |
 | GitHub | a watcher: notifications and a tmux mark for your pull requests' checks and reviews, mentions, comments | [github](docs/github.md) |
@@ -122,6 +123,7 @@ zsh/                      shell config, aliases, functions/<tool>.zsh (setup_dot
 config/atuin/             shell history search
 config/btop/              btop: vim keys, the terminal's colours
 config/himalaya/          mail: the Gmail and Posteo accounts' shared settings (addresses and logins are per Mac)
+config/neverest/          mail sync: the synced accounts' shared settings (logins are per Mac)
 config/readline/          vi mode in REPLs (inputrc for GNU readline, editrc for libedit)
 config/fzf/               fzf.zsh: fzf and fzf-tab configuration, the zsh pickers; fzfrc: the look and keys every fzf reads
 config/glow/              mdv's Markdown style

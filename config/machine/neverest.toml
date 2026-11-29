@@ -1,0 +1,14 @@
+# This Mac's mail logins for neverest (docs/neverest.md, "Once per Mac"): setup_machine copies this file to
+# ~/.config/dotfiles/neverest.toml, setup_neverest links that as ~/.neverestrc, and neverest merges it on top of
+# config/neverest/config.toml. For each account you sync, fill in your address, put its password in the Keychain
+# (the command above it, which asks for the password; the same item himalaya's IMAP login used) and uncomment
+# its lines. Passwords never go in a file. An account here is also in himalaya's file (himalaya.toml), with the
+# same name.
+
+# Posteo, with the account's password:
+#   security add-generic-password -s himalaya-posteo -a <your address> -w
+# [accounts.posteo]
+# imap.sasl.plain.username = "you@example.com"
+# imap.sasl.plain.password.command = "security find-generic-password -s himalaya-posteo -w"
+# smtp.sasl.plain.username = "you@example.com"
+# smtp.sasl.plain.password.command = "security find-generic-password -s himalaya-posteo -w"

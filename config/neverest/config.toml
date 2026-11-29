@@ -1,0 +1,18 @@
+# neverest's shared settings (docs/neverest.md, "Config"), linked as ~/.config/neverest/config.toml by
+# setup_neverest: what each synced account looks like on every Mac. neverest merges ~/.neverestrc on top: this
+# Mac's logins, linked from ~/.config/dotfiles/neverest.toml (made from config/machine/neverest.toml). himalaya
+# (config/himalaya/config.toml) reads the store an account here fills, and nvim's mail
+# (config/nvim/lua/user/himalaya) runs `neverest sync` while it's open. An unknown key makes neverest refuse
+# the whole file; `neverest account list` shows the error.
+
+[accounts.posteo]
+# The store is in the state directory, not a cache one: it holds mail and the queue of what you did offline,
+# and isn't rebuilt from nothing the way a cache is. One folder per account, so one can be dropped (and
+# synced again) alone. himalaya's `pimdir.root` names the same folder.
+store.root = "~/.local/state/neverest/posteo"
+# The last year of mail. Posteo holds years and tens of thousands of messages, which a list of the inbox
+# doesn't need; older mail is still on the server, and himalaya set back to IMAP (docs/himalaya.md) finds it.
+# Every folder is synced, so `;@` lists the same mailboxes as before.
+mail.filter.since = "365d"
+imap.server = "posteo.de"
+smtp.server = "posteo.de"

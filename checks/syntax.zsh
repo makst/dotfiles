@@ -192,6 +192,15 @@ check_fzf() {
   (( $? != 2 ))
 }
 
+# neverest: it refuses a key it doesn't know, which `account list` shows without a server or logins, when
+# installed. The machine template has only comments, so the shared file is what's checked.
+check_neverest() {
+  note="config/neverest/config.toml"
+  (( $+commands[neverest] )) || { print "neverest not installed"; return 2 }
+  neverest -c config/neverest/config.toml account list 2>&1 > /dev/null
+  (( $? == 0 ))
+}
+
 # AeroSpace: the running AeroSpace validates its config, when it's running and its config is this checkout's
 check_aerospace() {
   note="config/aerospace/aerospace.toml"
@@ -234,6 +243,7 @@ check "every Brewfile package exists in Homebrew" check_brew_names
 check "Ghostty config is valid" check_ghostty
 check "starship config has only known keys" check_starship
 check "fzfrc has only options fzf knows" check_fzf
+check "neverest config has only known keys" check_neverest
 check "AeroSpace config is valid" check_aerospace
 check "AeroSpace arrangements are valid" check_arrangements
 check "Mermaid diagrams have no ; in a line" check_mermaid
