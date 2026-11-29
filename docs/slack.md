@@ -21,11 +21,11 @@ What it is
   The reader lays a thread out as Slack does: each message under a line with the sender's initials, name and
   day and time, its text indented under the name and wrapped at 80 columns, then what it shares or previews (a
   shared message, a link's preview, a bot's card) as a quote behind a thin bar with who posted it, its files
-  and its reactions; a `2 replies ───` line, then the replies indented behind a bar. Slack's `*bold*`,
-  `_italic_`, `~struck~` and code are drawn with the markup gone, a link shows only its label, underlined
-  (`gx` opens it), `:wave:` shows as the emoji (a workspace's own emoji stay `:name:`), and a bot slackcli
-  can't name is `bot`. A bullet's or an emoji's wrapped lines go on under the text after it; the window's
-  bar names the channel and the thread, and which message of the list it is.
+  (`gf` opens the whole thread's in yazi) and its reactions; a `2 replies ───` line, then the replies
+  indented behind a bar. Slack's `*bold*`, `_italic_`, `~struck~` and code are drawn with the markup gone, a
+  link shows only its label, underlined (`gx` opens it), `:wave:` shows as the emoji (a workspace's own emoji
+  stay `:name:`), and a bot slackcli can't name is `bot`. A bullet's or an emoji's wrapped lines go on under
+  the text after it; the window's bar names the channel and the thread, and which message of the list it is.
   A list row starts with a gutter of four columns as in mail's list, so the two line up: `@` in the third when the
   message has files (mail's `•` unread and `*` flagged have no counterpart: slackcli's messages say nothing of
   being saved or of a channel's read position). Then the time, the channel (dim), the sender
@@ -162,6 +162,7 @@ In a list and in the reader (`;?` lists them):
 | `g/` | search the workspace |
 | `gS` | save the list as a view, for `;#`, `:Slack` and `slack` |
 | `go` | open the message in Slack (the app, else the browser) |
+| `gf` | the files of the whole thread (the message's and its replies') in yazi, in a tmux window of its own: `j`/`k` go from one to the next with a preview (images and PDF pages drawn), Enter opens one in its app, Space marks several, `q` comes back |
 | `gx` | in the reader, open the link under the cursor (its text shows only the label) |
 | `R` | read the list again (in the reader: the thread, from Slack) |
 | `,e` | show / hide the sidebar (and move into it when showing) |
@@ -191,16 +192,20 @@ Config
 |---|---|---|
 | `slackcli` formula | `Brewfile`, from the `shaharia-lab/tap` tap | the CLI, a native arm64 binary |
 | this Mac's views | `~/.config/dotfiles/slack-views.lua` (from `config/machine/slack-views.lua`) | the views, one `{ name, workspace, source }` per line, read by nvim's Slack each time and added to by `gS`; until it's there, nvim reads the repo's starting set |
-| `;#`'s conversations | the messages cache, `~/.cache/nvim/messages/slack/<workspace>/` | written by `chat.lua` through `user/messages/cache.lua`, directories mode 700, files 600, one file per key: `conversations` (what `;#` lists, kept a day), `list:<kind>:<key>` (each list's last answer, first page), `names` (who the user ids are), `summary` (the sidebar's counts) and `thread:<channel>:<ts>` (each thread read, with the reply count and newest reply the list knew); `:Messages clear-cache slack` empties it, and so does deleting the directory |
+| `;#`'s conversations | the messages cache, `~/.cache/nvim/messages/slack/<workspace>/` | written by `chat.lua` through `user/messages/cache.lua`, directories mode 700, files 600, one file per key: `conversations` (what `;#` lists, kept a day), `list:<kind>:<key>` (each list's last answer, first page), `names` (who the user ids are), `summary` (the sidebar's counts) and `thread:<channel>:<ts>` (each thread read, with the reply count and newest reply the list knew); and a folder per thread whose files `gf` downloaded, `files/files_<channel>_<ts>-<hash>/` (mail's attachments go in `~/.cache/nvim/messages/mail/<account>/files/`); `:Messages clear-cache slack` empties it, and so does deleting the directory |
 | prefetch | `config/nvim/lua/user/slack/config.lua`, `vim.g.slack_prefetch` | `true` (the default) asks Slack for this Mac's views in the background five seconds after nvim starts or opens its first list (with `slackcli` installed and a workspace logged in), in the nvims that [To look out for](#to-look-out-for) lists; `false` only asks when a list is opened |
 | the logins | the macOS Keychain (service `slackcli`) with `--secret-backend keychain`, else `~/.config/slackcli/workspaces.json` | each workspace's session and which is the default, written by `slackcli auth`; not in the repo, and nothing to link |
 | `slack` | `zsh/functions/slack.zsh` | `nvim +Slack` |
 | nvim's Slack | `config/nvim/lua/user/slack/` | `chat.lua` the lists, reader and writing; `mrkdwn.lua` Slack's markup as styled text for them; `emoji.lua` Slack's emoji by name, generated from iamcal/emoji-data (its top comment has the command); `keymaps.lua` the keys; `config.lua` `:Slack` and the colours (`SlackReaction`, `SlackReactionMine` for the chips, `SlackLink`, `SlackBold`, `SlackItalic`, `SlackStrike`, `SlackCode`, `SlackQuoteBar` for the reader's text, links to the `Messages*` groups mail's reader uses too, `SlackMention` in the accent, the rest links to the theme's groups) |
-| how messages look | `config/nvim/lua/user/messages/` | shared with mail: `markdown.lua` mail's Markdown as styled text (mrkdwn.lua's shape); `wrap.lua` lays styled text out in lines of a width, with an indent or a quote's bar on each; `cache.lua` the messages cache (`get`, `put`, `clear`; its top comment says what it writes); `look.lua` the initials, day lines, current-message bar, status line (a lualine extension, listed in `lualine.lua`) and winbar focus; `config.lua` the colours `MessagesAvatar1`–`6` and `MessagesName1`–`6` (made from the theme's red, yellow, green, cyan, blue and magenta), `MessagesQuiet` (times, bots, the day lines' rule: the comment colour without italics), `MessagesBar`, `MessagesBold`, `MessagesItalic`, `MessagesStrike`, `MessagesCode`, `MessagesLink` (underlined in the accent) and `MessagesQuoteBar` for both readers' text, `MessagesDay` (bold, the text colour), `MessagesDayRule`, `MessagesWinBar`, `MessagesStatus*`, `MessagesSide*` and `MessagesBadge*` for the sidebar |
+| how messages look | `config/nvim/lua/user/messages/` | shared with mail: `markdown.lua` mail's Markdown as styled text (mrkdwn.lua's shape); `wrap.lua` lays styled text out in lines of a width, with an indent or a quote's bar on each; `cache.lua` the messages cache (`get`, `put`, `folder`, `clear`; its top comment says what it writes); `files.lua` a message's files in yazi (`gf`); `look.lua` the initials, day lines, current-message bar, status line (a lualine extension, listed in `lualine.lua`) and winbar focus; `config.lua` the colours `MessagesAvatar1`–`6` and `MessagesName1`–`6` (made from the theme's red, yellow, green, cyan, blue and magenta), `MessagesQuiet` (times, bots, the day lines' rule: the comment colour without italics), `MessagesBar`, `MessagesBold`, `MessagesItalic`, `MessagesStrike`, `MessagesCode`, `MessagesLink` (underlined in the accent) and `MessagesQuoteBar` for both readers' text, `MessagesDay` (bold, the text colour), `MessagesDayRule`, `MessagesWinBar`, `MessagesStatus*`, `MessagesSide*` and `MessagesBadge*` for the sidebar |
 | the sidebar | `config/nvim/lua/user/messages/sidebar.lua`, `keymaps.lua` | the window on the left (30 columns, manual folds) and its keys, shared with mail; Slack's part is at the end of `chat.lua`'s lists: which views and conversations, and the counts |
 
 To look out for
 ---
+- **`gf`'s files stay on disk**, in `~/.cache/nvim/messages/slack/<workspace>/files/` (private to you: mode
+  700), so a second `gf` opens at once and only fetches files posted since; `:Messages clear-cache slack`
+  removes them. Files Slack only links to (Google Drive and the like) and deleted ones aren't downloaded. Images
+  are drawn only when nvim runs in tmux, as for mail ([himalaya](himalaya.md#to-look-out-for)).
 - A work workspace's rules may forbid a tool that logs in with your browser session instead of an approved
   app, and its security team can see the session in use from another program. Ask first; with an app an admin
   approves, `slackcli auth login --token xoxp-…` logs in the supported way, and nvim's Slack works the same

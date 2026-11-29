@@ -69,7 +69,8 @@ brew "pimalaya/tap/neverest"       # syncs mail to a local store himalaya reads,
 brew "pandoc"                     # an HTML mail as Markdown in nvim's mail reader (user/himalaya/mail.lua, config/himalaya/html.lua)
 brew "shaharia-lab/tap/slackcli"   # Slack from the command line, and nvim's Slack (;#, user/slack), `slack`
 brew "btop"                        # TUI: processes, CPU, memory, network; config/btop, setup_btop
-brew "yazi"                        # TUI: file manager with previews; ,e in zsh's normal mode (config/fzf/fzf.zsh)
+brew "yazi"                        # TUI: file manager with previews; ,e in zsh's normal mode (config/fzf/fzf.zsh), gf in mail and Slack (user/messages/files.lua)
+brew "poppler"                     # PDF pages in yazi's preview, for gf in mail and Slack (user/messages/files.lua)
 brew "chafa"                       # images in the terminal, `img`
 brew "tlrc"                        # `tldr <cmd>`: short examples
 brew "dust"                        # what takes the disk space

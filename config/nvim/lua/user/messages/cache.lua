@@ -10,6 +10,9 @@
 --                                         off the main loop, to a temporary file renamed into place, so a reader
 --                                         never sees half of it; one write per file at a time, the newest value
 --                                         waits for the next, so writes to one key land in order
+--   cache.folder(tool, account, key)      a directory for key's files (a message's attachments: user/messages/files)
+--                                         instead of a value, made mode 700, and whether it already holds any;
+--                                         what goes in it is the caller's, and clear() removes it with the rest
 --   cache.remove(tool, account, key)      forgets one key
 --   cache.clear([tool])                   removes everything of the tool (everything without one), then calls
 --                                         what on_clear(tool, fn) registered for it, so a tool drops what it
@@ -19,7 +22,8 @@
 --                                         older than max_age seconds (15 minutes), is taken over; false when
 --                                         another nvim holds it. cache.unlock(tool, name) lets it go.
 -- tool and account name the directory, key the file (any string); each is made safe as a file name. Writes
--- <stdpath('cache')>/messages/<tool>/<account>/<key>.json and <tool>/<name>.lock, nothing else. Leftover
+-- <stdpath('cache')>/messages/<tool>/<account>/<key>.json, <tool>/<account>/files/<key>/ and <tool>/<name>.lock,
+-- nothing else. Leftover
 -- *.tmp files of a killed nvim are removed when a directory is first used.
 --
 -- Exception to "nothing deletes for good" (docs/design.md, "Safe to try"): clear(), remove() and the removal of
@@ -80,6 +84,12 @@ local function ensure(path, base)
 end
 
 local function dir(tool, account) return root() .. '/' .. safe(tool) .. '/' .. safe(account) end
+
+function M.folder(tool, account, key)
+  local path = dir(tool, account) .. '/files/' .. file_name(key):gsub('%.json$', '')
+  ensure(path, root())
+  return path, #vim.fn.readdir(path) > 0
+end
 
 function M.get(tool, account, key)
   local path = dir(tool, account) .. '/' .. file_name(key)

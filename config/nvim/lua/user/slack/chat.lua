@@ -21,6 +21,7 @@ local M = {}
 local ns = vim.api.nvim_create_namespace('user.slack')
 local look = require('user.messages.look')
 local wrap = require('user.messages.wrap')
+local files = require('user.messages.files')
 local mrkdwn = require('user.slack.mrkdwn')
 
 -- lists[buf] = { ws, kind, title, channel, name, query, page, latest, rows, reader, more, loading, dropped, acting }: a
@@ -48,7 +49,8 @@ local function row_id(row) return row.channel .. '/' .. row.ts end
 -- run(ws, args, on_done[, opts]): runs `slackcli <args> --json [--workspace <ws>]` without blocking nvim and calls
 -- on_done(data) with its decoded output ({} when it printed nothing, which an empty result does). A failure is
 -- shown, with slackcli's hint, and on_done isn't called; opts.on_fail is called after it. opts.stdin is given to
--- the command; opts.quiet leaves out the "slackcli …" message while it runs.
+-- the command; opts.quiet leaves out the "slackcli …" message while it runs; opts.plain leaves out --json, for a
+-- command that has no such flag (files download), and on_done then gets {}.
 local function run(ws, args, on_done, opts)
   opts = opts or {}
   if vim.fn.executable('slackcli') == 0 then
@@ -58,7 +60,7 @@ local function run(ws, args, on_done, opts)
   end
   if not opts.quiet then vim.api.nvim_echo({ { 'slackcli ' .. args[1] .. ' ' .. (args[2] or '') .. '…' } }, false, {}) end
   local cmd = vim.list_extend({ 'slackcli' }, args)
-  table.insert(cmd, '--json')
+  if not opts.plain then table.insert(cmd, '--json') end
   if ws then vim.list_extend(cmd, { '--workspace', ws }) end
   vim.system(cmd, { text = true, stdin = opts.stdin, env = { SLACKCLI_NO_UPDATE_NOTIFIER = '1' } }, function(res)
     vim.schedule(function()
@@ -1635,6 +1637,51 @@ function M.browser()
     domains[ctx.ws] = data.domain
     go(data.domain)
   end, { quiet = true })
+end
+
+-- files(): the files of the whole thread the cursor is on (the message and its replies) in yazi
+-- (user/messages/files), downloaded with `slackcli files download` into a folder of the messages cache
+-- (user/messages/cache) the first time and read from after that; a file posted later is fetched when gf is
+-- pressed again. The thread is the reader's, else (in a list) asked of slackcli. Files Slack only links to (from
+-- Google Drive and the like) and deleted ones have nothing to download and are left out.
+function M.files()
+  local ctx = context()
+  if not ctx then return end
+  local row, ws = ctx.row, ctx.ws
+  local function go(msgs)
+    local wanted, seen = {}, {}
+    for _, m in ipairs(msgs) do
+      for _, f in ipairs(m.files or {}) do
+        if f.id and f.mode ~= 'tombstone' and f.mode ~= 'external' and not f.is_external then
+          local name = (f.name or f.title or f.id):gsub('/', '_')
+          if seen[name] then name = f.id .. '-' .. name end
+          seen[name] = true
+          table.insert(wanted, { id = f.id, name = name })
+        end
+      end
+    end
+    if #wanted == 0 then return vim.notify('No files in this thread', vim.log.levels.INFO) end
+    local dir = cache.folder('slack', ws, 'files:' .. row.channel .. ':' .. (row.thread_ts or row.ts))
+    local left = 0
+    local function one_done()
+      left = left - 1
+      if left == 0 then files.show(dir) end
+    end
+    for _, f in ipairs(wanted) do
+      local path = dir .. '/' .. f.name
+      if not vim.uv.fs_stat(path) then
+        left = left + 1
+        run(ws, { 'files', 'download', f.id, '--output', path, '--yes' }, one_done,
+          { quiet = true, plain = true, on_fail = one_done })
+      end
+    end
+    if left == 0 then files.show(dir) else vim.api.nvim_echo({ { 'slackcli files download ' .. count(left, 'file') .. '…' } }, false, {}) end
+  end
+  local shown = ctx.reader and readers[ctx.reader]
+  if shown and row_id(shown.row) == row_id(row) then return go(shown.msgs) end
+  if (row.replies or 0) == 0 and not (row.thread_ts and row.thread_ts ~= row.ts) then return go({ row }) end
+  run(ws, { 'conversations', 'read', row.channel, '--thread-ts', row.thread_ts or row.ts, '--limit', '200' },
+    function(data) go(#(data.messages or {}) > 0 and data.messages or { row }) end)
 end
 
 -- page(delta): in a search, the next (1) or previous (-1) page; in a channel, older (1) or newer (-1) messages

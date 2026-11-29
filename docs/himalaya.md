@@ -43,8 +43,8 @@ What it is
   `config/himalaya/html.lua`: a newsletter's layout tables become plain paragraphs, pictures their alt text,
   and tracking pixels and hidden preview lines go. A plain-text mail keeps its lines as its writer broke them
   (signatures, addresses), but joins lines that end in a space (`format=flowed`). The attachments are listed
-  dim at the end, `ga` saves them. A resized reader lays the message out again. Nothing is loaded from the
-  web; `go` opens the original in the browser.
+  dim at the end: `gf` opens them in yazi, `ga` saves them. A resized reader lays the message out again.
+  Nothing is loaded from the web; `go` opens the original in the browser.
 - **Two config files, merged.** `config/himalaya/config.toml` holds what every Mac shares about each account
   (Gmail's archive, Posteo's sent copy, page size); this Mac's accounts, their addresses and logins and
   which is the default, are in `~/.config/dotfiles/himalaya.toml`, out of the repo. The passwords are in the
@@ -162,6 +162,7 @@ In a list and in the reader (`;?` lists them):
 | `gS` | save the search as a view, for `;@`, `:Mail` and `inbox` |
 | `R` | reload the list |
 | `,e` | show / hide the sidebar (and move into it when showing) |
+| `gf` | the attachments in yazi, in a tmux window of its own: `j`/`k` go from one to the next with a preview (images and PDF pages drawn), Enter opens one in its app, Space marks several, `q` comes back |
 | `ga` / `go` | save the attachments to `~/Downloads` / open the HTML in the browser (reader) |
 | `gx` | open the link under the cursor, else the nearest on the line (reader; the text shows only its label) |
 | `q` | close the reader, or the list and its tab |
@@ -198,6 +199,10 @@ Config
 
 To look out for
 ---
+- **`gf`'s attachments stay on disk**, in `~/.cache/nvim/messages/mail/<account>/files/` (private to you:
+  mode 700), so a second `gf` opens at once; `:Messages clear-cache mail` removes them. Images and PDF pages
+  are drawn only when nvim runs in tmux (yazi gets a tmux window); outside it, yazi opens in a terminal tab of
+  nvim, which draws none: the list and Enter still work.
 - `No configuration found at …/Library/Application Support/himalaya/config.toml`: himalaya names its first
   path, but reads `~/.config/himalaya/config.toml` too; run `setup_himalaya`.
 - `Parse TOML config … error`: himalaya refuses a file with one key it doesn't know, so a typo or a key from
@@ -227,6 +232,12 @@ To look out for
 
 Decisions
 ---
+- **A message's files in yazi, not drawn in nvim**: yazi already previews images, PDF pages and video in
+  the terminal and opens a file in its macOS app, so `gf` downloads the files and hands the folder to it
+  (`user/messages/files.lua`) instead of a plugin drawing images in the reader. It opens in a tmux window
+  rather than a popup, because tmux passes images through from a pane (`allow-passthrough` is a pane's
+  option) and a popup is no pane. The same key for
+  mail's attachments and a Slack thread's files ([slack](slack.md)).
 - **Our own nvim layer, not himalaya-vim**: the plugin (now `pimalaya/himalaya-vim9`, looking for
   maintainers) still calls himalaya 1's commands (`--output json`, `template write`, `folder list`), which
   himalaya 2 and 3 removed. The layer here is one file over `himalaya --json`, which himalaya documents, so a

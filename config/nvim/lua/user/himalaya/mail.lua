@@ -32,6 +32,8 @@ local ns = vim.api.nvim_create_namespace('user.himalaya')
 local look = require('user.messages.look')
 local markdown = require('user.messages.markdown')
 local wrap = require('user.messages.wrap')
+local cache = require('user.messages.cache')
+local files = require('user.messages.files')
 
 -- lists[buf] = { account, mailbox, page, query, envelopes, reader, drafts, loading }: a list buffer's state; reader is
 -- its reader, loading true while himalaya is asked (reload), drafts true when the mailbox is the account's drafts (Enter writes a message there instead of reading it)
@@ -930,6 +932,20 @@ function M.attachments()
   run(ctx.account, { 'attachment', 'download', '-m', box(ctx.account, ctx.mailbox), ctx.ids[1] }, function(data)
     local paths = vim.tbl_map(function(a) return a.path end, data.attachments or {})
     vim.notify(#paths > 0 and 'Saved ' .. table.concat(paths, ', ') or 'No attachments', vim.log.levels.INFO)
+  end)
+end
+
+-- files(): the attachments of the message the cursor is on (in the reader: the one it shows) in yazi
+-- (user/messages/files), from a folder of the messages cache (user/messages/cache) that they are downloaded to the
+-- first time and read from after that
+function M.files()
+  local ctx = context()
+  if not ctx then return end
+  local dir, have = cache.folder('mail', ctx.account, ctx.mailbox .. '/' .. ctx.ids[1])
+  if have then return files.show(dir) end
+  run(ctx.account, { 'attachment', 'download', '-m', box(ctx.account, ctx.mailbox), '-d', dir, ctx.ids[1] }, function(data)
+    if #(data.attachments or {}) == 0 then return vim.notify('No attachments', vim.log.levels.INFO) end
+    files.show(dir)
   end)
 end
 
