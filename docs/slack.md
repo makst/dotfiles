@@ -73,7 +73,7 @@ Going through what's unread
    `refreshing…` in the bar until Slack's comes, also the first time after restarting nvim ([the
    cache](#config)), and a list on screen asks again by itself every 5 minutes, the cursor staying on its
    message. A few seconds after nvim starts, each view is asked for in the background, one after another, so
-   they are all there when you open them.
+   they are all there when you open them ([which nvims do this](#to-look-out-for)).
 5. Narrower views of what's unread, with the same keys ([Views](#views)): `★ DMs` (DMs and group DMs),
    `★ mentions` (conversations that mention you), `★ channels` (channels only) and `★ threads` (threads you
    follow with unread replies, as in Slack's Threads view).
@@ -179,7 +179,7 @@ Config
 | `slackcli` formula | `Brewfile`, from the `shaharia-lab/tap` tap | the CLI, a native arm64 binary |
 | this Mac's views | `~/.config/dotfiles/slack-views.lua` (from `config/machine/slack-views.lua`) | the views, one `{ name, workspace, source }` per line, read by nvim's Slack each time and added to by `gS`; until it's there, nvim reads the repo's starting set |
 | `;#`'s conversations | the messages cache, `~/.cache/nvim/messages/slack/<workspace>/` | written by `chat.lua` through `user/messages/cache.lua`, directories mode 700, files 600, one file per key: `conversations` (what `;#` lists, kept a day), `list:<kind>:<key>` (each list's last answer, first page), `names` (who the user ids are) and `thread:<channel>:<ts>` (each thread read, with the reply count and newest reply the list knew); `:Messages clear-cache slack` empties it, and so does deleting the directory |
-| prefetch | `config/nvim/lua/user/slack/config.lua`, the `prefetch` setting | `true` asks Slack for this Mac's views in the background five seconds after nvim starts (with `slackcli` installed and a workspace logged in); `false` only asks when a list is opened |
+| prefetch | `config/nvim/lua/user/slack/config.lua`, `vim.g.slack_prefetch` | `true` (the default) asks Slack for this Mac's views in the background five seconds after nvim starts or opens its first list (with `slackcli` installed and a workspace logged in), in the nvims that [To look out for](#to-look-out-for) lists; `false` only asks when a list is opened |
 | the logins | the macOS Keychain (service `slackcli`) with `--secret-backend keychain`, else `~/.config/slackcli/workspaces.json` | each workspace's session and which is the default, written by `slackcli auth`; not in the repo, and nothing to link |
 | `slack` | `zsh/functions/slack.zsh` | `nvim +Slack` |
 | nvim's Slack | `config/nvim/lua/user/slack/` | `chat.lua` the lists, reader and writing; `emoji.lua` Slack's emoji by name, generated from iamcal/emoji-data (its top comment has the command); `keymaps.lua` the keys; `config.lua` `:Slack` and the colours (`SlackReaction`, `SlackReactionMine` for the chips, the rest links to the theme's groups) |
@@ -210,14 +210,23 @@ To look out for
 - A list updates by itself only while it's on screen, every 5 minutes; `R` asks at once. `;#`'s
   conversations are kept a day: a channel you joined or a DM started since shows after the next listing (or
   after `:Messages clear-cache slack`).
+- **Which nvims prefetch**: only one with a UI (not `--headless`) that was started without files and with a
+  terminal on stdin (so not `git commit`, `$EDITOR` on a file, `MANPAGER` or another pipe), or that opened a
+  Slack list (`slack`, `:Slack`, `;#`), and only one at a time: the first takes the lock file
+  `~/.cache/nvim/messages/slack/prefetch.lock` (its pid and time), the others skip the prefetch while it
+  stands. A lock of a dead nvim, or older than 15 minutes, is taken over. A list you open while its view is
+  being prefetched takes that answer instead of asking again, and a view whose list is open is left out.
 - **Messages are kept on disk**, in plain files in the cache directory (private to you: mode 700 and 600), so
   the work messages of every list and thread you opened are there until `:Messages clear-cache slack`.
   Exception to "nothing deletes for good" ([design](design.md#safe-to-try)): `:Messages clear-cache`, and the
   removal of a cache file that can't be read, delete for good, not to the Trash. It is a cache of private work
   messages that Slack sends again, and a copy in the Trash would sit outside the cache's private directory.
 - A thread shown from the cache is as old as the list row that opened it: a reaction or an edit made by
-  someone else shows after the list reads a newer reply, or with `R` in the reader. A thread whose row is
-  itself a reply (a search hit) is always asked for.
+  someone else shows after the list reads a newer reply, or with `R` in the reader. The cached thread is shown
+  at once, and kept as it is only when the row says (reply count, newest reply) that nothing newer came, in a
+  channel or an unread list, where Slack leaves the counts out of a message without replies; a row of a
+  search, of the saved items or the threads, or one that is itself a reply, has nothing to compare, so the
+  thread is asked for again and replaces the cached one. `-` asks Slack for your reactions first.
 - `e`, `+`, `-` and sending change the screen first and ask Slack after; when slackcli refuses, the change is
   undone (the line, the chip, the message, the sidebar entry come back, a message you wrote reopens in its
   buffer) and slackcli's error is shown, so for a moment the screen can say something Slack hasn't done yet.

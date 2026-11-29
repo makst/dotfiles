@@ -21,11 +21,13 @@ local M = {}
 local ns = vim.api.nvim_create_namespace('user.slack')
 local look = require('user.messages.look')
 
--- lists[buf] = { ws, kind, title, channel, name, query, page, latest, rows, reader, more, loading, dropped }: a
+-- lists[buf] = { ws, kind, title, channel, name, query, page, latest, rows, reader, more, loading, dropped, acting }: a
 -- list buffer's state. kind is one of sources (below), channel (channel is its id, name how it's shown) or
 -- search (query); title the view's name it was opened as; page is the search's page, latest the channel page's
 -- end (older pages: a stack of them); more the unread conversations not read; loading true while slackcli is
--- asked (reload), asked when it last was (os.time), dropped the rows ("channel/ts") actions took out since.
+-- asked (reload), asked when it last was (os.time), dropped the rows ("channel/ts") actions took out since a
+-- reload began, acting the ones an action took out whose slackcli call hasn't returned (a reload keeps them out
+-- of its answer too), again true when a reload is wanted after the one running.
 -- A row is a message: { channel, cname, ts, thread_ts, user, text, replies, permalink }.
 -- readers[buf] = { list, row, msgs, at }: a reader's state: the thread of the list's row, its messages, and at[line]
 -- the message shown on each line
@@ -37,6 +39,9 @@ local lists, readers, writes = {}, {}, {}
 -- answer changed one, names_loaded[ws] once the cached ones are in
 local names = {}
 local names_dirty, names_loaded = {}, {}
+
+-- row_id(row): a message's identity, "channel/ts": a reload makes new row tables, so rows are told apart by this
+local function row_id(row) return row.channel .. '/' .. row.ts end
 
 -- run(ws, args, on_done[, opts]): runs `slackcli <args> --json [--workspace <ws>]` without blocking nvim and calls
 -- on_done(data) with its decoded output ({} when it printed nothing, which an empty result does). A failure is
@@ -339,6 +344,17 @@ end
 -- too, shows it at once while slackcli is asked again, which takes up to a minute
 local results = {}
 
+-- pending[key] = the reloads waiting for the prefetch's ask of the list with this result_key, as { ok, fail }, so
+-- the list being opened takes that answer instead of asking Slack a second time
+local pending = {}
+
+-- :Messages clear-cache: what is held in memory goes too, or it would be written straight back
+cache.on_clear('slack', function()
+  for _, t in ipairs({ results, conversations, names, names_dirty, names_loaded }) do
+    for k in pairs(t) do t[k] = nil end
+  end
+end)
+
 -- load_names(ws): the cached names of the workspace's users, under any this nvim has learnt, once
 local function load_names(ws)
   if names_loaded[ws] then return end
@@ -395,7 +411,8 @@ local function forget(ws, channel)
   s.convs[channel] = nil
   sidebar.refresh()
   return function()
-    s.convs[channel] = conv
+    local now = summary[ws]
+    if now then now.convs[channel] = conv end
     sidebar.refresh()
   end
 end
@@ -497,13 +514,13 @@ local function fetch(state, ok, fail, quiet)
 end
 
 -- reload(buf[, on_done, quiet]): asks slackcli for the list's source again, keeping the cursor on the message
--- it was on (else its line), then calls on_done(). In a reader (R there), the thread is asked again instead. Every list is newest first, as mail's are, whatever order
--- slackcli gives. While it's asked, the list shows what it had (or its last answer, results) and the bar says
+-- it was on (else its line), then calls on_done(). In a reader (R there), the thread is asked again instead. Every
+-- list is newest first, as mail's are, whatever order slackcli gives. While it's asked, the list shows what it had (or its last answer, results) and the bar says
 -- "refreshing"; one ask at a time. Rows an action took out meanwhile (state.dropped, by after) stay out of the
 -- answer. quiet (the background refresh): no "slackcli …" message, and nothing said when one is running.
 function M.reload(buf, on_done, quiet)
   buf = buf or vim.api.nvim_get_current_buf()
-  if readers[buf] then return M.read(readers[buf].row, readers[buf].list, true) end
+  if readers[buf] then return M.read(readers[buf].row, readers[buf].list, true, true) end
   local state = lists[buf]
   if not state then return end
   if state.loading then
@@ -519,7 +536,10 @@ function M.reload(buf, on_done, quiet)
   local function done(rows, more)
     state.loading = false
     if not vim.api.nvim_buf_is_valid(buf) then return end
-    rows = vim.tbl_filter(function(row) return not state.dropped[row.channel .. '/' .. row.ts] end, rows)
+    rows = vim.tbl_filter(function(row)
+      local id = row_id(row)
+      return not state.dropped[id] and not state.acting[id]
+    end, rows)
     table.sort(rows, function(a, b) return (tonumber(a.ts) or 0) > (tonumber(b.ts) or 0) end)
     -- the message under each window's cursor, to put it back on after the rows change
     local at = {}
@@ -538,8 +558,24 @@ function M.reload(buf, on_done, quiet)
     end
     look.paint(buf)
     if on_done then on_done() end
+    if state.again then
+      state.again = nil
+      M.reload(buf, nil, true)
+    end
   end
-  fetch(state, done, fail, quiet)
+  local key = result_key(state)
+  if key and pending[key] then
+    table.insert(pending[key], { done, fail })
+  else
+    fetch(state, done, fail, quiet)
+  end
+end
+
+-- reload_soon(buf): the list asked again once the ask that is running, if any, is over
+local function reload_soon(buf)
+  local state = lists[buf]
+  if not state then return end
+  if state.loading then state.again = true else M.reload(buf, nil, true) end
 end
 
 -- refresh_every: how often a list on screen is asked again by itself, in seconds. The timer looks once a
@@ -584,10 +620,16 @@ function M.workspaces(on_done, silent)
   end, { quiet = true })
 end
 
+-- prefetch_started: the prefetch runs once per nvim
+local prefetch_started = false
+
+-- prefetch_wanted: the first list opened in this nvim asks for the prefetch (M.prefetch decides whether it runs)
+local prefetch_wanted = false
+
 -- blank(ws, kind, arg): the state of a list that holds nothing yet; kind and arg as open takes them
 local function blank(ws, kind, arg)
   return { ws = ws, kind = kind, key = kind == 'channel' and arg.id or kind == 'search' and arg or kind, rows = {},
-    latest = {}, dropped = {}, channel = kind == 'channel' and arg.id or nil,
+    latest = {}, dropped = {}, acting = {}, channel = kind == 'channel' and arg.id or nil,
     name = kind == 'channel' and arg.name or nil, query = kind == 'search' and arg or nil,
     page = kind == 'search' and 1 or nil }
 end
@@ -637,6 +679,10 @@ function M.open(ws, kind, arg, title)
   start_refresher()
   sidebar.show()
   M.reload(buf)
+  if not prefetch_wanted then
+    prefetch_wanted = true
+    vim.defer_fn(function() M.prefetch() end, 5000)
+  end
 end
 
 -- views_file: this Mac's views (setup_machine makes it from config/machine/slack-views.lua); starting_views:
@@ -715,12 +761,18 @@ local function target(source)
 end
 
 -- prefetch(): the lists of this Mac's views asked for in the background and kept in the messages cache, one
--- after another (slackcli is rate limited), so they open at once; a view whose list is open already is left
--- to it, and a failure (shown by run) stops the rest. Started by user/slack/config shortly after nvim starts;
--- does nothing without slackcli or a logged-in workspace.
+-- after another (slackcli is rate limited), so they open at once. It runs in an nvim with a UI (not headless)
+-- that the shell's `slack` or :Slack opened, or that started with neither files nor a pipe (user/slack/config
+-- asks at VimEnter), holding the cache's prefetch lock, so only one nvim at a time asks (a lock of a dead nvim or
+-- older than 15 minutes is taken over), and with vim.g.slack_prefetch not false. A view whose list is open is
+-- left to it; a list opened while its view is asked takes that answer (pending). A failure (shown by run) stops
+-- the rest. Does nothing without slackcli or a logged-in workspace.
 function M.prefetch()
-  if vim.fn.executable('slackcli') == 0 then return end
+  if prefetch_started or vim.g.slack_prefetch == false then return end
+  if #vim.api.nvim_list_uis() == 0 or vim.fn.executable('slackcli') == 0 then return end
+  prefetch_started = true
   M.workspaces(function(found)
+    if not cache.lock('slack', 'prefetch') then return end
     local queue, seen = {}, {}
     for _, v in ipairs(views(found)) do
       local kind, key = target(v.source)
@@ -730,9 +782,10 @@ function M.prefetch()
         table.insert(queue, { ws = v.ws, kind = kind, key = key })
       end
     end
+    local function finish() cache.unlock('slack', 'prefetch') end
     local function nxt()
       local item = table.remove(queue, 1)
-      if not item then return end
+      if not item then return finish() end
       for _, st in pairs(lists) do
         if st.ws == item.ws and st.kind == item.kind and st.key == item.key then return nxt() end
       end
@@ -743,11 +796,28 @@ function M.prefetch()
         arg = item.key
       end
       local state = blank(item.ws, item.kind, arg)
+      local key = result_key(state)
+      pending[key] = {}
       fetch(state, function(rows, more)
         table.sort(rows, function(a, b) return (tonumber(a.ts) or 0) > (tonumber(b.ts) or 0) end)
-        remember(state, rows, more)
+        local waiting = pending[key]
+        pending[key] = nil
+        if #waiting > 0 then
+          for _, w in ipairs(waiting) do w[1](rows, more) end -- the lists' own reload keeps it
+        else
+          local open = false
+          for _, st in pairs(lists) do
+            open = open or (st.ws == item.ws and st.kind == item.kind and st.key == item.key)
+          end
+          if not open then remember(state, rows, more) end
+        end
         nxt()
-      end, function() end, true)
+      end, function()
+        local waiting = pending[key]
+        pending[key] = nil
+        for _, w in ipairs(waiting) do w[2]() end
+        finish()
+      end, true)
     end
     nxt()
   end, true)
@@ -959,12 +1029,17 @@ end
 -- thread_key(row), thread_fresh(cached, row): a thread's key in the messages cache (channel and the thread's ts),
 -- and whether a cached copy is still the thread: when the row of the list says what it knew then, the number of
 -- replies and the newest one's ts (a message without replies has neither). A row that is itself a reply (a
--- search hit) says nothing of its thread, so its cached copy is never taken.
+-- search hit) says nothing of its thread, so its cached copy is never taken as current, nor is one of a list that
+-- may leave the counts out (thread_fresh); it is shown at once all the same, and asked for again.
 local function thread_key(row) return 'thread:' .. row.channel .. ':' .. (row.thread_ts or row.ts) end
 
-local function thread_fresh(cached, row)
+local function thread_fresh(cached, row, kind)
   if row.thread_ts and row.thread_ts ~= row.ts then return false end
   if type(cached) ~= 'table' or type(cached.msgs) ~= 'table' or #cached.msgs == 0 then return false end
+  -- the counts are Slack's where the list is a channel or unread messages (a message without replies has none);
+  -- other lists (a search, saved, threads) may leave them out, so there is nothing to compare
+  local src = sources[kind]
+  if row.replies == nil and not (kind == 'channel' or (src and src.unread)) then return false end
   return (cached.replies or 0) == (row.replies or 0) and cached.latest == row.latest_reply
 end
 
@@ -1074,37 +1149,42 @@ local function show(list, row, msgs, keep)
     return ranges[at_line][1], ranges[at_line][2]
   end
   local index = 0
-  for i, r in ipairs(state.rows) do if r == row then index = i end end
+  for i, r in ipairs(state.rows) do if row_id(r) == row_id(row) then index = i end end
   look.window(win, 'reader', { key = 'slack:' .. state.ws, title = function() return list_title(state) end,
     busy = function() return state.loading end, span = span })
   vim.wo[win].winbar = string.format(' %s of %d', index > 0 and 'message ' .. index or 'message', #state.rows)
   look.paint(list)
 end
 
--- read([row, list, force]): the thread of the row on the cursor's line (or row of list) in the reader (show).
--- Its cached copy is shown at once when the row says nothing newer came (thread_fresh); else, or with force
--- (R, and after sending), slackcli is asked and the answer cached. Nothing is marked read (e does that).
-function M.read(row, list, force)
+-- read([row, list, force, keep]): the thread of the row on the cursor's line (or row of list) in the reader (show).
+-- Its cached copy is shown at once, and when the row says nothing newer came (thread_fresh) that is all; else,
+-- or with force (R, and after sending), slackcli is asked and its answer replaces it, keep leaving the cursor
+-- where it was. One read at a time counts: an answer that arrives after another thread was asked for is dropped.
+-- Nothing is marked read (e does that).
+function M.read(row, list, force, keep)
   if not list then
     local ctx = context()
     if not ctx then return end
     row, list = row or ctx.row, ctx.list
   end
   local state = lists[list]
-  if not force then
-    local saved = cache.get('slack', state.ws, thread_key(row))
-    if thread_fresh(saved, row) then
-      load_names(state.ws)
-      return show(list, row, saved.msgs)
-    end
+  if not state then return end
+  state.reading = (state.reading or 0) + 1
+  local mine = state.reading
+  local saved = cache.get('slack', state.ws, thread_key(row))
+  local have = type(saved) == 'table' and type(saved.msgs) == 'table' and #saved.msgs > 0
+  if have and not force then
+    load_names(state.ws)
+    show(list, row, saved.msgs, keep)
+    if thread_fresh(saved, row, state.kind) then return end
   end
   run(state.ws, { 'conversations', 'read', row.channel, '--thread-ts', row.thread_ts or row.ts, '--limit', '200' },
     function(data)
-      if not vim.api.nvim_buf_is_valid(list) then return end
+      if lists[list] ~= state or state.reading ~= mine or not vim.api.nvim_buf_is_valid(list) then return end
       local msgs = data.messages or {}
       if #msgs == 0 then msgs = { row } end
       save_thread(state.ws, row, msgs)
-      show(list, row, msgs)
+      show(list, row, msgs, keep or (have and not force))
     end)
 end
 
@@ -1114,7 +1194,7 @@ function M.step(delta)
   if not ctx then return end
   local rows = lists[ctx.list].rows
   for i, row in ipairs(rows) do
-    if row == ctx.row and rows[i + delta] then
+    if row_id(row) == row_id(ctx.row) and rows[i + delta] then
       for _, w in ipairs(vim.fn.win_findbuf(ctx.list)) do vim.api.nvim_win_set_cursor(w, { i + delta, 0 }) end
       return M.read(rows[i + delta], ctx.list)
     end
@@ -1125,48 +1205,59 @@ end
 -- asking slackcli again, which for what's unread is one call per conversation), and when the action was on
 -- the row the reader shows, the reader goes on to the next row left; without one, it closes. Actions are done
 -- on screen first and sent to Slack after (docs/slack.md, "To look out for"), so it returns undo(), which
--- puts the rows back (and the reader on its row) when slackcli refuses.
+-- puts the rows back (and the reader on its row) when slackcli refuses, and settle(), to call when slackcli
+-- answered. Until then the rows are in state.acting, which a reload keeps out of its answer. Rows are told
+-- apart by row_id, as a reload made new ones; undo puts the old rows back only if no reload replaced them
+-- meanwhile, else it asks again.
 local function after(ctx, drop)
   local state = lists[ctx.list]
   local shown = ctx.reader and readers[ctx.reader]
-  local on_shown = shown and shown.row == ctx.row
+  local here = row_id(ctx.row)
+  local on_shown = shown and row_id(shown.row) == here
   local next_row
   for i, row in ipairs(state.rows) do
-    if row == ctx.row then
+    if row_id(row) == here then
       for j = i + 1, #state.rows do
         if not (drop and drop(state.rows[j])) then next_row = state.rows[j] break end
       end
     end
   end
-  local before, newly = state.rows, {}
+  local before, kept, ids = state.rows, nil, {}
   if drop then
     for _, r in ipairs(state.rows) do
       if drop(r) then
-        local id = r.channel .. '/' .. r.ts
-        if not state.dropped[id] then table.insert(newly, id) end
-        state.dropped[id] = true
+        local id = row_id(r)
+        table.insert(ids, id)
+        state.dropped[id], state.acting[id] = true, true
       end
     end
-    state.rows = vim.tbl_filter(function(r) return not drop(r) end, state.rows)
+    kept = vim.tbl_filter(function(r) return not drop(r) end, state.rows)
+    state.rows = kept
     local key = result_key(state)
-    if key and results[key] then remember(state, state.rows, results[key].more) end
+    if key and results[key] then remember(state, kept, results[key].more) end
+  end
+  local function settle()
+    for _, id in ipairs(ids) do state.acting[id] = nil end
   end
   local function undo()
+    settle()
     if lists[ctx.list] ~= state then return end
-    for _, id in ipairs(newly) do state.dropped[id] = nil end
-    if drop then
+    for _, id in ipairs(ids) do state.dropped[id] = nil end
+    if drop and state.rows == kept then
       state.rows = before
       local key = result_key(state)
       if key and results[key] then remember(state, before, results[key].more) end
+    elseif drop then
+      reload_soon(ctx.list)
     end
     render(ctx.list)
     if on_shown then M.read(ctx.row, ctx.list) end
   end
   render(ctx.list)
-  if not on_shown then return undo end
+  if not on_shown then return undo, settle end
   if not next_row then
     if drop then close_reader(ctx.list) end
-    return undo
+    return undo, settle
   end
   for i, row in ipairs(state.rows) do
     if row == next_row then
@@ -1174,7 +1265,7 @@ local function after(ctx, drop)
     end
   end
   M.read(next_row, ctx.list)
-  return undo
+  return undo, settle
 end
 
 -- done(): e, the message dealt with, on screen at once and then sent to Slack; if slackcli fails, it comes back
@@ -1188,13 +1279,14 @@ function M.done()
   if not ctx then return end
   local state = lists[ctx.list]
   local row = ctx.row
+  local here = row_id(row)
   if state.kind == 'saved' then
-    local undo = after(ctx, function(r) return r == row end)
-    return run(ctx.ws, { 'saved', 'complete', '--channel-id', row.channel, '--timestamp', row.ts }, function() end,
+    local undo, settle = after(ctx, function(r) return row_id(r) == here end)
+    return run(ctx.ws, { 'saved', 'complete', '--channel-id', row.channel, '--timestamp', row.ts }, settle,
       { on_fail = undo })
   end
   if state.kind == 'search' then return after(ctx) end
-  if state.kind == 'threads' then return after(ctx, function(r) return r == row end) end
+  if state.kind == 'threads' then return after(ctx, function(r) return row_id(r) == here end) end
   local ts = row.ts
   local inbox = sources[state.kind] and sources[state.kind].unread
   if inbox then
@@ -1203,8 +1295,9 @@ function M.done()
     end
   end
   local restore = inbox and forget(ctx.ws, row.channel) or function() end
-  local undo = after(ctx, inbox and function(r) return r.channel == row.channel end or nil)
+  local undo, settle = after(ctx, inbox and function(r) return r.channel == row.channel end or nil)
   run(ctx.ws, { 'conversations', 'mark-read', row.channel, '--ts', ts, '--yes' }, function()
+    settle()
     if not inbox then forget(ctx.ws, row.channel) end
   end, { on_fail = function()
     restore()
@@ -1290,11 +1383,16 @@ local function redraw(reader_buf, msgs)
 end
 
 -- change_reaction(ctx, name, uid, add): your reaction :name: added (or taken away) on the message in the reader,
--- at once, before Slack is asked; returns undo(), which puts it back as it was. Without a reader showing the
--- message there is nothing on screen to change.
+-- at once, before Slack is asked; returns undo(), which puts it back as it was, and persist(), which keeps the
+-- thread in the cache once Slack took the change: the thread the change was made on (the reader's then, not
+-- the one it shows by the time Slack answers) or, with no reader showing the message, forgets that thread's
+-- cached copy, which is now out of date.
 local function change_reaction(ctx, name, uid, add)
   local m, reader = find_msg(ctx)
-  if not m then return function() end end
+  if not m then
+    return function() end, function() cache.remove('slack', ctx.ws, thread_key(ctx.row)) end
+  end
+  local row, msgs, buf = reader.row, reader.msgs, ctx.reader
   local old = vim.deepcopy(m.reactions)
   local reactions = m.reactions or {}
   local at
@@ -1314,33 +1412,26 @@ local function change_reaction(ctx, name, uid, add)
     if r.count <= 0 then table.remove(reactions, at) end
   end
   m.reactions = reactions
-  local buf, msgs = ctx.reader, reader.msgs
   redraw(buf, msgs)
   return function()
     m.reactions = old
     redraw(buf, msgs)
-  end
+  end, function() save_thread(ctx.ws, row, msgs) end
 end
 
--- keep_thread(ctx): the thread as the reader shows it after a change that Slack took, kept in the cache
-local function keep_thread(ctx)
-  local reader = ctx.reader and readers[ctx.reader]
-  if reader then save_thread(ctx.ws, reader.row, reader.msgs) end
-end
-
--- unreact(): -, one of your reactions taken off the message at once, then in Slack (and back, with slackcli's
--- error, when it refuses). The reactions are the reader's, which this nvim keeps up to date; with no reader
--- showing the message they're asked for, and the only one of yours goes, or you pick it when there are more
+-- unreact(): -, one of your reactions taken off the message: Slack is asked for the message's reactions (the
+-- reader's may be old), the only one of yours is taken, or you pick it when there are more, and it goes from the
+-- screen at once, then in Slack (and comes back, with slackcli's error, when it refuses)
 function M.unreact()
   local ctx = context()
   if not ctx then return end
   local msg = ctx.msg
   local function remove(name, uid)
-    local undo = change_reaction(ctx, name, uid, false)
+    local undo, persist = change_reaction(ctx, name, uid, false)
     run(ctx.ws, { 'messages', 'unreact', '--channel-id', msg.channel, '--timestamp', msg.ts, '--emoji', name },
       function()
         vim.notify('Took :' .. name .. ': away', vim.log.levels.INFO)
-        keep_thread(ctx)
+        persist()
       end, { on_fail = undo })
   end
   local function offer(reactions, uid)
@@ -1362,8 +1453,6 @@ function M.unreact()
     }))
   end
   whoami(ctx.ws, function(uid)
-    local m = find_msg(ctx)
-    if m then return offer(m.reactions, uid) end
     run(ctx.ws, { 'conversations', 'get', msg.channel, msg.ts, '--fields', 'reactions' }, function(data)
       offer(data.message and data.message.reactions, uid)
     end, { quiet = true })
@@ -1377,9 +1466,9 @@ function M.react()
   if not ctx then return end
   pick_emoji(ctx.ws, function(name)
     whoami(ctx.ws, function(uid)
-      local undo = change_reaction(ctx, name, uid, true)
+      local undo, persist = change_reaction(ctx, name, uid, true)
       run(ctx.ws, { 'messages', 'react', '--channel-id', ctx.msg.channel, '--timestamp', ctx.msg.ts, '--emoji', name },
-        function() keep_thread(ctx) end, { on_fail = undo })
+        persist, { on_fail = undo })
     end)
   end)
 end
@@ -1596,7 +1685,7 @@ function M.finish(buf)
     vim.notify('Sent', vim.log.levels.INFO)
     local reader = state.reader and readers[state.reader]
     if reader and state.thread_ts then M.read(reader.row, reader.list, true) end
-    if state.list and lists[state.list] and not state.thread_ts then M.reload(state.list, nil, true) end
+    if state.list and not state.thread_ts then reload_soon(state.list) end
   end, { stdin = body, on_fail = function()
     undo()
     open_write(state, state.title, state.split)
