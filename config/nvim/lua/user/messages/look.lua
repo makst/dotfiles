@@ -48,8 +48,8 @@
 --                        ':sync' is the account's syncing (mail's neverest), shown when its calls are fine
 --   look.redraw()        the status line again, after a busy state changed
 -- A window is let go (its options reset) when another buffer comes into it or it closes. The readers' filetype
--- is markdown.slack or markdown.himalaya: the second part for lualine; markdown for treesitter in mail's reader
--- (Slack's draws its own text, user/slack/chat, and stops markdown's highlighting).
+-- is markdown.slack or markdown.himalaya: the second part for lualine; both readers draw their own text
+-- (user/slack/chat, user/himalaya/mail) and stop markdown's highlighting.
 local M = {}
 
 local bar_ns = vim.api.nvim_create_namespace('user.messages.bar')

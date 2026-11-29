@@ -12,6 +12,9 @@
 --                        url } } } }, from and to being byte columns; at least one line, the prefix alone for
 --                        empty text.
 --   wrap.width(text)     display columns of text (emoji take two)
+--   wrap.hang(line)      the width of the marker a wrapped line goes on under: a bullet, a number (1.) or an
+--                        emoji with the space after it, so the text after it lines up; 0 for none (the line's own
+--                        indent counted in)
 local M = {}
 
 M.width = vim.fn.strdisplaywidth
@@ -90,6 +93,16 @@ function M.lines(spans, width, first, rest)
     l.col, l.start = nil, nil
   end
   return out
+end
+
+function M.hang(line)
+  local lead = line:match('^%s*[•◦▪%-%*]%s+') or line:match('^%s*%d+[.)]%s+')
+  if not lead then
+    -- an emoji (or another symbol) as a marker: three or four bytes, a variation selector maybe, then a space
+    local word, space = line:match('^(%S+)(%s+)')
+    if word and word:byte(1) >= 226 and vim.fn.strchars(word) <= 3 then lead = word .. space end
+  end
+  return lead and M.width(lead) or 0
 end
 
 return M

@@ -30,19 +30,16 @@ local function colours()
   -- the channel column of a list: quiet, the sender and the text are what you read
   vim.api.nvim_set_hl(0, 'SlackListChannel', { link = 'MessagesQuiet', default = true })
   vim.api.nvim_set_hl(0, 'SlackThread', { link = 'Comment', default = true })
-  -- the reader's text, drawn by user/slack/mrkdwn: the markup's styles, links underlined in the accent, mentions in
-  -- it, code in the theme's string colour, a quote's bar quiet
-  vim.api.nvim_set_hl(0, 'SlackBold', { bold = true, default = true })
-  vim.api.nvim_set_hl(0, 'SlackItalic', { italic = true, default = true })
-  vim.api.nvim_set_hl(0, 'SlackStrike', { strikethrough = true, default = true })
-  vim.api.nvim_set_hl(0, 'SlackCode', { link = 'String', default = true })
+  -- the reader's text, drawn by user/slack/mrkdwn: the readers' shared groups (user/messages/config); mentions in
+  -- the accent
+  for _, name in ipairs({ 'Bold', 'Italic', 'Strike', 'Code', 'Link', 'QuoteBar' }) do
+    vim.api.nvim_set_hl(0, 'Slack' .. name, { link = 'Messages' .. name, default = true })
+  end
   vim.api.nvim_set_hl(0, 'SlackMention', { link = 'Directory', default = true })
-  vim.api.nvim_set_hl(0, 'SlackQuoteBar', { link = 'MessagesQuiet', default = true })
   -- a reaction's chip: on the colour of the cursor line; yours in the accent, with an underline
   vim.api.nvim_set_hl(0, 'SlackReaction', { link = 'CursorLine', default = true })
   local function hl(name) return vim.api.nvim_get_hl(0, { name = name, link = false }) end
   local chip, accent = hl('CursorLine'), hl('Directory')
-  vim.api.nvim_set_hl(0, 'SlackLink', { fg = accent.fg, ctermfg = accent.ctermfg, underline = true })
   vim.api.nvim_set_hl(0, 'SlackReactionMine', { bg = chip.bg, ctermbg = chip.ctermbg, fg = accent.fg,
     ctermfg = accent.ctermfg, bold = true, underline = true })
 end

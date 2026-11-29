@@ -1,7 +1,8 @@
 -- The colours of mail's and Slack's messages (user/messages/look): six hues for the initials and the names, a quiet
 -- colour for what rarely needs you (bots, times), day lines in bold with a faint rule, the current-message bar,
--- the status line and the winbar of the focused window, and the sidebar's (user/messages/sidebar): section headers, unread entries, the
--- current entry and the counts. Each is made from the theme's own groups when a colour scheme loads (never a colour
+-- the status line and the winbar of the focused window, the readers' text (bold, italic, code, links, a quote's
+-- bar), and the sidebar's (user/messages/sidebar): section headers, unread entries, the current entry and the
+-- counts. Each is made from the theme's own groups when a colour scheme loads (never a colour
 -- of its own), so they follow the base16 theme. One rule keeps it calm: a filled block means "here, now" (the
 -- focused winbar, the mode); counts and initials are coloured text, and a colour of its own is kept for mentions.
 -- Also :Messages clear-cache [tool], which empties the messages cache (user/messages/cache). Loaded by
@@ -36,6 +37,14 @@ local function colours()
   set('MessagesSideNote', { link = 'Comment' })
   set('MessagesBadge', { fg = normal.fg, ctermfg = normal.ctermfg, bold = true })
   set('MessagesBadgeMention', { fg = warn.fg, ctermfg = warn.ctermfg, bold = true })
+  -- a reader's text, drawn by user/slack/mrkdwn and user/messages/markdown: the markup's styles, links underlined
+  -- in the accent, code in the theme's string colour, a quote's bar quiet
+  set('MessagesBold', { bold = true })
+  set('MessagesItalic', { italic = true })
+  set('MessagesStrike', { strikethrough = true })
+  set('MessagesCode', { link = 'String' })
+  set('MessagesLink', { fg = accent.fg, ctermfg = accent.ctermfg, underline = true })
+  set('MessagesQuoteBar', quiet)
   set('MessagesStatus', { link = 'StatusLine' })
   set('MessagesStatusNC', { link = 'StatusLineNC' })
   set('MessagesMode', { fg = normal.bg, ctermfg = normal.ctermbg or 0, bg = accent.fg, ctermbg = accent.ctermfg, bold = true })

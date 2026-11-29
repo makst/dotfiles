@@ -14,6 +14,7 @@
 --                        they are), runs of blank lines are one
 --   mrkdwn.hang(line)    the width of the marker a wrapped line goes on under: a bullet, a number (1.) or an
 --                        emoji with the space after it, so the text after it lines up; 0 for none
+--                        (user/messages/wrap's, which mail's user/messages/markdown shares)
 local M = {}
 
 M.LINK = { open = '\1', mid = '\2', close = '\3' }
@@ -113,14 +114,6 @@ function M.blocks(text)
   return out
 end
 
-function M.hang(line)
-  local lead = line:match('^%s*[•◦▪%-%*]%s+') or line:match('^%s*%d+[.)]%s+')
-  if not lead then
-    -- an emoji (or another symbol) as a marker: three or four bytes, a variation selector maybe, then a space
-    local word, space = line:match('^(%S+)(%s+)')
-    if word and word:byte(1) >= 226 and vim.fn.strchars(word) <= 3 then lead = word .. space end
-  end
-  return lead and vim.fn.strdisplaywidth(lead) or 0
-end
+M.hang = require('user.messages.wrap').hang
 
 return M

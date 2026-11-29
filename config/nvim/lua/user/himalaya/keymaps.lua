@@ -47,6 +47,8 @@ function M.read_keys(buf)
   vim.keymap.set('n', 'ga', function() mail().attachments() end,
     { buffer = buf, desc = 'Mail: save the attachments to ~/Downloads' })
   vim.keymap.set('n', 'go', function() mail().browser() end, { buffer = buf, desc = 'Mail: open the HTML in the browser' })
+  vim.keymap.set('n', 'gx', function() mail().link() end,
+    { buffer = buf, desc = 'Mail: open the link under the cursor (else the nearest on the line)' })
 end
 
 -- ;@: pick a mailbox and list it (Gmail: the labels too)

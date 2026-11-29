@@ -24,19 +24,27 @@ What it is
   message the day goes in the row instead, after the marks, and is left out where the row above has it.
   The message under the cursor has a green bar in the sign column, the status line shows the mode, the
   mailbox and `● ok`, `refreshing…` or himalaya's last error, and the focused window's bar is in the accent,
-  the other one dim. The reader opens with the headers as a block: the subject in bold, the sender with its
-  initials, the date, then to whom. A sidebar on the left of the tab lists this Mac's views and each account's
-  mailboxes with their unread counts; `,e` shows and hides it.
+  the other one dim. The reader reads like Slack's: the subject in bold, then the sender's initials and name
+  in its colour with the address and the day and time dim (`Fri 28 Nov 23:10`), then `to` and `cc` dim under
+  the name; no block behind them. The winbar says the account and mailbox, and `7 of 50` on the right. A
+  sidebar on the left of the tab lists this Mac's views and each account's mailboxes with their unread
+  counts; `,e` shows and hides it.
 - **Writing is a buffer.** It starts with `To`, `Cc`, `Bcc`, `Subject` and `Attach` lines, then the body (a
   reply's quote under it). `:w` asks Send, Draft or Cancel. himalaya builds the message: the encoding, the
   thread's headers, the answered flag and a forward's attachments. It goes out from the account of the list
   you started it in; `,@` outside a list asks which account. Gmail files the sent copy itself, for Posteo
   himalaya saves it to Sent.
-- **A message reads as Markdown.** The reader shows a mail's HTML (or its plain text, when it has no HTML)
-  as Markdown with the markup hidden: headings, bold, lists and quotes stay, a link shows its text and `gx`
-  opens it. pandoc does the turning, with `config/himalaya/html.lua`: a newsletter's layout tables become
-  plain paragraphs, pictures their alt text, and tracking pixels and hidden preview lines go. Nothing is
-  loaded from the web; `go` opens the original in the browser.
+- **A message is laid out like a Slack message.** The reader shows a mail's HTML (or its plain text, when it
+  has no HTML) under the sender's name, at most 80 columns wide: bold, italic and code drawn without their
+  marks, headings bold, list items with `•` and their wrapped lines hanging, code as it is, a link as its
+  label underlined in the accent (`gx` opens the one under the cursor, or the nearest on the line). A quoted
+  reply sits behind a dim `┃` bar with who wrote it above, dim (`Ada wrote on Thu 27 Nov 18:02`, from the
+  "On … wrote:" line), nested quotes behind the one bar. pandoc turns the HTML into Markdown first, with
+  `config/himalaya/html.lua`: a newsletter's layout tables become plain paragraphs, pictures their alt text,
+  and tracking pixels and hidden preview lines go. A plain-text mail keeps its lines as its writer broke them
+  (signatures, addresses), but joins lines that end in a space (`format=flowed`). The attachments are listed
+  dim at the end, `ga` saves them. A resized reader lays the message out again. Nothing is loaded from the
+  web; `go` opens the original in the browser.
 - **Two config files, merged.** `config/himalaya/config.toml` holds what every Mac shares about each account
   (Gmail's archive, Posteo's sent copy, page size); this Mac's accounts, their addresses and logins and
   which is the default, are in `~/.config/dotfiles/himalaya.toml`, out of the repo. The passwords are in the
@@ -155,6 +163,7 @@ In a list and in the reader (`;?` lists them):
 | `R` | reload the list |
 | `,e` | show / hide the sidebar (and move into it when showing) |
 | `ga` / `go` | save the attachments to `~/Downloads` / open the HTML in the browser (reader) |
+| `gx` | open the link under the cursor, else the nearest on the line (reader; the text shows only its label) |
 | `q` | close the reader, or the list and its tab |
 
 In a write buffer, `:w` sends or saves it to the drafts.
@@ -183,8 +192,8 @@ Config
 | this Mac's accounts | `~/.config/dotfiles/himalaya.toml` (from `config/machine/himalaya.toml`), linked as `~/.himalayarc` | which accounts, the default, addresses, name, and for each either IMAP and SMTP servers and logins (the passwords come from the Keychain, `security find-generic-password -s himalaya-<account> -w`) or the neverest store it reads ([Reading from a store](#reading-from-a-store)) |
 | `pandoc` formula, the HTML filter | `Brewfile`, `config/himalaya/html.lua` | an HTML body as Markdown for the reader: layout tables flattened, pictures as their alt text, hidden text and spacers gone; without pandoc the reader falls back to macOS's `textutil` (text, no links) |
 | `setup_himalaya`, `inbox` | `zsh/functions/himalaya.zsh` | the links; `nvim +Mail` |
-| nvim's mail | `config/nvim/lua/user/himalaya/` | `mail.lua` the lists, reader and writing; `keymaps.lua` the keys; `config.lua` `:Mail` and the colours (`MailHeaderBlock` behind the reader's headers, `MailSubject`, the rest links to the theme's groups) |
-| how messages look | `config/nvim/lua/user/messages/` | shared with Slack ([slack](slack.md#config)): `look.lua` the initials, day lines, current-message bar, status line and winbar focus; `sidebar.lua` and `keymaps.lua` the sidebar and its keys (mail's part is at the end of `mail.lua`: views, mailboxes, counts); `config.lua` their colours, made from the theme's |
+| nvim's mail | `config/nvim/lua/user/himalaya/` | `mail.lua` the lists, reader and writing; `keymaps.lua` the keys; `config.lua` `:Mail` and the colours (`MailSubject` bold, `MailUnread`, the rest links to the theme's groups) |
+| how messages look | `config/nvim/lua/user/messages/` | shared with Slack ([slack](slack.md#config)): `markdown.lua` a mail's Markdown (or plain text) as styled text for the reader, `wrap.lua` lays it out in lines of a width; `look.lua` the initials, day lines, current-message bar, status line and winbar focus; `sidebar.lua` and `keymaps.lua` the sidebar and its keys (mail's part is at the end of `mail.lua`: views, mailboxes, counts); `config.lua` their colours, made from the theme's |
 | this Mac's views | `~/.config/dotfiles/himalaya-views.lua` (from `config/machine/himalaya-views.lua`) | the saved views, one `{ name, account, mailbox, search }` per line, read by nvim's mail each time and added to by `gS`; a view of an account this Mac doesn't have is left out |
 
 To look out for
@@ -260,4 +269,14 @@ Decisions
   next message, then runs the command; a failure reloads the list, which shows what the mailbox really holds,
   and himalaya's error is shown. While several actions are running the list isn't reloaded, so it doesn't jump
   back; the last one to finish reloads it.
+- **The reader lays out its own text, not Markdown in the window**: nvim wraps a line by its full width, the
+  hidden address of a concealed link included, so the Markdown reader broke lines early next to links, and a
+  quote needed `>` on every line. Laid out by `messages/markdown.lua` and `wrap.lua`, as Slack's reader is, the
+  text keeps its indent and a quote's bar on every line and a link's address stays beside the line for `gx`.
+  pandoc writes GitHub's Markdown without raw HTML and `--wrap=none`, so a paragraph is one line and a `<br>`
+  a line ending in `\`. The reader keeps the `markdown.himalaya` filetype for lualine, with markdown's
+  highlighting stopped.
+- **Plain-text mail keeps its lines**: joining them would reflow a paragraph but also run a signature, an
+  address or a hand-made table into one line; mail programs wrap at 72 columns, within the reader's 80. Only
+  `format=flowed`'s soft breaks (a line ending in a space) are joined.
 - **`:w` asks before it sends**: writing is where you save; a send that can't be taken back gets a question.

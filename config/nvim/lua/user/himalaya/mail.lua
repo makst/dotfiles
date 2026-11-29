@@ -4,7 +4,8 @@
 -- account and everything done from it (reading, writing, moving) goes through that account (`-a`). Used by user/himalaya/keymaps (the
 -- keys, which call the M. functions below) and user/himalaya/config (:Mail). Relies on `himalaya` 3 on PATH and
 -- the JSON its commands print; pandoc (with config/himalaya/html.lua) turns an HTML body into
--- Markdown, macOS's textutil into text when pandoc is missing; the rest is plain Lua.
+-- Markdown, macOS's textutil into text when pandoc is missing, and the reader lays it out itself
+-- (user/messages/markdown and user/messages/wrap, as Slack's reader does); the rest is plain Lua.
 --
 -- Nothing is kept between sessions: each list asks himalaya again (R). An action (archive, delete, move, star,
 -- mark) is done in the list and the reader first, which show the next message at once, and then asked of
@@ -29,10 +30,14 @@ local M = {}
 
 local ns = vim.api.nvim_create_namespace('user.himalaya')
 local look = require('user.messages.look')
+local markdown = require('user.messages.markdown')
+local wrap = require('user.messages.wrap')
 
 -- lists[buf] = { account, mailbox, page, query, envelopes, reader, drafts, loading }: a list buffer's state; reader is
 -- its reader, loading true while himalaya is asked (reload), drafts true when the mailbox is the account's drafts (Enter writes a message there instead of reading it)
--- readers[buf] = { list, id, html }: a reader buffer's state, list being the list it was opened from
+-- readers[buf] = { list, id, html, msg, links }: a reader buffer's state, list being the list it was opened from,
+-- msg the message as himalaya read it (laid out again on a resize), links its links as layout put them ({ line,
+-- from, to, url }, for gx)
 -- writes[buf] = { kind, account, mailbox, id, list, thread }: a write buffer's state, kind being compose, reply,
 -- forward or draft (a saved draft written again: id is the draft, thread its In-Reply-To and References)
 local lists, readers, writes = {}, {}, {}
@@ -151,13 +156,6 @@ local function stamp(iso)
   local now = os.time()
   local local_offset = now - os.time(os.date('!*t', now))
   return os.time({ year = y, month = mo, day = d, hour = h, min = mi, sec = s }) + local_offset - offset
-end
-
--- when(iso[, full]): himalaya's date in local time: the time (a list's day lines give the day); full, the day too
-local function when(iso, full)
-  local t = stamp(iso)
-  if not t then return iso or '' end
-  return os.date(full and '%a %Y-%m-%d %H:%M' or '%H:%M', t)
 end
 
 -- address(a): one address as it goes in a header, the name quoted where it holds a , ; " < > or @
@@ -504,32 +502,174 @@ end
 -- the pandoc filter that flattens a mail's layout tables and drops its pictures and hidden text
 local html_filter = vim.fn.fnamemodify(vim.uv.fs_realpath(vim.fn.stdpath('config')) or '', ':h') .. '/himalaya/html.lua'
 
--- html_text(html): an HTML body as Markdown, through pandoc and html_filter (headings, bold, links, lists and
--- quotes kept, layout tables and pictures gone); without pandoc, as plain text through macOS's textutil (which
--- loads nothing from the web: -noload); without either, the tags removed. Nothing is fetched from the web.
+-- html_text(html): an HTML body as text and whether that text is plain: Markdown through pandoc and html_filter
+-- (headings, bold, links, lists and quotes kept, layout tables and pictures gone; GitHub's flavour without raw
+-- HTML, a paragraph on one line, so user/messages/markdown reads it simply); without pandoc, plain text through
+-- macOS's textutil (which loads nothing from the web: -noload); without either, the tags removed. Nothing is
+-- fetched from the web.
 local function html_text(html)
   if vim.fn.executable('pandoc') == 1 then
     local res = vim.system({ 'pandoc', '-f', 'html', '-t', 'gfm-raw_html', '--wrap=none', '-L', html_filter },
       { stdin = html, text = true }):wait()
-    if res.code == 0 then return res.stdout end
+    if res.code == 0 then return res.stdout, false end
   end
   if vim.fn.executable('textutil') == 1 then
     local res = vim.system({ 'textutil', '-convert', 'txt', '-stdin', '-stdout', '-format', 'html', '-noload',
       '-inputencoding', 'UTF-8' }, { stdin = html, text = true }):wait()
-    if res.code == 0 then return res.stdout end
+    if res.code == 0 then return res.stdout, true end
   end
   local text = html:gsub('<[Ss][Tt][Yy][Ll][Ee].-</[Ss][Tt][Yy][Ll][Ee]>', ''):gsub('<[Bb][Rr]%s*/?>', '\n')
       :gsub('</[Pp]>', '\n\n'):gsub('<[^>]+>', ''):gsub('&nbsp;', ' '):gsub('&lt;', '<'):gsub('&gt;', '>')
       :gsub('&amp;', '&')
-  return text
+  return text, true
+end
+
+-- bodies[msg] = { text, plain }: a message's body as html_text gave it (the HTML part, since a mail's plain-text
+-- part is often an afterthought, else the plain text), kept while the message is, so a new layout (a resize)
+-- doesn't run pandoc again
+local bodies = setmetatable({}, { __mode = 'k' })
+local function body_of(msg)
+  if not bodies[msg] then
+    local text, plain
+    if msg.html then text, plain = html_text(msg.html) else text, plain = msg.text or '', true end
+    bodies[msg] = { text = text, plain = plain }
+  end
+  return bodies[msg].text, bodies[msg].plain
+end
+
+-- names(list): the addresses' names (the address where there is none), for the reader's to and cc
+local function names(list)
+  return table.concat(vim.tbl_map(function(a) return (a.name and a.name ~= '') and a.name or a.email end, list or {}),
+    ', ')
+end
+
+-- layout(msg, width): a message read by himalaya (`message read`) laid out for a reader width columns wide, as
+-- Slack's reader lays out a message (user/slack/chat, show): the subject in bold; the sender's name (the
+-- initials go before it: avatar), its address and the day and time, quiet; to and cc quiet under the name; the
+-- body under the name too (3 columns, the initials' width), at most 80 columns of it, laid out here by
+-- user/messages/markdown and user/messages/wrap (window wrap would count a hidden link's address); a quote behind a
+-- quiet bar with who wrote it above, a list's marker hanging, links as their label; then the attachments, which
+-- ga saves. Returns { lines, hls = { { line, from, to, group } }, links = { { line, from, to, url } }, avatar = {
+-- line, name, name_end } } (0-based lines, byte columns). Also M.layout, to try it without a reader.
+local function layout(msg, width)
+  local h = msg.headers or {}
+  local lines, hls, links = {}, {}, {}
+  local function put(text, group, from)
+    table.insert(lines, text)
+    if group then table.insert(hls, { #lines - 1, from or 0, #text, group }) end
+  end
+  local function put_wrapped(wl)
+    for _, l in ipairs(wl) do
+      table.insert(lines, l.text)
+      for _, m in ipairs(l.marks) do table.insert(hls, { #lines - 1, m[1], m[2], m[3] }) end
+      for _, k in ipairs(l.links) do table.insert(links, { #lines - 1, k[1], k[2], k[3] }) end
+    end
+  end
+  local indent = '   '
+  local text_width = math.min(width, #indent + 80)
+  put((h.subject or '') ~= '' and h.subject or '(no subject)', 'MailSubject')
+  local from = h.from and h.from[1]
+  local avatar
+  if from then
+    local name = (from.name and from.name ~= '') and from.name or from.email
+    local line = name .. ((name ~= from.email) and ('  <' .. from.email .. '>') or '')
+    local t = stamp(h.date)
+    line = line .. (t and ('   ' .. look.when(t, true)) or '')
+    put(line, 'MessagesQuiet', #name)
+    avatar = { #lines - 1, name, #name }
+  else
+    put(indent .. look.when(stamp(h.date), true), 'MessagesQuiet')
+  end
+  local quiet = { 'MessagesQuiet' }
+  for _, field in ipairs({ { 'to', h.to }, { 'cc', h.cc } }) do
+    if field[2] and #field[2] > 0 then
+      put_wrapped(wrap.lines({ { text = field[1] .. ' ' .. names(field[2]), hls = quiet } }, text_width,
+        { { text = indent } }, { { text = indent .. '   ' } }))
+    end
+  end
+  put('')
+
+  local text, plain = body_of(msg)
+  local bar = { text = '┃ ', hls = { 'MessagesQuoteBar' } }
+  for _, block in ipairs(markdown.blocks(text, plain)) do
+    local lead = { { text = indent } }
+    if block.quote then table.insert(lead, bar) end
+    if block.kind == 'blank' then
+      if block.quote then put_wrapped(wrap.lines({}, text_width, lead)) else put('') end
+    elseif block.kind == 'code' then
+      -- as it is, never wrapped: in the prefix, which keeps its spaces
+      table.insert(lead, { text = block.text, hls = { 'MessagesCode' } })
+      put_wrapped(wrap.lines({}, math.huge, lead))
+    elseif block.kind == 'rule' then
+      local w = 0
+      for _, p in ipairs(lead) do w = w + wrap.width(p.text) end
+      table.insert(lead, { text = string.rep('─', math.max(text_width - w, 3)), hls = quiet })
+      put_wrapped(wrap.lines({}, math.huge, lead))
+    elseif block.kind == 'head' then
+      put_wrapped(wrap.lines({ { text = block.text, hls = quiet } }, text_width, lead))
+    else
+      -- a line's own indent (a nested list) goes in the prefix, since wrap drops spaces at a line's start
+      local pad, rest = block.text:match('^(%s*)(.*)$')
+      local first, hang = vim.list_extend({}, lead), vim.list_extend({}, lead)
+      table.insert(first, { text = pad })
+      table.insert(hang, { text = pad .. string.rep(' ', markdown.hang(rest)) })
+      put_wrapped(wrap.lines(markdown.spans(rest, block.hls, plain), text_width, first, hang))
+    end
+  end
+
+  local files = vim.tbl_filter(function(p) return p.role == 'attachment' end, msg.parts or {})
+  if #files > 0 then
+    put('')
+    put(indent .. 'Attachments (ga saves them)', 'MessagesQuiet')
+    for _, p in ipairs(files) do
+      local name = indent .. '📎 ' .. (p.filename or '(no name)')
+      put(name .. string.format('  %s  %d KB', p.mime or '', math.ceil((p.size or 0) / 1024)), 'MessagesQuiet', #name)
+    end
+  end
+  return { lines = lines, hls = hls, links = links, avatar = avatar }
+end
+M.layout = layout
+
+-- draw(reader[, keep]): the reader's message (readers[reader].msg) laid out for its window's width, the lines
+-- and highlights replacing what it showed, its links kept for gx (M.link); keep: the cursor stays where it was
+-- (a resize), else it goes to the top
+local function draw(reader, keep)
+  local r = readers[reader]
+  local win = vim.fn.win_findbuf(reader)[1]
+  if not (r and win) then return end
+  local state = lists[r.list]
+  local out = layout(r.msg, vim.api.nvim_win_get_width(win) - 2)
+  r.links = out.links
+  local cursor = keep and vim.api.nvim_win_get_cursor(win)
+  -- a reader shown before is readonly: writing the next message into it would warn (W10)
+  vim.bo[reader].readonly, vim.bo[reader].modifiable = false, true
+  vim.api.nvim_buf_set_lines(reader, 0, -1, false, out.lines)
+  -- the filetype for lualine (before nomodifiable: an ftplugin may set options that count as changes); the
+  -- highlighting is layout's, so markdown's is stopped
+  if vim.bo[reader].filetype ~= 'markdown.himalaya' then vim.bo[reader].filetype = 'markdown.himalaya' end
+  pcall(vim.treesitter.stop, reader)
+  vim.bo[reader].syntax = 'OFF'
+  vim.bo[reader].modifiable, vim.bo[reader].modified, vim.bo[reader].readonly = false, false, true
+  vim.api.nvim_buf_clear_namespace(reader, ns, 0, -1)
+  for _, m in ipairs(out.hls) do
+    vim.api.nvim_buf_set_extmark(reader, ns, m[1], m[2], { end_col = m[3], hl_group = m[4], strict = false })
+  end
+  if out.avatar then look.avatar(reader, ns, out.avatar[1], 0, out.avatar[2], out.avatar[3]) end
+  vim.wo[win].wrap, vim.wo[win].linebreak, vim.wo[win].breakindent = true, true, true
+  vim.wo[win].conceallevel = 0
+  vim.api.nvim_win_set_cursor(win, cursor and { math.min(cursor[1], #out.lines), cursor[2] } or { 1, 0 })
+  if not state then return end
+  local index = 0
+  for i, e in ipairs(state.envelopes) do if e.id == r.id then index = i end end
+  look.window(win, 'reader', { key = 'mail:' .. state.account,
+    title = function() return state.account .. ': ' .. state.mailbox end, busy = function() return state.loading end,
+    span = function() return 1, vim.api.nvim_buf_line_count(reader) end })
+  vim.wo[win].winbar = ' ' .. (state.account .. ' · ' .. state.mailbox):gsub('%%', '%%%%') .. '%=' ..
+      (index > 0 and index or '?') .. ' of ' .. #state.envelopes .. ' '
 end
 
 -- read([env, list]): the message on the cursor's line (or env of list) in the reader below the list, marked as
--- read. The reader shows its headers as a block (the subject, the sender with an avatar, the date, to whom),
--- its body and its attachments, as Markdown with the markup hidden (bold,
--- links as their text: gx opens the one under the cursor): the HTML part when there is one, since a mail's
--- plain-text part is often an afterthought, else the plain text. In the drafts, the message opens for writing
--- instead (edit).
+-- read, laid out by layout. In the drafts, the message opens for writing instead (edit).
 function M.read(env, list)
   if not list then
     local ctx = context()
@@ -540,24 +680,6 @@ function M.read(env, list)
   if state.drafts then return M.edit(list, env) end
   run(state.account, { 'message', 'read', '-m', box(state.account, state.mailbox), '--seen', env.id }, function(msg)
     if not vim.api.nvim_buf_is_valid(list) then return end
-    local h = msg.headers or {}
-    local from = addresses(h.from)
-    local lines = { (h.subject or '') ~= '' and h.subject or '(no subject)', from, 'Date: ' .. when(h.date, true),
-      'To: ' .. addresses(h.to) }
-    if h.cc and #h.cc > 0 then table.insert(lines, 'Cc: ' .. addresses(h.cc)) end
-    table.insert(lines, '')
-    local head_lines = #lines
-    local body = (msg.html and html_text(msg.html)) or msg.text or ''
-    vim.list_extend(lines, vim.split((body:gsub('\r\n', '\n'):gsub('\n+$', '')), '\n', { plain = true }))
-    local files = vim.tbl_filter(function(p) return p.role == 'attachment' end, msg.parts or {})
-    if #files > 0 then
-      vim.list_extend(lines, { '', '-- ', 'Attachments (ga saves them):' })
-      for _, p in ipairs(files) do
-        table.insert(lines, string.format('[%s] %s  %s  %d KB', p.id, p.filename or '(no name)', p.mime or '',
-          math.ceil((p.size or 0) / 1024)))
-      end
-    end
-
     local reader = state.reader
     if not (reader and vim.api.nvim_buf_is_valid(reader)) then
       reader = vim.api.nvim_create_buf(false, true)
@@ -566,50 +688,18 @@ function M.read(env, list)
       vim.api.nvim_create_autocmd('BufWipeout', { buffer = reader, callback = function() readers[reader] = nil end })
       require('user.himalaya.keymaps').read_keys(reader)
     end
-    readers[reader] = { list = list, id = env.id, html = msg.html }
+    readers[reader] = { list = list, id = env.id, html = msg.html, msg = msg }
     pcall(vim.api.nvim_buf_set_name, reader, 'mail://' .. state.account .. '/' .. state.mailbox .. '/' .. env.id)
-    -- a reader shown before is readonly: writing the next message into it would warn (W10)
-    vim.bo[reader].readonly, vim.bo[reader].modifiable = false, true
-    vim.api.nvim_buf_set_lines(reader, 0, -1, false, lines)
-    -- before nomodifiable: an ftplugin may set options that count as changes
-    vim.bo[reader].filetype = 'markdown.himalaya'
-    vim.bo[reader].modifiable, vim.bo[reader].modified = false, false
-    vim.bo[reader].readonly = true
-    vim.api.nvim_buf_clear_namespace(reader, ns, 0, -1)
-    -- the headers' block: the subject in bold, the sender after its avatar, the other headers named
-    for i = 1, head_lines - 1 do
-      vim.api.nvim_buf_set_extmark(reader, ns, i - 1, 0, { line_hl_group = 'MailHeaderBlock' })
-      local name = i > 2 and lines[i]:match('^[%w-]+:')
-      if name then vim.api.nvim_buf_set_extmark(reader, ns, i - 1, 0, { end_col = #name, hl_group = 'MailHeader' }) end
-    end
-    vim.api.nvim_buf_set_extmark(reader, ns, 0, 0, { end_col = #lines[1], hl_group = 'MailSubject' })
-    if from ~= '' then
-      look.avatar(reader, ns, 1, 0, h.from[1].name or h.from[1].email, (from:find(' <', 1, true) or #from + 1) - 1)
-    end
-
-    local win = vim.fn.win_findbuf(reader)[1]
-    if not win then
+    if not vim.fn.win_findbuf(reader)[1] then
       local list_win = vim.fn.win_findbuf(list)[1]
       if list_win then vim.api.nvim_set_current_win(list_win) end
       vim.cmd('belowright split')
-      win = vim.api.nvim_get_current_win()
+      local win = vim.api.nvim_get_current_win()
       vim.api.nvim_win_set_buf(win, reader)
       vim.api.nvim_win_set_height(win, math.floor(vim.o.lines * 0.6))
       if list_win then vim.api.nvim_set_current_win(list_win) end
     end
-    vim.wo[win].wrap, vim.wo[win].linebreak = true, true
-    vim.wo[win].conceallevel, vim.wo[win].concealcursor = 2, 'nc'
-    -- pandoc writes punctuation that would be markup as \*, \[: shown without the backslash, still not markup
-    if not vim.w[win].mail_escapes then
-      vim.w[win].mail_escapes = vim.fn.matchadd('Conceal', [=[\\\ze[[:punct:]]]=], 10, -1, { window = win, conceal = '' })
-    end
-    vim.api.nvim_win_set_cursor(win, { 1, 0 })
-    local index = 0
-    for i, e in ipairs(state.envelopes) do if e.id == env.id then index = i end end
-    look.window(win, 'reader', { key = 'mail:' .. state.account,
-      title = function() return state.account .. ': ' .. state.mailbox end, busy = function() return state.loading end,
-      span = function() return 1, vim.api.nvim_buf_line_count(reader) end })
-    vim.wo[win].winbar = ' message ' .. (index > 0 and index or '?') .. ' of ' .. #state.envelopes
+    draw(reader)
     look.paint(list)
     -- read on the server now: show it so in the list without asking again
     if not has_flag(env, 'seen') then
@@ -619,6 +709,23 @@ function M.read(env, list)
       sync.later(state.account)
     end
   end)
+end
+
+-- link(): gx in the reader: opens the link under the cursor, else the nearest one on its line (the text shows
+-- only a link's label, the address is kept in readers[buf].links); off any link, the address under the cursor
+function M.link()
+  local buf = vim.api.nvim_get_current_buf()
+  local pos = vim.api.nvim_win_get_cursor(0)
+  local best, dist
+  for _, k in ipairs((readers[buf] or {}).links or {}) do
+    if k[1] == pos[1] - 1 then
+      local d = (pos[2] < k[2] and k[2] - pos[2]) or (pos[2] >= k[3] and pos[2] - k[3] + 1) or 0
+      if not dist or d < dist then best, dist = k, d end
+    end
+  end
+  if best then return vim.ui.open(best[4]) end
+  local word = vim.fn.expand('<cfile>')
+  if word:match('^%a[%w+.-]*:') then vim.ui.open(word) end
 end
 
 -- step(delta): in a reader, the next (1) or previous (-1) message of its list
@@ -911,7 +1018,7 @@ function M.edit(list, env)
       for _, file in ipairs(#files > 0 and files or { '' }) do table.insert(lines, 'Attach: ' .. file) end
       table.insert(lines, '')
       local start = #lines + 1
-      local body = (msg.html and html_text(msg.html)) or msg.text or ''
+      local body = msg.html and (html_text(msg.html)) or msg.text or ''
       vim.list_extend(lines, vim.split((body:gsub('\r\n', '\n'):gsub('\n+$', '')), '\n', { plain = true }))
       open_write(lines, { kind = 'draft', account = account, mailbox = mailbox, id = env.id, list = list,
         thread = { reply = h.inReplyTo or {}, refs = h.references or {} } }, 'belowright split', { math.min(start, #lines), 0 })
@@ -1393,5 +1500,14 @@ function sync.start()
     for account in pairs(open) do sync.now(account) end
   end))
 end
+
+-- a reader that changed width lays its message out again for it, the cursor where it was
+vim.api.nvim_create_autocmd('WinResized', { group = vim.api.nvim_create_augroup('user.himalaya.resize', { clear = true }),
+  callback = function()
+    for _, win in ipairs(vim.v.event.windows or {}) do
+      local buf = vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_buf(win)
+      if buf and readers[buf] and readers[buf].msg then draw(buf, true) end
+    end
+  end })
 
 return M
