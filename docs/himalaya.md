@@ -198,6 +198,11 @@ To look out for
 - A list doesn't update by itself: `R` asks again. The sidebar's counts are asked when it opens, on `R` in it
   and after a list reloads, at most once a minute per account. On a store account the list reloads after each
   sync that changed something (a minute at most after mail arrives) and the counts with it.
+- On a store, search reads the index a sync builds, under a time limit: right after the first sync of a big
+  account, `g/` and the views can miss older messages until a few more syncs (or `neverest sync --index-only -a
+  posteo`) have finished it.
+- Two nvims, or a sync by hand while nvim syncs, take turns on the store: the one that finds it held (neverest
+  exit 4, "busy") waits a minute and tries again, without a message.
 - Posteo: if `e` says the mailbox `Archive` doesn't exist, make it (step 6 of "Once per Mac"). If Sent,
   Drafts or Trash isn't found, `himalaya -a posteo mailbox list` shows the names to set as `mailbox.alias.*`.
 - Moving a message to another account isn't possible: `M` lists the same account's mailboxes only.

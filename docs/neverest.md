@@ -13,9 +13,12 @@ What it is
   each action took 0.3 to 8 seconds, so every key in nvim's mail waited. From the store a list takes about 5
   milliseconds and a message 8. The sync is one connection, about a second when little changed, and runs
   beside the work instead of in front of it.
-- **Writes are queued.** On a synced account, `flag add`, `message move` and `message send` change the store
-  at once and answer `queued`; the next sync carries them to the server (a sent message is delivered then, and
-  its copy lands in Sent). `himalaya pimdir queue list` shows what is waiting.
+- **Writes are queued.** On a synced account, `flag add`, `message move` and `message send` answer `queued`;
+  the next sync carries them to the server. A flag or a move shows in the store at once (the moved message is
+  in its new mailbox, with an id, the flag is set), so lists are right before any sync. A created message, one
+  sent or saved to the drafts, has no id and is in no list until a sync: that sync delivers it and files its
+  copy in Sent. nvim runs that sync as soon as you send, and says `Queued, sent with the next sync` when it
+  couldn't (offline). `himalaya pimdir queue list` shows what is waiting.
 - **nvim's mail runs the sync.** While a list of a synced account is open, nvim runs `neverest sync` every
   minute and about a second after each action, and reloads the lists when it brought something in
   ([himalaya](himalaya.md#reading-from-a-store)). Nothing runs while mail is closed, so there is no daemon.
@@ -49,6 +52,7 @@ Commands
 | `neverest init -a <account>` | prepare the account's store, once |
 | `neverest sync -a <account>` | bring the store and the server level; prints `Account posteo synchronized: N hunks` or `is already in sync`; `--dry-run` changes nothing, `--json` is for scripts |
 | `neverest conflict` | list the divergences a sync couldn't merge away |
+| `neverest sync --index-only -a <account>` | build the search index (himalaya's `envelope search`, nvim's `g/` and the views read it); a sync builds it under a time limit, so a big store's first index takes several runs |
 | `himalaya pimdir queue list --json` | what is queued for the next sync, what is parked and what the server refused |
 
 Config
@@ -64,6 +68,11 @@ Config
 
 To look out for
 ---
+- `neverest sync` exits 0 when everything is reconciled, 3 when it is but something is left waiting (a parked
+  conflict, a send or a queue row it won't retry: `neverest conflict list`, `himalaya pimdir queue list`), and
+  4 when it couldn't do it all: the server can't be reached, or another run holds the store (a sync by hand, a
+  second nvim). nvim treats 0 and 3 as done (3 with one warning), stays quiet about a busy store and tries
+  again a minute later, and warns once when offline.
 - `unknown field …`: neverest refuses a file with one key it doesn't know, a `store.root` outside an account
   included. `neverest account list` shows the error.
 - A sync of an account that was never initialised is refused: `neverest init -a <account>`.
