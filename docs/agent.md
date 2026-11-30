@@ -144,6 +144,13 @@ say yet, at most 5 per review, and usually none.
 Try it on any transcript without saving anything: `~/.claude/hooks/review.sh --dry <transcript.jsonl> [dir]`
 prints the reviewer's answer and the lessons. `agent_lessons | cat` lists the waiting ones.
 
+Sessions from before the hook, or that ended without it, get the same review with `agent_lessons backfill [n]`
+in the project: the n (default 10) newest of its Claude Code sessions, its worktrees' too, that were never
+reviewed, one after another in the foreground (one Sonnet call each, about a minute), then `:Lessons` with
+what they proposed. Run it again for the next n; a reviewed session is never reviewed twice. Run it in your own
+shell: inside Claude Code's sandbox the reviewer can't start. Codex's sessions aren't backfilled: its
+transcripts aren't kept per project.
+
 Once per project
 ---
 Tell `agent_land` and [the check gate](#the-check-gate) which checks to run, in the project's main
@@ -477,6 +484,7 @@ Commands
 | `agent_done [--force] [name]` | list the agents, or finish one ([Finishing an agent](#finishing-an-agent)) |
 | `agent_resume [name \| id]` | pick or resume an agent's conversation ([Going back to an agent](#going-back-to-an-agent)) |
 | `agent_lessons` | the lessons proposed at the end of earlier sessions, in nvim's `:Lessons`, to add, reword or drop ([Lessons from a session](#lessons-from-a-session)) |
+| `agent_lessons backfill [n]` | reviews the project's n (default 10) newest sessions that were never reviewed, then shows their lessons ([Lessons from a session](#lessons-from-a-session)) |
 
 Config
 ---
@@ -502,7 +510,7 @@ Config
   | `notify.sh [tool name]` | the agent asks for permission or a question: a macOS notification titled with the tool's name (default Claude Code) unless you're looking at the agent's tmux window; clicking it jumps there ([Noticing an agent that waits](#noticing-an-agent-that-waits)); does nothing outside tmux or off macOS |
   | `answer.sh` | on Stop: for a child started by `agent_ask` (it has `AGENT_ASK_DIR`), writes the turn's last message, the hook's `last_assistant_message`, to the child's state directory for `agent_ask` to print (each file written whole and moved into place); does nothing in any other session or for a state directory that is a symlink or outside `~/.local/state/agent-ask`. `bell.sh` and `tmux-state.sh` are quiet at Stop for such a child, so a child that has only answered doesn't ring the bell or turn green: nobody is waiting for it but the agent that asked |
   | `gate.sh start\|stop` | the [check gate](#the-check-gate): `start` when a prompt comes in notes the tree's fingerprint; `stop` at Stop runs `agent.check` if the turn changed the tree and that state isn't checked yet, and blocks the turn's end on a failure (`{"decision":"block"}`, at most 3 times in a row). State per session in `~/.local/state/agent-gate/<session>` |
-  | `review.sh` | at SessionEnd and PreCompact: the [lesson review](#lessons-from-a-session), detached; `review.sh notice` at SessionStart says how many lessons wait; `json`, `take`, `drop`, `undo` serve nvim's `:Lessons` (`config/nvim/lua/user/lessons/`), `list` serves `agent_lessons \| cat`. State in `~/.local/state/agent/lessons`: `pending/` (waiting), `done.jsonl` (every take, drop and undo, kept), `reviewed/<session>` (lines reviewed), `log` |
+  | `review.sh` | at SessionEnd and PreCompact: the [lesson review](#lessons-from-a-session), detached; `review.sh notice` at SessionStart says how many lessons wait; `json`, `take`, `drop`, `undo` serve nvim's `:Lessons` (`config/nvim/lua/user/lessons/`), `list` serves `agent_lessons \| cat`, `backfill` serves `agent_lessons backfill`. State in `~/.local/state/agent/lessons`: `pending/` (waiting), `done.jsonl` (every take, drop and undo, kept), `reviewed/<session>` (lines reviewed), `log` |
   | `tmux-state.sh <state>` | records the agent's state (working, waiting, done) in its tmux pane for the marks in [Noticing an agent that waits](#noticing-an-agent-that-waits); for Claude Code it also watches the screen to see whether you approved a permission prompt (other tools stay waiting until their next hook) |
 - **`config/agent/skills/`**: the skills every tool gets, one folder with a `SKILL.md` each. `link_agent_skills
   <dir>` links them into a tool's skills directory (`setup_claude` and the `claude` wrapper do it for

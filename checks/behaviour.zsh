@@ -897,7 +897,8 @@ run_agent_gate() {
 # again reviews nothing new; take adds the text to its target and refuses a target in a missing directory; drop
 # sets one aside; undo takes a take back, unless the file changed since; a reworded take adds the new text; an
 # agent_ask child isn't reviewed; a session in a worktree is given the memory folder of the
-# repository's main checkout, the one Claude Code keeps for all its worktrees
+# repository's main checkout, the one Claude Code keeps for all its worktrees; backfill reviews the project's
+# unreviewed sessions, its worktrees' too, newest first, up to n of them
 run_agent_review() {
   local t=$tmp/review hook=$PWD/config/agent/hooks/review.sh got i
   local s=$t/state/agent/lessons
@@ -957,6 +958,20 @@ jq -n --arg t '$t'/r/AGENTS.md '\''{result: ([{kind: "agents", target: $t, actio
   transcript $t/tx/wt.jsonl 6; cwd=$t/r/wt session_end wt HOME=$t
   grep -qF "=== $memory/MEMORY.md" $t/prompt ||
     print "review.sh: a session in a worktree wasn't given the main checkout's memory folder $memory"
+  # backfill: the project's sessions and its worktrees', newest first; a short one isn't counted, one reviewed
+  # before is left alone, and n stops it
+  mkdir -p ${memory:h}--claude-worktrees-wt
+  transcript ${memory:h}/old.jsonl 6; transcript ${memory:h}--claude-worktrees-wt/mid.jsonl 6
+  transcript ${memory:h}/new.jsonl 2; cp $t/tx/long.jsonl ${memory:h}/long.jsonl
+  touch -t 202601010000 ${memory:h}/old.jsonl; touch -t 202601020000 ${memory:h}--claude-worktrees-wt/mid.jsonl
+  print 99 > $s/reviewed/long
+  backfill() { env XDG_STATE_HOME=$t/state PATH=$t/bin:$minimal_path HOME=$t $hook backfill $t/r/wt $1 }
+  got=$(backfill 1)
+  [[ -e $s/reviewed/mid && ! -e $s/reviewed/old && ! -e $s/reviewed/new && $(<$s/reviewed/long) == 99 &&
+    $got == *'1 session(s) reviewed'* ]] || print "review.sh: backfill 1 printed '$got', reviewed: $(ls $s/reviewed)"
+  got=$(backfill 5)
+  [[ -e $s/reviewed/old && ! -e $s/reviewed/new && $got == *'1 session(s) reviewed'* ]] ||
+    print "review.sh: backfill 5 printed '$got', reviewed: $(ls $s/reviewed)"
 }
 
 # each early run's problems, as a check: the promise is the label below
@@ -970,7 +985,7 @@ check_agent_state() { early_result agent_state "hook, list, next-agent"; }
 check_agent_ask() { early_result agent_ask "ask, follow-up, refusals, exits, limit, close"; }
 check_agent_answer_hook() { early_result agent_answer "2 turns, 2 refusals"; }
 check_agent_gate_hook() { early_result agent_gate "7 cases"; }
-check_agent_review_hook() { early_result agent_review_hook "10 cases"; }
+check_agent_review_hook() { early_result agent_review_hook "11 cases"; }
 
 agent_helpers
 early agent_done run_agent_done

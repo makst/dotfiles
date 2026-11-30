@@ -14,6 +14,10 @@
 #                                  what take wrote comes out of its files, when they haven't changed since (a file
 #                                  take made is removed: its text is the lesson's, waiting again)
 #        review.sh --dry <transcript> [cwd]   prints what a review of that transcript proposes; saves nothing
+#        review.sh backfill [<dir>] [<n>]
+#                                  reviews the n (default 10) newest Claude Code sessions of the project at dir
+#                                  (default .) and its worktrees that were never reviewed, in the foreground, one
+#                                  after another: for sessions from before the hook, or ended without it
 # The lesson review (docs/agent.md, "Lessons from a session"). Before a session's context is lost (/clear, exit,
 # compaction) a second model, Claude Sonnet without tools or hooks (`claude -p --safe-mode --tools ""`), reads
 # the part of the transcript not reviewed yet and proposes what is worth keeping: a check or hook first, then a
@@ -166,6 +170,32 @@ case $mode in
       >> $state/pending/$name
     jq -nc --arg k $2 --arg d "$(date '+%Y-%m-%d %H:%M')" '{key: $k, outcome: "undone", decided: $d}' \
       >> $state/done.jsonl
+    exit 0 ;;
+  backfill)
+    # Claude Code's sessions of the project, also those in its worktrees (one folder each), newest first; each
+    # goes through this hook as its SessionEnd would, in the foreground, until n of them have been reviewed. A
+    # session too short to review leaves no reviewed/ file and is looked at again next time, which is cheap
+    dir=${2:-$PWD} max=${3:-10}
+    [[ -d $dir && $max == [0-9]## ]] || { print -u2 "usage: review.sh backfill [<dir>] [<n>]"; exit 1 }
+    (( $+commands[claude] )) || { print -u2 "review.sh: no claude on PATH"; exit 1 }
+    root=${"$(git -C $dir rev-parse --path-format=absolute --git-common-dir 2> /dev/null)":h}
+    [[ $root == /* ]] || root=${dir:A}
+    name=${root//[^A-Za-z0-9]/-}
+    mkdir -p $state/reviewed
+    typeset -i count=0
+    for t in ~/.claude/projects/(${name}|${name}--claude-worktrees-*)/*.jsonl(N.om); do
+      (( count < max )) || break
+      s=${t:t:r}
+      [[ -e $state/reviewed/$s ]] && continue
+      logged=$(size $state/log)
+      jq -nc --arg s $s --arg t $t --arg c $root '{session_id: $s, transcript_path: $t, cwd: $c}' |
+        AGENT_REVIEW_FOREGROUND=1 $0
+      [[ -e $state/reviewed/$s ]] && count+=1
+      # what the review logged: the session, then its lessons or why there are none
+      (( logged < 0 )) && logged=0
+      [[ -f $state/log ]] && tail -c +$(( logged + 1 )) $state/log
+    done
+    print "$count session(s) reviewed; agent_lessons shows what they proposed"
     exit 0 ;;
   start|--dry) ;;
   *) print -u2 "review.sh: unknown mode $mode"; exit 1 ;;

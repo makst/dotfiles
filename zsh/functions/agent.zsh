@@ -288,9 +288,14 @@ function agent_resume() {
 # config/nvim/lua/user/lessons): the list on the left, the lesson under the cursor on the right; a adds it to
 # its file, cc rewords it first, dd drops it, u takes the last one back. Taken and dropped lessons stay in
 # review.sh's done.jsonl. Piped, it prints the list instead.
+# agent_lessons backfill [n]: reviews the n (default 10) newest sessions of this project that were never
+# reviewed (from before the hook, or ended without it), one after another, and then shows their lessons.
 function agent_lessons() {
   local review=$real_script_dir/config/agent/hooks/review.sh
-  if [[ ! -t 1 ]]; then
+  if [[ $1 == backfill ]]; then
+    $review backfill $PWD ${2:-10} || return
+    [[ -t 1 ]] || return 0
+  elif [[ ! -t 1 ]]; then
     $review list | cut -f2-
     return
   fi
