@@ -194,7 +194,7 @@ Config
 |---|---|---|
 | `slackcli` formula | `Brewfile`, from the `shaharia-lab/tap` tap | the CLI, a native arm64 binary |
 | this Mac's views | `~/.config/dotfiles/slack-views.lua` (from `config/machine/slack-views.lua`) | the views, one `{ name, workspace, source }` per line, read by nvim's Slack each time and added to by `gS`; until it's there, nvim reads the repo's starting set |
-| `;#`'s conversations | the messages cache, `~/.cache/nvim/messages/slack/<workspace>/` | written by `chat.lua` through `user/messages/cache.lua`, directories mode 700, files 600, one file per key: `conversations` (what `;#` lists, kept a day), `list:<kind>:<key>` (each list's last answer, first page), `names` (who the user ids are), `summary` (the sidebar's counts) and `thread:<channel>:<ts>` (each thread read, with the reply count and newest reply the list knew); and a folder per thread whose files `gf` downloaded, `files/files_<channel>_<ts>-<hash>/` (mail's attachments go in `~/.cache/nvim/messages/mail/<account>/files/`); `:Messages clear-cache slack` empties it, and so does deleting the directory |
+| `;#`'s conversations | the messages cache, `~/.cache/nvim/messages/slack/<workspace>/` | written by `chat.lua` through `user/messages/cache.lua`, directories mode 700, files 600, one file per key: `conversations` (what `;#` lists, kept a day), `list:<kind>:<key>` (each list's last answer, first page), `names` (who the user ids are, and who each DM is with: a person no answer named, as Later's carries no users, is asked of Slack once with `users info`, a DM's person with `conversations members list`), `summary` (the sidebar's counts) and `thread:<channel>:<ts>` (each thread read, with the reply count and newest reply the list knew); and a folder per thread whose files `gf` downloaded, `files/files_<channel>_<ts>-<hash>/` (mail's attachments go in `~/.cache/nvim/messages/mail/<account>/files/`); `:Messages clear-cache slack` empties it, and so does deleting the directory |
 | prefetch | `config/nvim/lua/user/slack/config.lua`, `vim.g.slack_prefetch` | `true` (the default) asks Slack for this Mac's views in the background five seconds after nvim starts or opens its first list (with `slackcli` installed and a workspace logged in), in the nvims that [To look out for](#to-look-out-for) lists; `false` only asks when a list is opened |
 | the logins | the macOS Keychain (service `slackcli`) with `--secret-backend keychain`, else `~/.config/slackcli/workspaces.json` | each workspace's session and which is the default, written by `slackcli auth`; not in the repo, and nothing to link |
 | `slack` | `zsh/functions/slack.zsh` | `nvim +Slack` |
@@ -204,6 +204,10 @@ Config
 
 To look out for
 ---
+- **Names come a little after the list** the first time a list shows people no answer named yet (Later's): each
+  is asked of Slack once, one after another (about a second each), and kept in the cache, so the list shows
+  ids (`U0…`, `#D…`) for a few seconds, then names, and names at once from then on. A person Slack refuses to
+  show stays an id until nvim starts again.
 - **`gf`'s files stay on disk**, in `~/.cache/nvim/messages/slack/<workspace>/files/` (private to you: mode
   700), so a second `gf` opens at once and only fetches files posted since; `:Messages clear-cache slack`
   removes them. Files Slack only links to (Google Drive and the like) and deleted ones aren't downloaded. Images

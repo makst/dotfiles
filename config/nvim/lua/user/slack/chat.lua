@@ -42,6 +42,10 @@ local lists, readers, writes = {}, {}, {}
 -- answer changed one, names_loaded[ws] once the cached ones are in
 local names = {}
 local names_dirty, names_loaded = {}, {}
+-- lookup(ws, rows, on_found): the names a list's rows still show as ids, asked of Slack (defined below whoami);
+-- handle[ws]: your own handle there (whoami), left out of a group DM's people
+local lookup
+local handle = {}
 
 -- row_id(row): a message's identity, "channel/ts": a reload makes new row tables, so rows are told apart by this
 local function row_id(row) return row.channel .. '/' .. row.ts end
@@ -97,6 +101,19 @@ local function count(n, one, many) return n .. ' ' .. (n == 1 and one or many or
 
 local function who(ws, id, fallback)
   return (names[ws or ''] or {})[id] or fallback or id or ''
+end
+
+-- conv(ws, row): where a row's message is, as a list shows it: a DM by its person (lookup), a group DM by its
+-- people but you (Slack names it mpdm-a--b--c-1: @a, b, c), else the name the answer gave
+local function conv(ws, row)
+  local named = (names[ws or ''] or {})[row.channel]
+  if named then return named end
+  local group = (row.cname or ''):match('^#?mpdm%-(.+)%-%d+$')
+  if group then
+    local people = vim.tbl_filter(function(h) return h ~= handle[ws or ''] end, vim.split(group, '--', { plain = true }))
+    return '@' .. table.concat(people, ', ')
+  end
+  return row.cname or row.channel
 end
 
 -- fit(text, width): text on one line, cut with … or padded with spaces to width columns (emoji take two)
@@ -308,7 +325,7 @@ local function render(buf)
     local has_files = type(row.files) == 'table' and #row.files > 0
     local head, c0 = look.head(when(row.ts), dated and date or nil, not dated and (has_files and '  @' or '   ') or nil)
     local c1 = #head
-    if wide then head = head .. fit(row.cname, 16) .. '  ' end
+    if wide then head = head .. fit(conv(state.ws, row), 16) .. '  ' end
     local c2 = #head
     local name = who(state.ws, row.user, row.username)
     head = head .. fit(look.short(name), 16)
@@ -624,6 +641,7 @@ function M.reload(buf, on_done, quiet)
       end
     end
     look.paint(buf)
+    lookup(state.ws, rows, function() if vim.api.nvim_buf_is_valid(buf) then render(buf) end end)
     if on_done then on_done() end
     if state.again then
       state.again = nil
@@ -1088,9 +1106,79 @@ local function whoami(ws, on_done)
   if me[ws or ''] then return on_done(me[ws or '']) end
   run(ws, { 'auth', 'whoami' }, function(data)
     if not data.user_id then return vim.notify('slackcli auth whoami gave no user', vim.log.levels.ERROR) end
-    me[ws or ''] = data.user_id
+    me[ws or ''], handle[ws or ''] = data.user_id, data.user
     on_done(data.user_id)
   end, { quiet = true })
+end
+
+-- lookup(ws, rows, on_found): the people a list can't name yet, asked of Slack one at a time and kept with the
+-- other names (names, the cache's names key), so each is asked once: a sender or a mention (<@U…>) never seen in
+-- an answer's users (Later's answer carries none), as `users info`; a DM shown by its id (#D…), as the person in
+-- it who isn't you (`conversations members list`), kept under the DM's id as @name. Ids Slack refused stay ids
+-- until nvim starts again. on_found() once any was found, to draw the list again.
+local asked = {}
+lookup = function(ws, rows, on_found)
+  load_names(ws)
+  names[ws], asked[ws] = names[ws] or {}, asked[ws] or {}
+  local known, todo = names[ws], {}
+  local function want(id, kind)
+    if id and not known[id] and not asked[ws][id] then
+      asked[ws][id] = true
+      table.insert(todo, { id = id, kind = kind })
+    end
+  end
+  local groups = false
+  for _, row in ipairs(rows) do
+    groups = groups or (row.cname or ''):match('^#?mpdm%-') ~= nil
+    if type(row.user) == 'string' and row.user:match('^[UW]') then want(row.user, 'user') end
+    for id in tostring(row.text or ''):gmatch('<@([UW][%w]+)') do want(id, 'user') end
+    if row.channel:match('^D') and channel_name(ws, row.channel) == row.channel then want(row.channel, 'dm') end
+  end
+  -- your handle, to leave you out of group DMs' names
+  if groups and not handle[ws] then whoami(ws, on_found) end
+  if #todo == 0 then return end
+  local found = false
+  local function step(i)
+    local item = todo[i]
+    if not item then
+      save_names(ws)
+      if found then on_found() end
+      return
+    end
+    local function next_one() step(i + 1) end
+    if item.kind == 'user' then
+      run(ws, { 'users', 'info', item.id, '--fields', 'id,name,real_name' }, function(u)
+        local name = (u.real_name and u.real_name ~= '') and u.real_name or u.name
+        if name then known[item.id], names_dirty[ws], found = name, true, true end
+        next_one()
+      end, { quiet = true, on_fail = next_one })
+    else
+      whoami(ws, function(mine)
+        run(ws, { 'conversations', 'members', 'list', item.id }, function(data)
+          -- your DM with yourself has only you in it
+          if #(data.members or {}) == 1 and data.members[1] == mine then
+            known[item.id], names_dirty[ws], found = '@you', true, true
+          end
+          for _, uid in ipairs(data.members or {}) do
+            if uid ~= mine then
+              -- the person's name, asked first when it isn't known
+              local function keep() if known[uid] then known[item.id], names_dirty[ws], found = '@' .. known[uid], true, true end end
+              if known[uid] then keep() return next_one() end
+              asked[ws][uid] = true
+              return run(ws, { 'users', 'info', uid, '--fields', 'id,name,real_name' }, function(u)
+                local name = (u.real_name and u.real_name ~= '') and u.real_name or u.name
+                if name then known[uid] = name end
+                keep()
+                next_one()
+              end, { quiet = true, on_fail = next_one })
+            end
+          end
+          next_one()
+        end, { quiet = true, on_fail = next_one })
+      end)
+    end
+  end
+  step(1)
 end
 
 -- context(): what an action acts on: { list, ws, row (the list's row), msg (the message itself: in a reader,
@@ -1307,7 +1395,7 @@ local function show(list, row, msgs, keep)
   for i, r in ipairs(state.rows) do if row_id(r) == row_id(row) then index = i end end
   look.window(win, 'reader', { key = 'slack:' .. state.ws, title = function() return list_title(state) end,
     busy = function() return state.loading end, span = span })
-  vim.wo[win].winbar = ' ' .. row.cname:gsub('%%', '%%%%') ..
+  vim.wo[win].winbar = ' ' .. conv(state.ws, row):gsub('%%', '%%%%') ..
       (#msgs > 1 and ('  ·  thread, ' .. count(#msgs - 1, 'reply', 'replies')) or '') ..
       '%=' .. (index > 0 and (index .. ' of ' .. #state.rows .. ' ') or '')
   look.paint(list)
@@ -1321,7 +1409,7 @@ function M.in_channel()
   if not ctx then return end
   local row, state = ctx.row, lists[ctx.list]
   local name = channel_name(state.ws, row.channel)
-  if name == row.channel and row.cname then name = row.cname end
+  if name == row.channel then name = conv(state.ws, row) end
   for _, w in ipairs(vim.fn.win_findbuf(ctx.list)) do vim.api.nvim_set_current_win(w) break end
   M.open(state.ws, 'channel', { id = row.channel, name = name }, nil, row.channel .. '/' .. (row.thread_ts or row.ts))
 end
