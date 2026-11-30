@@ -6,8 +6,9 @@ variables, watches, the call stack, stepping, conditional breakpoints and logpoi
 and the web: Go (through delve), Node and TypeScript, frontend code running in Chrome, Python. iOS and Android
 apps are debugged in Xcode and Android Studio instead, see [mobile](mobile.md).
 
-VS Code isn't a second editor here: it opens on workspace 7, on the second display when there are two (see
-[AeroSpace](aerospace.md#what-it-is)), and nvim's `,vo` takes you to the same line in it.
+VS Code isn't a second editor here: it opens on workspace 7, which the starting arrangement puts on the second
+display when there are two (see [AeroSpace](aerospace.md#what-it-is)), and nvim's `,vo` takes you to the same
+line in it.
 
 Once per Mac
 ---

@@ -14,11 +14,11 @@ What it is
   or Firefox shows while sharing the screen (Google Meet and the like).
 - **IDEs get workspaces of their own**, so nvim and the shells keep theirs: VS Code, the debugger, opens on
   workspace 7 (see [debugging](debugging.md)), Xcode on 8 with the iOS Simulator floating over it, Android
-  Studio on 9 with the Android emulator floating over it (see [mobile](mobile.md)). With two displays, 7, 8
-  and 9 always show on the one that isn't the main display (System Settings → Displays → *Use as*), so the
-  IDE sits on one screen and nvim on the other. `alt+7` / `alt+8` / `alt+9` go there, and `,vo` / `,io` /
-  `,ao` in nvim switch to it as well, since AeroSpace follows the app that comes to the front. These three
-  workspaces are pinned: `shift+alt+tab` doesn't move them.
+  Studio on 9 with the Android emulator floating over it (see [mobile](mobile.md)). Which display they're on
+  is this Mac's [saved arrangements](#saved-arrangements)' choice: the starting `desk` arrangement puts 7, 8
+  and 9 on the display that isn't the main one (System Settings → Displays → *Use as*), so the IDE sits on
+  one screen and nvim on the other. `alt+7` / `alt+8` / `alt+9` go there, and `,vo` / `,io` / `,ao` in nvim
+  switch to it as well, since AeroSpace follows the app that comes to the front.
 - **Workspaces 1–9 are AeroSpace's, not macOS Spaces**: windows on other workspaces are moved just off screen.
 - **Every window at a glance** (`alt+w`): every window with its workspace, app icon, app and window title,
   drawn as a tree like tmux's (`cmd+j`): a workspace with more than one window has them under it, and with a

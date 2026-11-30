@@ -11,8 +11,8 @@
 --   views:    each mail view a new Mac starts with (config/machine/himalaya-views.lua) has a name, an account
 --             of config/himalaya/config.toml, a mailbox and a search, and no account has two of one name; each
 --             Slack view (config/machine/slack-views.lua) has a name, the workspace '*' and a source, each name once
---   unread:   mail opens a message without --seen and its e / U / s only mark one way, so unread means not
---             handled yet in mail as in Slack (docs/himalaya.md, "Decisions")
+--   unread:   mail opens a message without --seen, its e / U mark read / unread one way and s stars and marks
+--             read, so unread means not handled yet in mail as in Slack (docs/himalaya.md, "Decisions")
 --   cache:    user/messages/cache.lua makes directories mode 700 and files 600, gives back what it was given,
 --             drops a corrupt file (in a throwaway cache directory)
 local repo = arg[1]

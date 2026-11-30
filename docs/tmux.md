@@ -8,7 +8,7 @@ What it is
 ---
 - **Session** per project: created by the session picker from a directory, named after it. `main` is the
   one Ghostty opens.
-- **Window** per task: an editor, a dev server, a Claude Code agent. Windows are numbered from 1, matching
+- **Window** per task: an editor, a dev server, a coding agent. Windows are numbered from 1, matching
   `cmd+1`…`9`, and renumbered when one closes.
 - **Panes** for things you want side by side. Splits and new windows start in the current pane's directory.
 - Closing the last window of a session switches to another session instead of closing the terminal.
@@ -72,7 +72,7 @@ filter` in grey. A picker appears with its list already in and closes as soon as
 
 At the top. Left: the session name. Then the windows: current one in bold blue, a zoomed one with a fullscreen
 icon, and **a window that rang the bell in yellow with a bell icon** until you visit it. Programs ring the
-bell when they want attention. A window running Claude Code shows its agent's state instead: waiting 󰂞, done
+bell when they want attention. A window running an agent tool shows its agent's state instead: waiting 󰂞, done
 but not seen 󰄬, working 󰔟 (see [agent](agent.md#noticing-an-agent-that-waits)). Right: how many
 agents are in each state across all sessions, your pull requests and notifications on GitHub (see
 [github](github.md)), a `PREFIX` badge while the prefix is pressed, date, time, battery. Windows are two
@@ -109,9 +109,9 @@ sends for you, see [ghostty](ghostty.md).
 | `C-a z` | `cmd+shift+enter` | zoom pane |
 | `C-a f` | `cmd+k` | [session picker](#session-picker), ready to type ([picker keys](#picker-keys)) |
 | `C-a w` | `cmd+j` | [tree](#tree) of sessions and windows, with previews: the quickest way to switch to any of them; `d` kills, `r` renames |
-| `C-a a` | `cmd+shift+j` | the Claude Code agents only, in a popup: most urgent first, each with its state and what it's working on, and a live preview of its screen. Opens in normal mode: `j`/`k` move, `/` filters ([picker keys](#picker-keys)) |
+| `C-a a` | `cmd+shift+j` | the coding agents only (Claude Code, Codex), in a popup: most urgent first, each with its state and what it's working on, and a live preview of its screen. Opens in normal mode: `j`/`k` move, `/` filters ([picker keys](#picker-keys)) |
 | `C-a g` | `cmd+g` | your pull requests and GitHub notifications in a popup, most urgent first, with checks or the thread in the preview ([github](github.md#keys)) |
-| `C-a A` | `cmd+shift+space` | the next Claude Code agent that needs you, in any session: waiting ones first, then done ones; again for the one after; `cmd+0` back, or `cmd+shift+0` from another session |
+| `C-a A` | `cmd+shift+space` | the next agent that needs you, in any session: waiting ones first, then done ones; again for the one after; `cmd+0` back, or `cmd+shift+0` from another session |
 | `C-a /` | `cmd+f` | search the scrollback upwards (`n` / `N` for more) |
 | `C-a ,` / `C-a $` | `cmd+r` / `cmd+shift+r` | rename the window / session. The prompt opens in the status bar with the current name; `C-u` clears it |
 | `C-a H/J/K/L` | | resize pane (repeatable), as `alt+shift+h/j/k/l` in AeroSpace |

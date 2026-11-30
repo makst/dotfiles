@@ -165,11 +165,11 @@ agent_review fix-login --model sonnet   # the same on a cheaper model; arguments
 
 `agent_review [--tool <name>] <name>` starts a second agent in the agent's worktree, in a pane beside the
 agent's own (in a new window when the agent has none open), and goes there. It reviews the agent's branch
-(Claude Code: `/code-review`), so it reviews what's committed: `/ship` first, it says so when there are
-uncommitted changes. It can't edit (Claude Code: the Edit and Write tools are taken away), so it reports and
-doesn't change code; tell the agent what's worth fixing, while it still has the change in its context. Its
-conversation isn't one of the agent's: `agent_resume` doesn't list it. It runs on the tool's default model and
-effort; pass the tool's own flags after the name (Claude Code: `--model` or `--effort`).
+(Claude Code: `/code-review`), so it reviews what's committed: `/ship` first. With uncommitted changes in the
+worktree, `agent_review` says so. It can't edit (Claude Code: the Edit and Write tools are taken away), so it
+reports and doesn't change code; tell the agent what's worth fixing, while it still has the change in its
+context. Its conversation isn't one of the agent's: `agent_resume` doesn't list it. It runs on the tool's default
+model and effort; pass the tool's own flags after the name (Claude Code: `--model` or `--effort`).
 
 
 Fixing a pull request's CI
@@ -403,9 +403,12 @@ Adding a tool
    `config/codex/hooks.json` does: `no-recursive-rm.sh` before a shell command, `tmux-state.sh` with
    `idle`, `working`, `waiting`, `done` and `off`, `gate.sh start` when a prompt comes in and `gate.sh stop`
    on Stop (a tool whose Stop hook can't block the turn's end says so in its doc), and `answer.sh` on Stop
-   (listed first; Claude Code runs an event's hooks in parallel, so the order doesn't matter).
+   (first, for a tool that runs an event's hooks in order; Claude Code runs them in parallel).
    `_agent_<tool>_hooks` prints that file. A tool that has no hooks
-   (a plain CLI, an open model's) can't use `answer.sh`. `_agent_<tool>_ask` quotes each reply word, and
+   (a plain CLI, an open model's) can't use `answer.sh`. `_agent_<tool>_ask` must start `read` so the tool
+   can't change the project's files (Claude Code: its read-only wrapper option; Codex: its read-only sandbox),
+   and put `{prompt}` where the prompt goes; `agent_ask` finds the tool by that function, nothing else to
+   register. It quotes each reply word, and
    `{prompt}` must be a whole word, so no shell syntax can be put in the command line: the tool's command is a
    small script that runs the tool and writes `$AGENT_ASK_DIR/answer.<n>` and then `<n>` to
    `$AGENT_ASK_DIR/turn` itself, like the stub in `checks/behaviour.zsh` (`run_agent_ask`). Follow-ups assume a
@@ -413,9 +416,6 @@ Adding a tool
 3. Add the tool's command name to the `@agent-pane` test in `config/tmux/tmux.conf`, one alternative per tool.
 4. Write `docs/<tool>.md` and add the tool to the table above, [README](../README.md) and
    [vim keys](vim-keys.md) if it has a full-screen interface.
-   `_agent_<tool>_ask` must start `read` so the tool can't change the project's files (Claude Code: its
-   read-only wrapper option; Codex: its read-only sandbox), and put `{prompt}` where the prompt goes;
-   `agent_ask` finds the tool by that function, nothing else to register.
 5. `checks/check_dotfiles`: it fails for a missing function or hooks file and a hooks file without the `rm`
    guard or `answer.sh`, and warns for a missing mark, a missing `gate.sh` or an `@agent-pane` that doesn't name
    the tool.
@@ -530,8 +530,8 @@ To look out for
 Decisions
 ---
 - **One layer, a tool per backend, not one script per tool**: worktrees, windows, marks, review, resume and
-  landing are the same job whichever tool runs, so they live once in `agent.zsh` and a tool is only the six
-  functions that say how to start, resume, review and read it ("One tool per job").
+  landing are the same job whichever tool runs, so they live once in `agent.zsh` and a tool is only the seven
+  functions that say how to start, resume, review, read and ask it ("One tool per job").
 - **Worktrees stay in `.claude/worktrees/` for every tool**: the agents and conversations that already exist
   are found there, and a rename would orphan them. This is the "Exceptions say why" entry for the directory's
   name, `_agent_worktrees` in `agent.zsh`.

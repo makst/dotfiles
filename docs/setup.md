@@ -129,6 +129,7 @@ check_mac: 2 problems, each with what fixes it:
 | fnm's default node has typescript, `~/.local/bin/python` exists, VS Code has the extensions | `setup_node`, `setup_python`, `setup_vscode` |
 | Homebrew's node and `tsc` aren't linked, so fnm's are the only ones on `PATH` | `brew unlink node typescript` (`setup_brew` does it) |
 | where gcloud is installed, it has `gke-gcloud-auth-plugin` | `setup_gcloud` |
+| a work Mac signed in to gcloud has Claude Code act as the Viewer service account (`claude.json`) | [gcloud](gcloud.md#read-only-for-real-a-viewer-service-account) |
 | where the Mac can run a VM, podman has one and no connection to one that's gone | `setup_podman` |
 | `~/.npm` has no files of another user (root's, from an npm run with `sudo`), which make npm fail with EPERM | `sudo chown -R $(id -u) ~/.npm` |
 | `~/.codex/config.toml` sets none of the settings of `config/codex/config.toml` (a `/statusline` saved in Codex would) | copy the setting into `config/codex/config.toml`, delete it from `~/.codex/config.toml` ([codex](codex.md#to-look-out-for)) |
@@ -169,7 +170,8 @@ sequenceDiagram
   O->>O: setup_dotfiles, then check_mac
 ```
 
-`check_dotfiles` runs the checks in `checks/` before a commit, in about a second. Each check prints what it
+`check_dotfiles` runs the checks in `checks/` before a commit, in seconds (about 12 s on an M5, the groups
+side by side). Each check prints what it
 found wrong and `check_dotfiles` returns 1 if any fails; `check_dotfiles -v` also lists every check with
 `ok`, `FAILED`, `warn` or `skip` and its time. The checks that only compare the docs or a convention with
 the config (setup tables, README links, the names the docs mention, nvim key descs, the style group) `warn`:
@@ -177,8 +179,8 @@ their problems are printed in yellow, but they don't fail the run, on a Mac or o
 table is worth fixing, but it doesn't break the setup. A check whose tool isn't installed (Ghostty, AeroSpace,
 starship, nvim, tmux, yq, shellcheck, Python 3.11 for TOML) is skipped and says why. Claude Code runs them
 outside its sandbox (this repo's `.claude/settings.json`), since the tmux checks need a socket; a command line
-with anything else on it, such as `checks/check_dotfiles | tail`, stays in the sandbox, where those two are
-skipped. GitHub runs `checks/check_dotfiles -v` on every push and pull request on a macOS runner
+with anything else on it, such as `checks/check_dotfiles | tail`, stays in the sandbox, where the tmux checks
+are skipped. GitHub runs `checks/check_dotfiles -v` on every push and pull request on a macOS runner
 (`.github/workflows/check.yml`), so the run's log shows each check, and a red check there means the same as a
 red check here. Before the checks, CI runs `fix_completion_dirs` as `setup_brew` does on a Mac: the runner's
 Homebrew leaves group-writable directories, and zsh would stop to ask about them.

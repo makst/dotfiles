@@ -98,10 +98,10 @@ Going through a mailbox
    as the list on the right, `R` reads the counts again, `za` folds an account. The names come at once, the
    counts a moment later (himalaya asks the server one mailbox at a time). In a view that finds `is:unread`,
    the badge is its mailbox's count.
-   Enter on the first message, then one key per message: `e` done, `dd` not wanted, `r` / `a` and `:w` `s` to
+3. Enter on the first message, then one key per message: `e` done, `dd` not wanted, `r` / `a` and `:w` `s` to
    answer, `s` to do later, `U` to come back to, `M` to file it. Each opens the next message (which marks
    nothing); `]]` skips one.
-3. What's starred is what's left to do: the `todo` view (`;@`, `inbox todo`; `starred` is the same) lists it,
+4. What's starred is what's left to do: the `todo` view (`;@`, `inbox todo`; `starred` is the same) lists it,
    in Gmail across every label. Go through it as through the inbox: Enter, answer, and `e` when the task is
    finished, which there takes the star away too (in any list searched with `is:flagged`), as `e` completes
    one in Slack's Later ([slack](slack.md#reading-a-channel-and-searching)).

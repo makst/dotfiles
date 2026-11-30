@@ -24,7 +24,7 @@ What it is
 - **`git status` stays fast** in big repos: git's file-system monitor runs per repo, untracked files are
   cached.
 - **`git branch`** lists recently used branches first. New repos start on `main`.
-- **Ignored in every repo**: `.DS_Store`, Claude Code's agent worktrees (`.claude/worktrees/`) and personal
+- **Ignored in every repo**: `.DS_Store`, the agents' worktrees (`.claude/worktrees/`) and personal
   `.claude/settings.local.json`, and the files xcodebuild.nvim writes into iOS projects (`.nvim/xcodebuild/`,
   `buildServer.json`, see [mobile](mobile.md)).
 - **Editor** is nvim and shows the diff below the commit message; `git difftool` and `git mergetool` open
@@ -106,13 +106,13 @@ Part of [A new Mac](setup.md#a-new-mac), step 4:
 
 1. In the Secretive app, create a key named `push` with *Require Authentication* on, and one named `signing`
    with it off.
-2. `secretive_key push` and `secretive_key signing`: each copies the public key to
+2. `gh auth login` for the GitHub CLI, which the next step uses to add the keys.
+3. `secretive_key push` and `secretive_key signing`: each copies the public key to
    `~/.ssh/identities/secretive/<role>.pub` (which the ssh and git config point to) and adds it to GitHub under
    the Mac's name from `setup_machine`, the push key for ssh and the signing key for signing (and to
    `config/git/allowed_signers`, with the Mac's name). For GitLab, `secretive_key push` copies the public key
    and opens the page to paste it. Named them differently? `secretive_key push "GitHub push"`.
-3. Commit `allowed_signers`.
-4. `gh auth login` for the GitHub CLI.
+4. Commit `allowed_signers`.
 5. To quiet Secretive's notifications: System Settings → Notifications → Secret Agent, alert style *None*:
    each use is still listed in Notification Centre, without a banner. Turning *Allow notifications* off hides
    them completely.

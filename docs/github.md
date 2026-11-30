@@ -13,7 +13,7 @@ What it is
   (`~/.local/state/github/state.json`).
 - **A macOS notification** comes for each change, through terminal-notifier. Clicking it opens the pull
   request or issue in the browser. A newer one about the same pull request replaces the older one.
-- **A mark in tmux's status line**, right of the Claude Code agents, shows what's open now. Each part shows only
+- **A mark in tmux's status line**, right of the agents' counts, shows what's open now. Each part shows only
   when its count isn't zero:
 
   | Mark | Counts |
@@ -105,12 +105,12 @@ To look out for
 Decisions
 ---
 - **Our own watcher, not gh-dash or gh-notify**: they're inboxes you open, and they don't tell you anything
-  while closed. The watcher brings changes to you, the way the Claude Code agents' marks and notifications do,
+  while closed. The watcher brings changes to you, the way the agents' marks and notifications do,
   through the same terminal-notifier and the same status line ([design](design.md#one-tool-per-job)).
-- **The watcher calls terminal-notifier itself, not Claude Code's `notify.sh`**: `config/claude` is `~/.claude`
-  on any machine and stands alone, and its hook reads a Claude Code event and makes a click go to the
-  agent's pane; the watcher's click opens a URL. One notifier, two callers. Without terminal-notifier the
-  watcher only keeps the mark; the hook falls back to a plain notification.
+- **The watcher calls terminal-notifier itself, not the agents' `notify.sh`**: `config/agent` is linked into
+  each agent tool's home on any machine and stands alone, and its hook reads an agent tool's event and makes a
+  click go to the agent's pane; the watcher's click opens a URL. One notifier, two callers. Without
+  terminal-notifier the watcher only keeps the mark; the hook falls back to a plain notification.
 - **The list from the state file, not from GitHub**: the picker opens at once and costs no request; it
   is as fresh as the watcher's last run, a minute at most. Only the preview and the keys ask GitHub.
 - **`cmd+g`, though it's Ghostty's find next**: `cmd+f` already goes to tmux's search, which uses `n` and `N`,

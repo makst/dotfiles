@@ -64,8 +64,8 @@ part of the setup teaches the rest. [design](docs/design.md) defines them:
 - **Fits in one head**: each part is used from its edge (the comment that says how to call it, what it relies
   on), so a change, or an agent, needs to know one part and not the whole setup.
 - **Safe to try**: a setup step can be run again, nothing deletes for good, and a change can be taken back.
-- **A rule has a check**: `check_dotfiles` checks a rule in about a second, or the rule is listed as not
-  checked.
+- **A rule has a check**: `check_dotfiles`, fast enough for every commit, checks a rule, or the rule is listed
+  as not checked.
 
 Whatever can't follow one says why, where the rule would be looked up.
 
@@ -77,7 +77,7 @@ Switching sessions and windows
 | Key | Action |
 |---|---|
 | `cmd+j` | every session and window as tmux's tree, in fzf with a live preview; `j`/`k` move, `/` filters, `Enter` switches, `d` kills, `r` renames |
-| `cmd+shift+j` | only the Claude Code agents, most urgent first: their state, what each works on, a live preview of its screen |
+| `cmd+shift+j` | only the coding agents (Claude Code, Codex), most urgent first: their state, what each works on, a live preview of its screen |
 | `cmd+g` | your pull requests and GitHub notifications, most urgent first: checks or the thread in the preview, Enter opens it |
 | `cmd+shift+space` | the next agent that needs you, in any session: waiting ones first, then done ones; again for the one after |
 | `cmd+k` | fuzzy-find a running session or a project directory, which becomes a session (`tm` outside tmux) |

@@ -8,8 +8,9 @@ its own. This page is Claude Code's own parts: its settings, instructions, hooks
 What it is
 ---
 - **The default tool of the [agent layer](agent.md)**: `zsh/functions/claude.zsh` has its adapter
-  (`_agent_claude_start`, `_resume`, `_review`, `_sessions`, `_preview`, `_hooks`), so `agent`, `agent_review`
-  and `agent_resume` run and read Claude Code without the layer knowing more about it.
+  (`_agent_claude_start`, `_resume`, `_review`, `_sessions`, `_preview`, `_hooks`, `_ask`), so `agent`,
+  `agent_review`, `agent_resume` and `agent_ask` run and read Claude Code without the layer knowing more about
+  it.
 - **The global config**, `config/claude`, holds on any machine and in any project, with nothing about this
   Mac, its tools or this repo; what depends on the Mac comes from the `claude` wrapper ([This
   machine](#this-machine)).
@@ -124,8 +125,8 @@ which is merged (see [How settings.json is merged](#how-settingsjson-is-merged))
 - **`CLAUDE.md`**: imports `~/.claude/AGENTS.md` (the instructions every agent tool shares, see
   [agent](agent.md#config)) and adds what only Claude Code has: pick a model per subagent (Haiku for
   searching and reading, Sonnet or Opus for judgment) and suggest another model for the conversation when one
-  fits better. What a project or machine needs goes in that project's own `CLAUDE.md` (this repo's names the
-  Mac it sets up).
+  fits better. What a project or machine needs goes in that project's own `CLAUDE.md` (this repo's says what
+  kind of Mac it sets up and how to work on it).
 - **Shared with the other tools**, in `config/agent` and linked by `setup_claude`: `hooks/` (the scripts the
   [hooks](#hooks) run), `skills/` (the [skills](#skills)) and `AGENTS.md`; each is described in
   [agent](agent.md#config).
@@ -264,7 +265,7 @@ Every hook, by event:
 | PreToolUse on Bash | `no-recursive-rm.sh` |
 | PostToolUse on Edit, Write | `format.sh` |
 | SessionStart, UserPromptSubmit, PostToolUse, PermissionRequest, Notification, Stop, SessionEnd | `tmux-state.sh working`, `waiting`, `done`, `idle` or `off`, as the event says |
-| Stop (listed first; Claude Code runs an event's hooks in parallel, so the order doesn't matter) | `answer.sh`: hands the answer back to the agent that asked, when `agent_ask` started this session; nothing otherwise |
+| Stop (Claude Code runs an event's hooks in parallel, in no order) | `answer.sh`: hands the answer back to the agent that asked, when `agent_ask` started this session; nothing otherwise |
 | UserPromptSubmit, Stop | `gate.sh start` / `gate.sh stop`: the [check gate](agent.md#the-check-gate); at Stop it runs `agent.check` after a turn that changed the repo and keeps Claude going while they fail (timeout 600 s) |
 | PermissionRequest, Notification (a question), Stop | `bell.sh` (Notification and Stop), `notify.sh` (PermissionRequest and the question) |
 

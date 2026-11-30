@@ -285,7 +285,7 @@ In normal and visual mode, so `vJJ` selects across nodes.
 | `:CodeTour toggle-notes` | hide / show the notes |
 | `:CodeTour close` | end the tour and restore the previous quickfix list |
 | `:CodeTour create <name>`, `:CodeTour add <note>` | start a tour, add the cursor line as a stop |
-| `,n` / `;n` | the review comment on this line, new or to change / the ones not sent yet: the tour `review`, sent to the Claude Code agent with `M-p` ([Reviewing an agent](agent.md#reviewing-an-agent)) |
+| `,n` / `;n` | the review comment on this line, new or to change / the ones not sent yet: the tour `review`, sent to the agent with `M-p` ([Reviewing an agent](agent.md#reviewing-an-agent)) |
 
 A note is written in a window of its own (`,n`, `M-r`), a markdown buffer with vim's keys:
 

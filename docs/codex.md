@@ -130,7 +130,7 @@ To look out for
 - **No prompt watcher**: Claude Code's hook watches its screen to see whether you approved a permission, Codex's
   doesn't, so the mark stays *waiting* until the tool finishes or your next prompt.
 - **No format hook**: `format.sh` reads Claude Code's Edit and Write events, so Codex's edits aren't formatted.
-- **Skills are `$ship` and `$handoff`**, not `/ship`: in Codex `/` starts its own commands.
+- **Skills are `$ship`, `$handoff` and `$ask`**, not `/ship`: in Codex `/` starts its own commands.
 - **Hooks need trust**: after `setup_codex` or a change to `config/codex/hooks.json`, Codex runs no hook until
   `/hooks` has trusted it; the marks and the `rm` guard are off until then.
 - **The conversation list reads Codex's rollout files**, in the format of Codex 0.170.0; a release that
