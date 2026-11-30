@@ -6,7 +6,7 @@
 # (agent_inbox, config/nvim/lua/user/messages/tasks.lua) and the tmux marks through each tool's hooks.
 #
 # The tool is `--tool <t>`, else `git config agent.tool`, else claude. A tool <t> is a set of functions in
-# zsh/functions/<t>.zsh; the layer finds the tools as the functions _agent_*_start. All seven are required (the
+# zsh/functions/<t>.zsh; the layer finds the tools as the functions _agent_*_start. All eight are required (the
 # consistency check "every agent tool has the whole interface"):
 #   _agent_<t>_start [args…]             sets `reply` to the command line that starts the tool interactively in
 #                                        the current directory; args are a prompt and/or the tool's own flags
@@ -20,6 +20,11 @@
 #   _agent_<t>_preview                   sets reply=(<glob of its transcripts> <jq filter>): the filter prints a
 #                                        transcript's prompts (bold, "❯ ") and replies ("⏺ ") for the
 #                                        resume preview
+#   _agent_<t>_search <text>             prints the tool's conversations, of any project, in which <text> was said
+#                                        by the user or the tool (not in tool output), case-insensitive, one
+#                                        row per conversation for its first such message:
+#                                        transcript<tab>cwd<tab>YYYY-MM-DD HH:MM<tab>the text around the match
+#                                        (_agent_search_terms and _agent_search_defs below help with it)
 #   _agent_<t>_hooks                     prints the repo path of the file that wires the tool's hooks
 #   _agent_<t>_ask read|edit [model]     sets `reply` to the command line that starts the tool interactively for
 #                                        agent_ask (zsh/bin/agent_ask), with the word {prompt} where the prompt
@@ -233,13 +238,27 @@ function _agent_default() {
   print -r -- ${default:-"$(git -C $1 rev-parse --abbrev-ref HEAD)"}
 }
 
-# agent_resume [name | session id]: go back to an agent's conversation, also after agent_done removed its
-# worktree. Without an argument, an fzf list of the repo's agent conversations, newest first, with the end of
-# each in the preview; keys as in the cmd+shift+j agents popup (j/k, g/G, ctrl+d/u, / filters, jj, q quits).
-# With a name, that agent's newest conversation; with a session id, that one. It resumes it with the tool that
-# had it (_agent_<t>_resume) in the agent's worktree, re-created first if agent_done removed it
+# _agent_preview_cmd: the fzf preview command for a list of conversations whose first field is the transcript:
+# each tool's _agent_<t>_preview, picked by where the transcript is
+function _agent_preview_cmd() {
+  local tool preview=
+  for tool in ${(f)"$(_agent_tools)"}; do
+    local -a reply
+    _agent_${tool}_preview
+    preview+="${reply[1]}) jq -r ${(q)reply[2]} {1} ;; "
+  done
+  print -r -- "case {1} in $preview esac"
+}
+
+# agent_resume [name | session id | --search [text]]: go back to an agent's conversation, also after agent_done
+# removed its worktree. Without an argument, an fzf list of the repo's agent conversations, newest first, with
+# the end of each in the preview; keys as in the cmd+shift+j agents popup (j/k, g/G, ctrl+d/u, / filters, jj,
+# q quits). With a name, that agent's newest conversation; with a session id, that one. It resumes it with the
+# tool that had it (_agent_<t>_resume) in the agent's worktree, re-created first if agent_done removed it
 # (_agent_worktree), in a new window like `agent`. Piped, it prints the list instead.
+# --search [text] finds a conversation by what was said in it instead (_agent_resume_search).
 function agent_resume() {
+  [[ $1 == --search ]] && { _agent_resume_search "${(@)argv[2,-1]}"; return }
   local main
   main=$(_agent_main) || return
   local -a rows=(${(f)"$(_agent_sessions $main)"})
@@ -260,19 +279,11 @@ function agent_resume() {
       print -rl -- ${shown#*$'\t'}
       return
     fi
-    # the preview: each tool's _agent_<t>_preview, picked by where the transcript is
-    local tool preview=
-    for tool in ${(f)"$(_agent_tools)"}; do
-      local -a reply
-      _agent_${tool}_preview
-      preview+="${reply[1]}) jq -r ${(q)reply[2]} {1} ;; "
-    done
-    preview="case {1} in $preview esac"
     # keys as in every picker (config/tmux/picker.zsh): opens in normal mode, / filters, jj back to j/k
     source $_fzf_picker
     row=$(print -rl -- $shown | picker resume \
       --header 'j/k move · Enter resumes · / filters, jj back · q quits' \
-      --preview $preview --preview-window "$picker_preview,wrap,follow") || return 0
+      --preview "$(_agent_preview_cmd)" --preview-window "$picker_preview,wrap,follow") || return 0
     row=${(M)rows:#${(b)row%%$'\t'*}$'\t'*}
   fi
   local -a cols=("${(@ps:\t:)row}")
@@ -281,6 +292,75 @@ function agent_resume() {
   _agent_worktree $main $name || return
   _agent_${cols[5]}_resume $f
   _agent_window $name $main/$_agent_worktrees/$name $reply
+}
+
+# jq definitions for the tools' _agent_<t>_search: snip($re) is the text around the first (case-insensitive)
+# match of the regex, whitespace squashed; `when` turns a message's ISO timestamp into local YYYY-MM-DD HH:MM
+typeset -g _agent_search_defs='def snip($re): match($re; "i") as $m
+    | .[([$m.offset - 30, 0] | max):$m.offset + $m.length + 70] | gsub("\\s+"; " ");
+  def when: .[0:19] + "Z" | fromdateiso8601 | strflocaltime("%Y-%m-%d %H:%M");
+'
+
+# _agent_search_terms <text>: sets reply=(<text as JSON writes it inside a string> <text as a regex>) for a
+# tool's _agent_<t>_search: rg -F looks for the first in the transcripts' JSON lines, jq checks the second
+# against the message's own text
+function _agent_search_terms() {
+  reply=("${(@f)$(jq -rn --arg q $1 '($q | tojson | .[1:-1]), ($q | gsub("(?<c>[^A-Za-z0-9 _])"; "\\" + .c))')}")
+}
+
+# _agent_search <text>: the conversations of every tool, of any project, in which <text> was said (at least two
+# characters, case-insensitive, taken as one phrase), newest first, at most 100, one per line:
+# transcript<tab>what fzf shows<tab>cwd<tab>tool. What it shows: when, the tool, the project (repo/agent for
+# an agent's worktree) and the text around the match. Reads the transcripts only.
+function _agent_search() {
+  (( $#1 >= 2 )) || return 0
+  local tool
+  for tool in ${(f)"$(_agent_tools)"}; do
+    _agent_${tool}_search $1 | awk -v t=$tool '{ print $0 "\t" t }'
+  done | sort -t $'\t' -k3,3r -s | head -100 | awk -F '\t' '{
+    proj = $2
+    if (match($2, /\/[^\/]+\/\.claude\/worktrees\/[^\/]+/)) {
+      proj = substr($2, RSTART + 1, RLENGTH - 1); sub(/\/\.claude\/worktrees\//, "/", proj)
+    } else { n = split($2, p, "/"); proj = p[n] }
+    printf "%s\t%s %-6s %-24.24s  %s\t%s\t%s\n", $1, $3, $5, proj, $4, $2, $5 }'
+}
+
+# _agent_resume_search [text]: agent_resume --search. A picker that searches as you type (rg and jq over the
+# transcripts, a moment after the last key) with the conversation's preview; Enter resumes it with its tool in
+# the directory it ran in (an agent's worktree that agent_done removed is made again). Piped, it prints the
+# matches of <text>. The picker's own filter is off, the typed text is the search: `jj` leaves typing to move
+# with j/k, Esc clears the text.
+function _agent_resume_search() {
+  local text="$*" row
+  if [[ ! -t 1 ]]; then
+    [[ -n $text ]] || { print -u2 "usage: agent_resume --search <text>"; return 1 }
+    _agent_search $text | cut -f2
+    return
+  fi
+  # fzf runs the search in a shell of its own, which has none of these functions: a bare zsh that sources the
+  # files the layer and its tools are defined in
+  zmodload zsh/parameter
+  local -a files=($functions_source[_agent_search])
+  local tool
+  for tool in ${(f)"$(_agent_tools)"}; do files+=$functions_source[_agent_${tool}_start]; done
+  local script='for f in "${@[1,-2]}"; do source $f; done; _agent_search "${@[-1]}"'
+  local reload="sleep 0.1; zsh -f -c ${(q)script} _ ${(j: :)${(@q)files}} {q}"
+  source $_fzf_picker
+  row=$(picker search --insert --disabled --query "$text" \
+    --bind "start:+reload:$reload" --bind "change:reload:$reload" \
+    --header 'type to search · jj then j/k move · Enter resumes · Esc clears, then quits' \
+    --preview "$(_agent_preview_cmd)" --preview-window "$picker_preview,wrap,follow") || return 0
+  local -a cols=("${(@ps:\t:)row}")
+  local cwd=$cols[3]
+  if [[ ! -d $cwd ]]; then
+    # an agent's worktree that agent_done removed
+    [[ $cwd == */$_agent_worktrees/* ]] &&
+      _agent_worktree ${cwd%%/$_agent_worktrees/*} ${${cwd#*/$_agent_worktrees/}%%/*}
+    [[ -d $cwd ]] || { print -u2 "$cwd isn't there any more"; return 1 }
+  fi
+  local -a reply
+  _agent_${cols[4]}_resume $cols[1]
+  _agent_window ${cwd:t} $cwd $reply
 }
 
 # agent_lessons: the lessons the lesson review proposed at the end of earlier sessions (review.sh in

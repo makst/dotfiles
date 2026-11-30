@@ -545,6 +545,72 @@ EOF
   H=$tmp/agent-helpers.zsh T=$t real_script_dir=$repo zsh -f $t/run.zsh
 }
 
+# _agent_search and each tool's _agent_<t>_search (zsh/functions/agent.zsh, claude.zsh, codex.zsh): from
+# transcripts in a throwaway HOME, in the shape of Claude Code's and Codex's (made-up content): what the user or
+# the tool said is found, in any project, with the right cwd and a line that says tool, project and text; what
+# only a tool result holds, a subagent's transcript, Codex's injected context and text that isn't there are not;
+# case doesn't matter; a quote in the text is found; the rows of both tools come newest first
+run_agent_search() {
+  local t=$tmp/agent-search
+  mkdir -p $t
+  cat > $t/run.zsh <<'EOS'
+source $H
+# claude <id> <cwd> <timestamp> <user text> <assistant text> <tool result>: a transcript in ~/.claude/projects
+claude() {
+  local d=$HOME/.claude/projects/-proj-$1
+  mkdir -p $d
+  {
+    jq -nc --arg c $2 --arg ts $3 --arg t $4 '{type: "user", cwd: $c, timestamp: $ts, message: {role: "user", content: $t}}'
+    jq -nc --arg c $2 --arg ts $3 --arg t $5 '{type: "assistant", cwd: $c, timestamp: $ts, message: {role: "assistant", content: [{type: "text", text: $t}]}}'
+    jq -nc --arg c $2 --arg ts $3 --arg t $6 '{type: "user", cwd: $c, timestamp: $ts, message: {role: "user", content: [{type: "tool_result", content: $t}]}}'
+  } > $d/$1.jsonl
+}
+case_search() {
+  claude c1 /work/app 2026-11-10T09:00:00.000Z "why does the Signing step flake" "it waits for the ssh agent" "toolresultonly-xyz in a log"
+  claude c2 $r/.claude/worktrees/fix-ci 2026-11-12T09:00:00.000Z 'say "hello world" please' "done" "nothing"
+  mkdir -p $HOME/.claude/projects/-proj-c1/c1/subagents
+  jq -nc '{type: "user", cwd: "/sub", timestamp: "2026-11-13T09:00:00.000Z", message: {role: "user", content: "subagentonly-xyz"}}' \
+    > $HOME/.claude/projects/-proj-c1/c1/subagents/agent-1.jsonl
+  local d=$HOME/.codex/sessions/2026/11/14
+  mkdir -p $d
+  {
+    jq -nc '{type: "session_meta", payload: {id: "x", cwd: "/work/other"}}'
+    jq -nc '{type: "response_item", timestamp: "2026-11-14T09:00:00.000Z", payload: {type: "message", role: "user", content: [{type: "input_text", text: "<environment_context>signing in context</environment_context>"}]}}'
+    jq -nc '{type: "response_item", timestamp: "2026-11-14T09:00:01.000Z", payload: {type: "message", role: "assistant", content: [{type: "output_text", text: "the signing key lives in Secretive"}]}}'
+  } > $d/rollout-2026-11-14T09-00-00-x.jsonl
+
+  local -a rows=(${(f)"$(_agent_claude_search 'signing STEP')"})
+  (( $#rows == 1 )) || bad "claude: $#rows rows for the phrase, not 1: $rows"
+  local -a cols=("${(@ps:\t:)rows[1]}")
+  [[ $cols[1] == $HOME/.claude/projects/-proj-c1/c1.jsonl && $cols[2] == /work/app && $cols[4] == *"Signing step flake"* ]] ||
+    bad "claude: the row is wrong: $rows[1]"
+  [[ $cols[3] == 2026-11-10\ ??:?? ]] || bad "claude: the date is '$cols[3]'"
+  [[ -z $(_agent_claude_search toolresultonly-xyz) ]] || bad "claude: found text that only a tool result holds"
+  [[ -z $(_agent_claude_search subagentonly-xyz) ]] || bad "claude: found a subagent's transcript"
+  [[ -z $(_agent_claude_search 'no such text') ]] || bad "claude: found text that isn't there"
+  rows=(${(f)"$(_agent_claude_search 'say "hello')"})
+  (( $#rows == 1 )) && [[ $rows[1] == *$'\t'$r/.claude/worktrees/fix-ci$'\t'* ]] || bad "claude: a quote in the text: $rows"
+
+  rows=(${(f)"$(_agent_codex_search 'in secretive')"})
+  (( $#rows == 1 )) || bad "codex: $#rows rows, not 1: $rows"
+  cols=("${(@ps:\t:)rows[1]}")
+  [[ $cols[2] == /work/other && $cols[4] == *"lives in Secretive"* ]] || bad "codex: the row is wrong: $rows[1]"
+  [[ -z $(_agent_codex_search 'signing in') ]] || bad "codex: found the injected context"
+
+  rows=(${(f)"$(_agent_search 'sign')"})
+  (( $#rows == 2 )) || bad "_agent_search: $#rows rows for 'sign', not 2: $rows"
+  [[ $rows[1] == *$'\tcodex' && $rows[2] == *$'\tclaude' ]] || bad "_agent_search: not newest first, or no tool tag: ${(j: | :)rows}"
+  cols=("${(@ps:\t:)rows[2]}")
+  [[ $cols[2] == "2026-11-10 "*" claude app "*"Signing step flake"* ]] || bad "_agent_search: the shown line is '$cols[2]'"
+  [[ -z $(_agent_search s) ]] || bad "_agent_search: one character is searched"
+  rows=(${(f)"$(_agent_search 'hello world')"})
+  [[ $rows[1] == *" claude "*"repo/fix-ci"* ]] || bad "_agent_search: a worktree isn't shown as repo/agent: $rows[1]"
+}
+runcases search
+EOS
+  H=$tmp/agent-helpers.zsh T=$t real_script_dir=$repo zsh -f $t/run.zsh
+}
+
 # agent_land (zsh/functions/agent.zsh): lands only a clean, rebased, checked branch, and leaves the agent's
 # branch as it was when it can't
 run_agent_land() {
@@ -1090,6 +1156,7 @@ check_agent_land() { early_result agent_land "6 cases"; }
 check_gland() { early_result gland "13 cases"; }
 check_agent_start() { early_result agent_start "3 cases"; }
 check_agent_codex() { early_result agent_codex "2 cases"; }
+check_agent_search() { early_result agent_search "both tools, tool output, subagents, quotes"; }
 check_github_watch() { early_result github_watch "4 runs and the inbox"; }
 check_agent_state() { early_result agent_state "hook, list, next-agent"; }
 check_agent_ask() { early_result agent_ask "ask, follow-up, refusals, exits, limit, close"; }
@@ -1104,6 +1171,7 @@ early agent_land run_agent_land
 early gland run_gland
 early agent_start run_agent_start
 early agent_codex run_agent_codex
+early agent_search run_agent_search
 early github_watch run_github_watch
 early agent_state run_agent_state
 early agent_ask run_agent_ask
@@ -1128,6 +1196,7 @@ check "agent_land lands only a clean, rebased, checked branch" check_agent_land
 check "gland lands only a clean, rebased, checked branch; gpush never pushes a diverged main" check_gland
 check "agent starts the chosen tool in a new worktree" check_agent_start
 check "Codex's conversations are listed, resumed and told from reviews" check_agent_codex
+check "agent_resume --search finds what was said, not tool output, in both tools' conversations" check_agent_search
 check "the GitHub watcher notices what changed and nothing else" check_github_watch
 check "the agents' state and the order the lists show it in" check_agent_state
 check "agent_ask hands a task to another tool and brings the answer back" check_agent_ask

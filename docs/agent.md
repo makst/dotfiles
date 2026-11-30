@@ -19,13 +19,14 @@ What it is
 - **Conversations stay**: each tool keeps its conversations as files of its own (Claude Code: one per session
   in `~/.claude/projects/`, a folder per directory, here for a year). An agent's stays in its worktree's
   folder (an agent started with the old `claude -w` moved to the main checkout's when Claude removed the
-  worktree itself on exit; both are found). `agent_resume` lists every tool's.
+  worktree itself on exit; both are found). `agent_resume` lists every tool's, and `agent_resume --search`
+  searches them by what was said.
 
 ### One layer, any tool
 
 `zsh/functions/agent.zsh` owns the agent job and runs whichever tool `git config agent.tool` names (`--tool
 <name>` on one command), `claude` when none is set. A tool is a set of functions in `zsh/functions/<tool>.zsh`;
-the layer finds the tools as the functions `_agent_<tool>_start`. Each defines all seven:
+the layer finds the tools as the functions `_agent_<tool>_start`. Each defines all eight:
 
 | Function | Does |
 |---|---|
@@ -33,6 +34,7 @@ the layer finds the tools as the functions `_agent_<tool>_start`. Each defines a
 | `_agent_<t>_resume <transcript>` | sets `reply` to the command line that resumes that conversation |
 | `_agent_<t>_review <name> <branch> <default> [args…]` | sets `reply` to a command line that reviews the branch's commits against the default branch without editing |
 | `_agent_<t>_sessions <main>` | prints the tool's conversations that ran in the repo's agent worktrees, newest first: `transcript<TAB>name<TAB>YYYY-MM-DD HH:MM<TAB>title`; reviews left out |
+| `_agent_<t>_search <text>` | prints the tool's conversations, of any project, in which the user or the tool said `<text>`, not in tool output, case-insensitive: one row per conversation for its first such message, `transcript<TAB>cwd<TAB>YYYY-MM-DD HH:MM<TAB>text around the match`; `agent_resume --search` sorts the tools' rows together ([Finding a conversation by what was said](#finding-a-conversation-by-what-was-said)) |
 | `_agent_<t>_preview` | sets `reply=(<glob of its transcripts> <jq filter>)`: the filter prints a transcript's prompts and replies for the `agent_resume` preview |
 | `_agent_<t>_hooks` | prints the repo path of the file that wires the tool's hooks |
 | `_agent_<t>_ask read\|edit [model]` | sets `reply` to the command line that starts the tool for `agent_ask` ([Asking another agent](#asking-another-agent)), with the word `{prompt}` where the prompt goes; `read` must start it unable to change the project's files. Every word is quoted and `{prompt}` must be a whole word |
@@ -386,6 +388,7 @@ Going back to an agent
 agent_resume                  # pick one of the repo's agent conversations in fzf, newest first
 agent_resume fix-login        # resume fix-login's newest conversation in a new window
 agent_resume 4eb428c6-…       # resume one by its session id, when an agent has several
+agent_resume --search [text]  # find a conversation, of any project, by what was said in it
 ```
 
 `agent_resume` brings a finished agent back where it was, with the tool that had the conversation: in its own
@@ -399,7 +402,7 @@ to moving through what the filter matched, `Enter` resumes, `q` quits. Piped (`a
 the list instead.
 
 When the worktree is gone, `agent_resume` makes it again at the same path, so the tool finds its conversation
-there:
+there (also for `--search` below):
 
 | What `agent_done` left | The new worktree starts from |
 |---|---|
@@ -411,6 +414,37 @@ there:
 `git branch`. `git for-each-ref refs/agents` lists them, and `git update-ref -d refs/agents/<name>` drops one
 for good. After a reboot, the tool's own continue (Claude Code: `claude --continue`) in the agent's window
 picks up the last conversation instead.
+
+Finding a conversation by what was said
+---
+```sh
+agent_resume --search            # a picker that searches the text of every conversation as you type
+agent_resume --search signing    # the same, starting with "signing"
+agent_resume --search signing | head   # piped: the matching lines, newest first
+```
+
+Agents do most of the work now, so their conversations are the history worth searching: "the session where we
+fixed the Secretive flake" is found by `Secretive`, not by its title. `--search` looks through what you and the
+tool said, in every tool's conversations (Claude Code's in `~/.claude/projects`, Codex's in
+`~/.codex/sessions`), in any project, not only the repo's agents. Each line shows when, the tool, the project
+(`repo/agent` for an agent's worktree) and the text around the match; the preview is the same as in the plain
+list, and `Enter` resumes the conversation with its tool in the directory it ran in (an agent's worktree that
+`agent_done` removed is made again, as above).
+
+How it searches, so you know what to expect:
+
+| | |
+|---|---|
+| What is searched | what the user and the tool said, not tool output (file contents, command results) nor the context a tool injects, and not subagents' conversations |
+| The text | one phrase, case-insensitive, at least two characters; each conversation is listed once, for the first message that has it; the newest 100 conversations |
+| Speed | `rg` picks the lines of the transcripts that contain the text, `jq` reads only those: about 0.3 s over 390 MB of Claude Code conversations, 0.04 s when nothing matches; the picker starts a search 0.1 s after the last key |
+| Keys | the picker's, with its filter off: typing is the search, `jj` leaves typing to move with `j`/`k` (`/` types again), `Esc` clears the text, then quits |
+| Reads only | nothing is written into `~/.claude` or `~/.codex` |
+
+It is `agent_resume`'s option, not a command of its own: the list, the preview and the resuming are
+`agent_resume`'s ("One tool per job"); only the source of the rows differs. Each tool's `_agent_<t>_search`
+finds the text in its own transcripts and prints the rows in one shape, so adding a tool adds its search too
+([Adding a tool](#adding-a-tool)).
 
 The inbox agent
 ---
@@ -440,7 +474,7 @@ Adding a skill
 
 Adding a tool
 ---
-1. Write `zsh/functions/<tool>.zsh` with the seven functions of [One layer, any tool](#one-layer-any-tool),
+1. Write `zsh/functions/<tool>.zsh` with the eight functions of [One layer, any tool](#one-layer-any-tool),
    each with a usage comment, and a wrapper for the tool's settings and a `setup_<tool>` if it has config
    (`codex.zsh` is the shortest model; `setup_<tool>` goes into `setup_dotfiles` and [setup](setup.md)).
 2. Wire its hooks in a file in `config/<tool>/` that runs the scripts of `config/agent/hooks`, as
@@ -484,6 +518,7 @@ Commands
 | `agent_inbox [--tool <t>] [file \| --say <text>]` | the inbox agent, handed a prompt file from nvim's `p`, or a follow-up from `P` ([The inbox agent](#the-inbox-agent)) |
 | `agent_done [--force] [name]` | list the agents, or finish one ([Finishing an agent](#finishing-an-agent)) |
 | `agent_resume [name \| id]` | pick or resume an agent's conversation ([Going back to an agent](#going-back-to-an-agent)) |
+| `agent_resume --search [text]` | find a conversation by what was said in it ([Finding a conversation by what was said](#finding-a-conversation-by-what-was-said)) |
 | `agent_lessons` | the lessons proposed at the end of earlier sessions, in nvim's `:Lessons`, to add, reword or drop ([Lessons from a session](#lessons-from-a-session)) |
 | `agent_lessons backfill [n]` | reviews the project's n (default 10) newest sessions that were never reviewed, then shows their lessons ([Lessons from a session](#lessons-from-a-session)) |
 
@@ -577,7 +612,7 @@ To look out for
 Decisions
 ---
 - **One layer, a tool per backend, not one script per tool**: worktrees, windows, marks, review, resume and
-  landing are the same job whichever tool runs, so they live once in `agent.zsh` and a tool is only the seven
+  landing are the same job whichever tool runs, so they live once in `agent.zsh` and a tool is only the eight
   functions that say how to start, resume, review, read and ask it ("One tool per job").
 - **Worktrees stay in `.claude/worktrees/` for every tool**: the agents and conversations that already exist
   are found there, and a rename would orphan them. This is the "Exceptions say why" entry for the directory's

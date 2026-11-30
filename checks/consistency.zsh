@@ -189,10 +189,10 @@ check_messages_cache() {
 }
 
 # agent tools: each zsh/functions/*.zsh that defines _agent_<t>_start defines the whole interface of the agent
-# layer (zsh/functions/agent.zsh, docs/agent.md): start, ask, resume, review, sessions, preview and hooks, and the
-# file _agent_<t>_hooks prints is in the repo. This one fails: a tool missing a function breaks `agent`,
-# agent_resume or agent_review for it when it is chosen, and a hooks file that isn't there leaves the layer
-# without its marks and its rm guard ("Fits in one head": a part is used from its edge).
+# layer (zsh/functions/agent.zsh, docs/agent.md): start, ask, resume, review, sessions, search, preview and
+# hooks, and the file _agent_<t>_hooks prints is in the repo. This one fails: a tool missing a function breaks
+# `agent`, agent_resume or agent_review for it when it is chosen, and a hooks file that isn't there leaves the
+# layer without its marks and its rm guard ("Fits in one head": a part is used from its edge).
 check_agent_tools() {
   local file tool fn hooks
   local -a tools
@@ -200,7 +200,7 @@ check_agent_tools() {
     for tool in ${${(M)${(f)"$(grep -hoE '^function _agent_[a-z0-9]+_start\(' $file)"}:#*_start\(}}; do
       tool=${${tool#function _agent_}%_start\(}
       tools+=$tool
-      for fn in start ask resume review sessions preview hooks; do
+      for fn in start ask resume review sessions search preview hooks; do
         grep -qE "^function _agent_${tool}_$fn\(" $file || print -r -- "$file: _agent_${tool}_$fn isn't defined"
       done
       hooks=$(zsh -fc "source $file 2> /dev/null; _agent_${tool}_hooks" 2> /dev/null)

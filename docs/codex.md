@@ -8,9 +8,9 @@ is Codex's own parts: how it plugs in, its hooks and its settings.
 What it is
 ---
 - **A tool of the agent layer**: `zsh/functions/codex.zsh` has its adapter (`_agent_codex_start`, `_resume`,
-  `_review`, `_sessions`, `_preview`, `_hooks`, `_ask`), so `agent`, `agent_review` and `agent_resume` run and read
-  Codex without the layer knowing more about it. `git config agent.tool codex` makes it the default
-  ([agent](agent.md#using-another-tool)).
+  `_review`, `_sessions`, `_search`, `_preview`, `_hooks`, `_ask`), so `agent`, `agent_review` and
+  `agent_resume` run and read Codex without the layer knowing more about it. `git config agent.tool codex`
+  makes it the default ([agent](agent.md#using-another-tool)).
 - **Shared with Claude Code**, from `config/agent`: the hook scripts (state marks, bell, notifications and the
   guard against `rm -r`), the skills and the global instructions (`AGENTS.md`). Only the wiring is Codex's:
   `config/codex/hooks.json` names which script runs on which event ([Config](#config)).
@@ -64,7 +64,7 @@ Commands
 | `codex [args]` | Codex with this setup's settings (`workspace-write` sandbox, approvals on request, the prompt in vim mode, the [status line](#status-line), from [Config](#config)), and in a git worktree the main checkout's `.git` writable (commits go there); passes the settings with `-c` while `/etc/codex/config.toml` isn't linked |
 | `agent --tool codex <name> [prompt]` | Codex in a worktree and window of its own ([agent](agent.md#starting-an-agent)) |
 | `agent_review --tool codex <name>` | `codex review --base <default branch>` in a pane beside the agent: prints the review and exits, edits nothing |
-| `agent_resume` | lists Codex's conversations with Claude Code's; resumes with `codex resume <id>` |
+| `agent_resume` | lists Codex's conversations with Claude Code's; resumes with `codex resume <id>`; `--search` finds them by what was said (`_agent_codex_search` reads the rollouts) |
 | `setup_codex` | the links in [Config](#config) into `~/.codex` and `~/.agents` |
 | `setup_codex_system` | links `/etc/codex/config.toml` to `config/codex/config.toml`, with `sudo` |
 | `/hooks` | in Codex: list the hooks and trust them |

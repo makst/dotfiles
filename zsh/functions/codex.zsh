@@ -98,6 +98,36 @@ function _agent_codex_sessions() {
   done
 }
 
+# _agent_codex_search <text>: the rollouts in ~/.codex/sessions where the user or Codex said <text> (agent.zsh
+# has the row format), found as _agent_claude_search does. A rollout's cwd is only in its session_meta, the
+# first line, so it is read for the conversations found, the newest 100.
+function _agent_codex_search() {
+  [[ -d ~/.codex/sessions ]] || return 0
+  local -a reply
+  _agent_search_terms $1
+  local -a rows=(${(f)"$(rg -iF -H -N --max-columns 200000 --field-match-separator $'\t' --glob 'rollout-*.jsonl' \
+    -- $reply[1] ~/.codex/sessions 2> /dev/null |
+    jq -rR --arg re $reply[2] "$_agent_search_defs"'
+      index("\t") as $i | .[:$i] as $f | (.[$i + 1:] | fromjson? // empty) as $e
+      | select($e.type == "response_item" and $e.payload.type == "message"
+          and ($e.payload.role == "user" or $e.payload.role == "assistant"))
+      | first($e.payload.content[]? | select(.type == "input_text" or .type == "output_text") | .text
+          | select((startswith("<") or startswith("# AGENTS")) | not) | select(test($re; "i")) | snip($re)) as $s
+      | [$f, ($e.timestamp | when), $s] | join("\t")' |
+    awk -F '\t' '!seen[$1]++' | sort -t $'\t' -k2,2r | head -100)"})
+  (( $#rows )) || return 0
+  local -A cwd
+  local line f
+  for line in ${(f)"$(rg -m1 -o -H -N --field-match-separator $'\t' '"cwd":"[^"]*"' ${rows%%$'\t'*} 2> /dev/null)"}; do
+    f=${line#*$'\t"cwd":"'}
+    cwd[${line%%$'\t'*}]=${f%\"}
+  done
+  for line in $rows; do
+    f=${line%%$'\t'*}
+    print -r -- "$f"$'\t'"$cwd[$f]"$'\t'"${line#*$'\t'}"
+  done
+}
+
 # _agent_codex_preview: the glob of Codex's rollouts and the jq filter that prints a conversation's prompts
 # (bold) and Codex's replies, without its injected context, for agent_resume's preview
 function _agent_codex_preview() {

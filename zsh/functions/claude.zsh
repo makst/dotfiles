@@ -193,6 +193,25 @@ function _agent_claude_sessions() {
 }
 
 
+# _agent_claude_search <text>: the conversations in ~/.claude/projects, of any project, where the user or Claude
+# said <text> (agent.zsh has the row format). rg picks the lines that contain it, skipping the subagents'
+# transcripts and any line over 200 KB (tool results are most of those); jq then looks only at the text of
+# user and assistant messages, not at tool results or the context Claude Code injects (text starting with <).
+function _agent_claude_search() {
+  [[ -d ~/.claude/projects ]] || return 0
+  local -a reply
+  _agent_search_terms $1
+  rg -iF -H -N --max-columns 200000 --field-match-separator $'\t' --glob '*.jsonl' --glob '!**/subagents/**' \
+    -- $reply[1] ~/.claude/projects 2> /dev/null |
+    jq -rR --arg re $reply[2] "$_agent_search_defs"'
+      index("\t") as $i | .[:$i] as $f | (.[$i + 1:] | fromjson? // empty) as $e
+      | select($e.type == "user" or $e.type == "assistant") | select($e.isMeta | not)
+      | first($e.message.content | if type == "string" then [.] else map(select(.type == "text") | .text) end
+          | .[] | select(startswith("<") | not) | select(test($re; "i")) | snip($re)) as $s
+      | [$f, $e.cwd, ($e.timestamp | when), $s] | join("\t")' |
+    awk -F '\t' '!seen[$1]++'
+}
+
 # _agent_claude_preview: the glob of Claude Code's transcripts and the jq filter that prints a conversation's
 # prompts (bold) and Claude's replies, without tool calls, for agent_resume's preview
 function _agent_claude_preview() {

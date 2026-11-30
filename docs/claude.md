@@ -8,7 +8,7 @@ its own. This page is Claude Code's own parts: its settings, instructions, hooks
 What it is
 ---
 - **The default tool of the [agent layer](agent.md)**: `zsh/functions/claude.zsh` has its adapter
-  (`_agent_claude_start`, `_resume`, `_review`, `_sessions`, `_preview`, `_hooks`, `_ask`), so `agent`,
+  (`_agent_claude_start`, `_resume`, `_review`, `_sessions`, `_search`, `_preview`, `_hooks`, `_ask`), so `agent`,
   `agent_review`, `agent_resume` and `agent_ask` run and read Claude Code without the layer knowing more about
   it.
 - **The global config**, `config/claude`, holds on any machine and in any project, with nothing about this
