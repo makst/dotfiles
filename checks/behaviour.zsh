@@ -895,14 +895,15 @@ run_agent_gate() {
 # config/agent/hooks/review.sh with a stand-in claude that always proposes one lesson: a session of 2 prompts
 # isn't reviewed; one of 6 is, once, its lesson waits and SessionStart's notice counts it; the same session
 # again reviews nothing new; take adds the text to its target and refuses a target in a missing directory; drop
-# sets one aside; an agent_ask child isn't reviewed
+# sets one aside; an agent_ask child isn't reviewed; a session in a worktree is given the memory folder of the
+# repository's main checkout, the one Claude Code keeps for all its worktrees
 run_agent_review() {
   local t=$tmp/review hook=$PWD/config/agent/hooks/review.sh got i
   local s=$t/state/agent/lessons
   mkdir -p $t/bin $t/r $t/tx || return
   # the stand-in reviewer: its answer, as claude -p --output-format json prints it
   print -r -- '#!/bin/zsh
-cat > /dev/null
+cat > '$t'/prompt
 jq -n --arg t '$t'/r/AGENTS.md '\''{result: ([{kind: "agents", target: $t, action: "add", text: "- a lesson",
   why: "w", evidence: "e"}, {kind: "agents", target: "/nonexistent/x.md", text: "t", why: "w", evidence: "e"}]
   | tojson)}'\''' > $t/bin/claude && chmod +x $t/bin/claude
@@ -916,7 +917,7 @@ jq -n --arg t '$t'/r/AGENTS.md '\''{result: ([{kind: "agents", target: $t, actio
   # session_end <session> [env…]: the session ends; the review runs in the foreground, so it's done after
   session_end() {
     local session=$1; shift
-    jq -n --arg s $session --arg t $t/tx/$session.jsonl --arg c $t/r '{session_id: $s, transcript_path: $t, cwd: $c}' |
+    jq -n --arg s $session --arg t $t/tx/$session.jsonl --arg c ${cwd:-$t/r} '{session_id: $s, transcript_path: $t, cwd: $c}' |
       env XDG_STATE_HOME=$t/state PATH=$t/bin:$minimal_path AGENT_REVIEW_FOREGROUND=1 "$@" $hook
   }
   review() { XDG_STATE_HOME=$t/state PATH=$minimal_path $hook "$@" }
@@ -937,6 +938,13 @@ jq -n --arg t '$t'/r/AGENTS.md '\''{result: ([{kind: "agents", target: $t, actio
     print "review.sh: after take and drop, still waiting: $(review list)"
   transcript $t/tx/child.jsonl 6; session_end child AGENT_ASK_DIR=$t/x
   [[ -z $(print $s/pending/*(N)) ]] || print "review.sh: reviewed an agent_ask child"
+  local git=(git -c user.name=t -c user.email=t@t -c commit.gpgsign=false)
+  local memory=$t/.claude/projects/${${t:A}//[^A-Za-z0-9]/-}-r/memory
+  $git -C $t/r init -q && $git -C $t/r commit -q --allow-empty -m x && $git -C $t/r worktree add -q $t/r/wt 2> /dev/null &&
+    mkdir -p $memory && print -r -- '- [x](x.md) — x' > $memory/MEMORY.md || { print "review.sh: no worktree to try"; return }
+  transcript $t/tx/wt.jsonl 6; cwd=$t/r/wt session_end wt HOME=$t
+  grep -qF "=== $memory/MEMORY.md" $t/prompt ||
+    print "review.sh: a session in a worktree wasn't given the main checkout's memory folder $memory"
 }
 
 # each early run's problems, as a check: the promise is the label below
@@ -950,7 +958,7 @@ check_agent_state() { early_result agent_state "hook, list, next-agent"; }
 check_agent_ask() { early_result agent_ask "ask, follow-up, refusals, exits, limit, close"; }
 check_agent_answer_hook() { early_result agent_answer "2 turns, 2 refusals"; }
 check_agent_gate_hook() { early_result agent_gate "7 cases"; }
-check_agent_review_hook() { early_result agent_review_hook "6 cases"; }
+check_agent_review_hook() { early_result agent_review_hook "7 cases"; }
 
 agent_helpers
 early agent_done run_agent_done

@@ -147,7 +147,11 @@ review() {
 ${text[-80000,-1]}"
 
   # what the setup says already, so the reviewer proposes only what is new, and the files it may target
-  local memory=~/.claude/projects/${cwd//[^A-Za-z0-9]/-}/memory f
+  # Claude Code keeps one memory folder per repository, named for its main checkout, also for a session in a
+  # worktree or a subfolder of it; outside a repository, for the folder itself
+  local root=${"$(git -C $cwd rev-parse --path-format=absolute --git-common-dir 2> /dev/null)":h}
+  [[ -n $top && $root == /* ]] || root=$cwd
+  local memory=~/.claude/projects/${root//[^A-Za-z0-9]/-}/memory f
   local -a files=($here/../AGENTS.md(N:A))
   [[ -n $top ]] && files+=($top/{CLAUDE,AGENTS}.md(N))
   [[ -f $memory/MEMORY.md ]] && files+=($memory/MEMORY.md)
@@ -213,7 +217,8 @@ fi
 # run: reviews what is new in the session's transcript and saves its lessons. One review per session at a time
 # (PreCompact and then SessionEnd can come close together); each starts where the last one stopped.
 run() {
-  local lock=$state/reviewed/$session.lock i got=0 rc
+  local lock=$state/reviewed/$session.lock rc
+  local -i i got=0
   for i in {1..300}; do mkdir $lock 2> /dev/null && { got=1; break }; sleep 2; done
   (( got )) || return
   trap "rmdir $lock" EXIT
