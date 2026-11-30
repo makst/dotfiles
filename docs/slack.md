@@ -102,7 +102,8 @@ Reading a channel and searching
    In the shell, `slack deploy failed` searches the default workspace, `slack <workspace> deploy failed`
    another.
 3. `s` saves a message for later; `;#` and `★ <workspace>  saved` (or `slack saved`) lists what's there, and
-   `e` in it marks one completed.
+   `e` in it marks one completed; `gc` shows a message in its channel, to see what was said around it, and
+   `Ctrl-o` comes back to Later.
 
 Views
 ---
@@ -162,6 +163,7 @@ In a list and in the reader (`;?` lists them):
 | `g/` | search the workspace |
 | `gS` | save the list as a view, for `;#`, `:Slack` and `slack` |
 | `go` | open the message in Slack (the app, else the browser) |
+| `gc` | the message in its own channel or DM, the cursor on it (a reply: on its thread) and its thread in the reader, to see what was said around it; an older one gets the page that ends with it; `Ctrl-o` comes back to the list (`gc` is nvim's comment operator, of no use in a list) |
 | `gf` | the files of the whole thread (the message's and its replies') in yazi, in a tmux window of its own: `j`/`k` go from one to the next with a preview (images and PDF pages drawn), Enter opens one in its app, Space marks several, `q` comes back |
 | `gx` | in the reader, open the link under the cursor (its text shows only the label) |
 | `R` | read the list again (in the reader: the thread, from Slack) |

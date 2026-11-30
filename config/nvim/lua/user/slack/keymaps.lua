@@ -4,9 +4,10 @@
 -- They are mail's keys (user/himalaya/keymaps.lua) for the same actions, so one set is learnt for both: r reply
 -- (in the thread), c write a new message (in the channel), e done (unread: the conversation marked read; a
 -- channel: read up to here; Later: completed), s a task (saved for later, then read as e marks it), U unread
--- from here, g/ search, gS save the list as a view, R reload, ]] / [[ next / previous (a page in the list, a message in the reader), go open it in
--- Slack, gf the files in yazi (the whole thread's), q close, ,e show / hide the sidebar (the file tree's key: it
--- is that tab's tree). + reacts and - takes your reaction away, which mail has no use for.
+-- from here, g/ search, gS save the list as a view, R reload, ]] / [[ next / previous (a page in the list, a
+-- message in the reader), go open it in Slack, gf the files in yazi (the whole thread's), q close, ,e show / hide
+-- the sidebar (the file tree's key: it is that tab's tree). + reacts and - takes your reaction away, and gc shows
+-- the message in its channel (Ctrl-o back), which mail has no use for.
 local M = {}
 
 local function chat() return require('user.slack.chat') end
@@ -22,6 +23,8 @@ local function shared(buf)
   map('+', function() chat().react() end, 'react with an emoji, picked from a list')
   map('-', function() chat().unreact() end, 'take one of your reactions away (more than one: pick it)')
   map('go', function() chat().browser() end, 'open the message in Slack')
+  -- gc is nvim's comment operator, which a message list and reader have no use for
+  map('gc', function() chat().in_channel() end, 'the message in its channel, with what was said around it (Ctrl-o: back)')
   map('gf', function() chat().files() end, "the thread's files in yazi (j/k with a preview, Enter opens one)")
   map('R', function() chat().reload() end, 'reload the list (in the reader: the thread, from Slack)')
   map('g/', function() chat().search() end, 'search (from:@alice in:#channel has:link after:2026-11-01 …)')

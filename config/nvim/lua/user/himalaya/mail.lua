@@ -844,10 +844,19 @@ local function set(ctx, names, on)
 end
 
 -- mark(read): e (read) and U (unread): marks the messages read or unread, one way only, so a selection of both
--- kinds never flips. Unread means not handled yet (docs/himalaya.md, "Going through a mailbox").
+-- kinds never flips. Unread means not handled yet (docs/himalaya.md, "Going through a mailbox"). In a list of
+-- the tasks (a search with is:flagged, as the starred view is), e is a task finished, as e in Slack's Later: the
+-- star goes too and the message leaves the list.
 function M.mark(read)
   local ctx = context()
   if not ctx then return end
+  if read and (lists[ctx.list].query or ''):match('is:flagged') then
+    local function flag(op, name)
+      return vim.list_extend({ 'flag', op, '-m', box(ctx.account, ctx.mailbox), '-f', name }, vim.deepcopy(ctx.ids))
+    end
+    table.insert(queue_of(ctx.account).items, { args = flag('add', 'seen'), done = function() end, failed = function() end })
+    return act(ctx, true, flag('remove', 'flagged'))
+  end
   set(ctx, { 'seen' }, read)
 end
 

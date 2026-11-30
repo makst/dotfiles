@@ -101,7 +101,10 @@ Going through a mailbox
    Enter on the first message, then one key per message: `e` done, `dd` not wanted, `r` / `a` and `:w` `s` to
    answer, `s` to do later, `U` to come back to, `M` to file it. Each opens the next message (which marks
    nothing); `]]` skips one.
-3. What's starred is what's left to do: the `starred` view (`;@`) lists it, in Gmail across every label.
+3. What's starred is what's left to do: the `starred` view (`;@`, `inbox starred`) lists it, in Gmail across
+   every label. Go through it as through the inbox: Enter, answer, and `e` when the task is finished, which
+   there takes the star away too (in any list searched with `is:flagged`), as `e` completes one in Slack's
+   Later ([slack](slack.md#reading-a-channel-and-searching)).
 
 Saved views
 ---
@@ -160,7 +163,7 @@ In a list and in the reader (`;?` lists them):
 | `]]` / `[[` | next / previous page (list), next / previous message (reader) |
 | `r` / `a` / `f` | reply / reply to everyone / forward |
 | `c` | write a new message from the list's account |
-| `e` | done: mark read, the message stays in its mailbox; then the next message |
+| `e` | done: mark read, the message stays in its mailbox (in the `starred` view: the star goes too); then the next message |
 | `dd` (`d` on a selection) | delete: to the trash, for good when it's there already; then the next message |
 | `M` | move to a mailbox of the same account, picked from the list (Gmail: a label; the archive is All Mail); then the next message |
 | `s` | a task: star and mark read (all starred already: unstar); then the next message |

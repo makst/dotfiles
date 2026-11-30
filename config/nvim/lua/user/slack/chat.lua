@@ -705,9 +705,10 @@ end
 
 -- open(ws, kind[, arg, title]): a list in a tab of its own, or in the window of this tab that already shows one:
 -- kind one of sources, search (arg the query) or channel (arg { id, name }: an id, or a #name slackcli looks up);
--- title, a view's name, goes in its bar
-function M.open(ws, kind, arg, title)
-  if not ws then return M.workspaces(function(found) M.open(found[1], kind, arg, title) end) end
+-- title, a view's name, goes in its bar; focus, a message as row_id names it, which the cursor goes to and the
+-- reader opens once the list is there (in a channel, on an older page when need be; in_channel)
+function M.open(ws, kind, arg, title, focus)
+  if not ws then return M.workspaces(function(found) M.open(found[1], kind, arg, title, focus) end) end
   local win
   for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
     if lists[vim.api.nvim_win_get_buf(w)] then win = w end
@@ -737,8 +738,10 @@ function M.open(ws, kind, arg, title)
   local last = #lists[buf].rows == 0 and last_answer(lists[buf])
   if last then lists[buf].rows, lists[buf].more = last.rows, last.more end
   local old = vim.api.nvim_get_current_buf()
-  -- the list this window showed takes its reader with it
+  -- the list this window showed takes its reader with it; a jump to a message leaves a mark, so Ctrl-o comes
+  -- back to that list
   if old ~= buf and lists[old] then close_reader(old) end
+  if focus and old ~= buf then vim.cmd("normal! m'") end
   vim.api.nvim_win_set_buf(0, buf)
   if old ~= buf and vim.api.nvim_buf_get_name(old) == '' and not vim.bo[old].modified and
       vim.api.nvim_buf_line_count(old) <= 1 then
@@ -747,7 +750,28 @@ function M.open(ws, kind, arg, title)
   vim.wo.cursorline, vim.wo.wrap, vim.wo.number, vim.wo.relativenumber = true, false, false, false
   start_refresher()
   sidebar.show()
-  M.reload(buf)
+  -- focus: at once when the last answer, shown while Slack is asked, has the message; else once Slack answered.
+  -- A channel whose newest page doesn't have it is read again as the page that ends with it, as ]] pages back
+  -- (Slack's --latest leaves its own time out, so a microsecond after it).
+  local function go()
+    for i, row in ipairs(lists[buf] and lists[buf].rows or {}) do
+      -- (the last answer's rows may not be drawn yet: then once Slack answered)
+      if row_id(row) == focus and i <= vim.api.nvim_buf_line_count(buf) then
+        for _, w in ipairs(vim.fn.win_findbuf(buf)) do vim.api.nvim_win_set_cursor(w, { i, 0 }) end
+        M.read(row, buf)
+        return true
+      end
+    end
+  end
+  local function go_or_page()
+    if go() or kind ~= 'channel' or not lists[buf] or #lists[buf].latest > 0 then return end
+    local sec, us = focus:match('/(%d+)%.(%d+)$')
+    if not sec then return end
+    us = tonumber(us) + 1
+    lists[buf].latest = { us > 999999 and (tonumber(sec) + 1) .. '.000000' or string.format('%s.%06d', sec, us) }
+    M.reload(buf, go)
+  end
+  M.reload(buf, focus and not go() and go_or_page or nil)
   if not prefetch_wanted then
     prefetch_wanted = true
     vim.defer_fn(function() M.prefetch() end, 5000)
@@ -1287,6 +1311,19 @@ local function show(list, row, msgs, keep)
       (#msgs > 1 and ('  ·  thread, ' .. count(#msgs - 1, 'reply', 'replies')) or '') ..
       '%=' .. (index > 0 and (index .. ' of ' .. #state.rows .. ' ') or '')
   look.paint(list)
+end
+
+-- in_channel(): gc, the message on the cursor (in the reader: the one it shows) in its own channel or DM, the
+-- cursor on it (a reply: on its thread's first message) and its thread in the reader, so what was said around it
+-- is there to read; Ctrl-o comes back to the list it came from. For Later's tasks, whose e completes them there.
+function M.in_channel()
+  local ctx = context()
+  if not ctx then return end
+  local row, state = ctx.row, lists[ctx.list]
+  local name = channel_name(state.ws, row.channel)
+  if name == row.channel and row.cname then name = row.cname end
+  for _, w in ipairs(vim.fn.win_findbuf(ctx.list)) do vim.api.nvim_set_current_win(w) break end
+  M.open(state.ws, 'channel', { id = row.channel, name = name }, nil, row.channel .. '/' .. (row.thread_ts or row.ts))
 end
 
 -- read([row, list, force, keep]): the thread of the row on the cursor's line (or row of list) in the reader (show).
