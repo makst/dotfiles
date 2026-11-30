@@ -6,22 +6,6 @@ Ghostty opens straight into tmux, tmux holds the shells, nvim sessions and agent
 its own window and git worktree), and one base16 colour scheme is shared by all of them. Around the agents sits
 a harness layer they all share: instructions, hooks, skills, a sandbox and checks they run on their own work.
 
-```mermaid
-flowchart TB
-  subgraph aerospace ["AeroSpace: windows and workspaces"]
-    subgraph ghostty ["Ghostty: the terminal"]
-      subgraph tmux ["tmux: sessions, windows, panes and the pickers"]
-        zsh["zsh: the shell"]
-        nvim["nvim: the editor"]
-        agents["agents: Claude Code, Codex, each in its own window and worktree"]
-      end
-    end
-    ides["VS Code, Android Studio: nvim's keys"]
-  end
-  theme[("base16 theme")] -.-> ghostty & tmux & nvim
-  nvim -. "the same keys" .-> ides
-```
-
 | Layer | Tool | Docs |
 |---|---|---|
 | Install and update | Homebrew (`Brewfile`), `setup_dotfiles`, `check_dotfiles` (also CI), `check_mac` | [setup](docs/setup.md) |
