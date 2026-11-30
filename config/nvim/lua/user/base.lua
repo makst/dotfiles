@@ -1,5 +1,7 @@
 -- nvim's own options, before any plugin: encoding, leader, clipboard, indent. Loaded by config/nvim/init.lua.
-vim.cmd('autocmd!')
+-- No `autocmd!` at start: it would also wipe what a UI registers before the config runs (ShadowVim waits on its
+-- VimEnter autocmd and never attaches). ,re clears them instead, in reload_nvim_conf below.
+local group = vim.api.nvim_create_augroup('user.base', { clear = true })
 
 vim.scriptencoding = 'utf-8'
 vim.opt.encoding = 'utf-8'
@@ -49,6 +51,7 @@ vim.opt.listchars = { space = '·', eol = '$', tab = '>-', extends = '>', preced
 
 -- Turn off paste mode when leaving insert
 vim.api.nvim_create_autocmd('InsertLeave', {
+  group = group,
   pattern = '*',
   command = 'set nopaste'
 })
@@ -56,6 +59,7 @@ vim.api.nvim_create_autocmd('InsertLeave', {
 -- Reload files changed outside nvim (agents, git) when coming back to nvim, its tmux pane or a buffer.
 -- 'autoread' alone only acts once something checks the timestamps.
 vim.api.nvim_create_autocmd({ 'FocusGained', 'BufEnter', 'CursorHold', 'TermLeave' }, {
+  group = group,
   pattern = '*',
   callback = function()
     if vim.fn.getcmdwintype() == '' then vim.cmd('checktime') end
@@ -78,6 +82,8 @@ function _G.reload_nvim_conf()
     end
   end
 
+  -- the config's ungrouped autocmds, so dofile doesn't add them twice; not in ShadowVim, whose own keep it in sync
+  if not vim.g.shadowvim then vim.cmd('autocmd!') end
   dofile(vim.env.MYVIMRC)
   vim.notify('Nvim configuration reloaded!', vim.log.levels.INFO)
 end
