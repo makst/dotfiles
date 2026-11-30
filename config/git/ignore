@@ -15,5 +15,9 @@ buildServer.json
 .codetour/review.json
 .codetour/_active_tour.txt
 
+# direnv (docs/direnv.md): a personal part next to a project's committed .envrc, and its cache
+.envrc.local
+.direnv/
+
 # Claude Code's sandbox: the files it tracks writes in (added by Claude Code)
 **/.claude/.cc-writes/

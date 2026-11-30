@@ -49,6 +49,7 @@ brew "tree-sitter"                 # parser library for nvim treesitter
 brew "tree-sitter-cli"             # compiles the nvim treesitter parsers
 brew "podman"                      # containers, `docker` (~/bin/docker): setup_podman, docs/podman.md
 brew "docker-compose"              # `docker compose` on podman (docs/podman.md)
+brew "direnv"                     # a project's .envrc sets its environment on cd (AWS_PROFILE, PATH): hook in zsh/.zshdefault, setup_direnv, docs/direnv.md
 brew "awscli"                      # aws (docs/aws.md), profiles in ~/.aws/config; brings its own zsh completion
 brew "kubernetes-cli"              # `k` aliases in zsh/.aliases
 brew "hyperfine"                   # benchmarks, `timezsh`

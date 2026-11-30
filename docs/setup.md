@@ -282,6 +282,7 @@ directory in the link's place (not a link) to the Trash, as `<name>-<time>`, and
 | `setup_podman` | links `~/bin/docker` to podman, makes podman's VM if it's missing and starts it, removes connections to a VM that's gone (see [podman](podman.md)) |
 | `setup_fzf` | moves the `~/.fzf.zsh` link an earlier setup made to the Trash; zsh sources `config/fzf/fzf.zsh` from the checkout, no link |
 | `setup_atuin` | links `~/.atuin/config.toml`, imports the zsh history the first time, if there is one |
+| `setup_direnv` | links `~/.config/direnv/direnv.toml` (see [direnv](direnv.md#config)) |
 | `setup_btop` | links `~/.config/btop/btop.conf` |
 | `setup_himalaya` | links himalaya's shared settings and this Mac's mail accounts, which it copies from `config/machine` when missing, links `zsh/bin/inbox_triage` as `~/.local/bin/inbox_triage` and copies its starting rules when missing (see [himalaya](himalaya.md#config)) |
 | `setup_neverest` | links neverest's shared settings and this Mac's mail logins, which it copies from `config/machine` when missing, and makes `~/.local/state/neverest` for the mail stores, readable by you only; never connects to a server (see [neverest](neverest.md#config)) |
@@ -353,73 +354,76 @@ flowchart LR
     r5["config/btop"]
     r6["config/claude"]
     r7["config/codex"]
-    r8["config/ghostty"]
-    r9["config/git"]
-    r10["config/github"]
-    r11["config/himalaya"]
-    r12["config/ideavim"]
-    r13["config/neverest"]
-    r14["config/nvim"]
-    r15["config/readline"]
-    r16["config/tmux"]
-    r17["config/vscode"]
-    r18["the whole repo"]
-    r19["zsh/bin"]
+    r8["config/direnv"]
+    r9["config/ghostty"]
+    r10["config/git"]
+    r11["config/github"]
+    r12["config/himalaya"]
+    r13["config/ideavim"]
+    r14["config/neverest"]
+    r15["config/nvim"]
+    r16["config/readline"]
+    r17["config/tmux"]
+    r18["config/vscode"]
+    r19["the whole repo"]
+    r20["zsh/bin"]
   end
   subgraph home ["this Mac"]
-    h20["/etc/codex"]
-    h21["~/.atuin"]
-    h22["~/.claude"]
-    h23["~/.codex"]
-    h24["~/.config/aerospace"]
-    h25["~/.config/btop"]
-    h26["~/.config/ghostty"]
-    h27["~/.config/git"]
-    h28["~/.config/github"]
-    h29["~/.config/himalaya"]
-    h30["~/.config/neverest"]
-    h31["~/.config/nvim"]
-    h32["~/.config/tmux"]
-    h33["~/.editrc"]
-    h34["~/.gitconfig"]
-    h35["~/.himalayarc"]
-    h36["~/.ideavimrc"]
-    h37["~/.inputrc"]
-    h38["~/.local/bin"]
-    h39["~/.neverestrc"]
-    h40["~/.zshrc"]
-    h41["~/bin"]
-    h42["~/dotfiles"]
-    h43["~/Library/Application Support/Code/User"]
+    h21["/etc/codex"]
+    h22["~/.atuin"]
+    h23["~/.claude"]
+    h24["~/.codex"]
+    h25["~/.config/aerospace"]
+    h26["~/.config/btop"]
+    h27["~/.config/direnv"]
+    h28["~/.config/ghostty"]
+    h29["~/.config/git"]
+    h30["~/.config/github"]
+    h31["~/.config/himalaya"]
+    h32["~/.config/neverest"]
+    h33["~/.config/nvim"]
+    h34["~/.config/tmux"]
+    h35["~/.editrc"]
+    h36["~/.gitconfig"]
+    h37["~/.himalayarc"]
+    h38["~/.ideavimrc"]
+    h39["~/.inputrc"]
+    h40["~/.local/bin"]
+    h41["~/.neverestrc"]
+    h42["~/.zshrc"]
+    h43["~/bin"]
+    h44["~/dotfiles"]
+    h45["~/Library/Application Support/Code/User"]
   end
-  o44["/opt/homebrew/bin"]
-  o45["~/.config/dotfiles"]
-  r1 --> h40
-  o44 --> h41
-  o45 --> h35
-  o45 --> h39
-  r2 --> h24
-  r3 --> h22
+  o46["/opt/homebrew/bin"]
+  o47["~/.config/dotfiles"]
+  r1 --> h42
+  o46 --> h43
+  o47 --> h37
+  o47 --> h41
+  r2 --> h25
   r3 --> h23
-  r4 --> h21
-  r5 --> h25
-  r6 --> h22
-  r7 --> h20
-  r7 --> h23
-  r8 --> h26
-  r9 --> h27
-  r9 --> h34
-  r10 --> h28
-  r11 --> h29
-  r12 --> h36
-  r13 --> h30
-  r14 --> h31
+  r3 --> h24
+  r4 --> h22
+  r5 --> h26
+  r6 --> h23
+  r7 --> h21
+  r7 --> h24
+  r8 --> h27
+  r9 --> h28
+  r10 --> h29
+  r10 --> h36
+  r11 --> h30
+  r12 --> h31
+  r13 --> h38
+  r14 --> h32
   r15 --> h33
-  r15 --> h37
-  r16 --> h32
-  r17 --> h43
-  r18 --> h42
-  r19 --> h38
+  r16 --> h35
+  r16 --> h39
+  r17 --> h34
+  r18 --> h45
+  r19 --> h44
+  r20 --> h40
 ```
 <!-- end links_diagram -->
 
@@ -428,6 +432,7 @@ flowchart LR
 | `~/dotfiles` | the repo, wherever it's cloned (`~/.ssh/config` and `~/.gitconfig` use this path) |
 | `~/.zshrc` | `.zshrc` |
 | `~/.atuin/config.toml` | `config/atuin/config.toml` |
+| `~/.config/direnv/direnv.toml` | `config/direnv/direnv.toml` |
 | `~/.config/btop/btop.conf` | `config/btop/btop.conf` |
 | `~/.config/himalaya/config.toml` | `config/himalaya/config.toml` |
 | `~/.himalayarc` | `~/.config/dotfiles/himalaya.toml`, this Mac's mail accounts (not in the repo) |

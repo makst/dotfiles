@@ -173,3 +173,6 @@ add-zsh-hook precmd _prompt_gcloud
 
 # zoxide: `z foo` jumps to the best match; `zi` (zsh/functions/zsh.zsh) picks through the picker
 cached_eval zoxide zoxide init zsh
+
+# direnv: loads a project's .envrc when you cd in and unloads it when you leave (docs/direnv.md)
+cached_eval direnv direnv hook zsh

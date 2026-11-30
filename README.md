@@ -20,6 +20,7 @@ a harness layer they all share: instructions, hooks, skills, a sandbox and check
 | Codex CLI | a second agent tool, `agent --tool codex`: hooks, skills and instructions shared with Claude Code | [codex](docs/codex.md) |
 | iOS and Android apps | nvim (sourcekit-lsp, xcodebuild.nvim; kotlin-lsp, Gradle) next to Xcode and Android Studio | [mobile](docs/mobile.md) |
 | Vim keys everywhere | nvim's keys in VS Code (vim extension) and Android Studio (IdeaVim) | [vim-keys](docs/vim-keys.md) |
+| Project environment | direnv: a project's `.envrc` sets `AWS_PROFILE`, `PATH` and other variables when you `cd` in | [direnv](docs/direnv.md) |
 | AWS | aws CLI with SSO logins; Claude Code reads, can't change | [aws](docs/aws.md) |
 | Google Cloud | gcloud, bq, gsutil on work Macs; Claude Code reads, can't change | [gcloud](docs/gcloud.md) |
 | Containers | podman in a VM as `docker` and `docker compose`, no Docker Desktop | [podman](docs/podman.md) |
@@ -105,6 +106,7 @@ prepare-zsh-install.sh    first-run bootstrap (bash, before zsh exists)
 .zshrc                    sources zsh/*; everything else is linked from config/
 zsh/                      shell config, aliases, functions/<tool>.zsh (setup_dotfiles: functions/setup.zsh), bin/ (agent_ask)
 config/atuin/             shell history search
+config/direnv/            direnv: quiet loading, a warning for a slow .envrc
 config/btop/              btop: vim keys, the terminal's colours
 config/himalaya/          mail: the Gmail and Posteo accounts' shared settings (addresses and logins are per Mac)
 config/neverest/          mail sync: the synced accounts' shared settings (logins are per Mac)

@@ -14,7 +14,8 @@ What it is
   the short-lived role credentials by itself until the access portal session ends. The token and the role
   credentials are cached in `~/.aws/sso/cache` and `~/.aws/cli/cache`.
 - **No profile is the default.** Each command names its account with `--profile`, so nothing goes to an
-  account by accident.
+  account by accident. In a project, its `.envrc` can set `AWS_PROFILE` when you `cd` in
+  ([direnv](direnv.md)).
 
 ### What Claude Code can do
 

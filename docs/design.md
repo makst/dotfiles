@@ -118,6 +118,7 @@ hand the job to it instead of doing it their own way.
 | Slack | slackcli, the CLI, logged in with a browser's Slack session | nvim's Slack (`;#`, `slack`) and scripts run its commands with `--json`; the Slack app stays for live chat and calls ([slack](slack.md)) |
 | Formatting | the formatter the project configures (prettier, ruff, stylua, shfmt, gofmt, …) | conform in nvim on save, Claude Code's format hook after its edits; neither brings a style of its own |
 | Language versions | fnm for node, uv for python | `setup_node` and `setup_python`; fnm installs a project's pinned node on `cd`; Homebrew's node, which nvim's language servers run on, stays off `PATH` ([nvim](nvim.md#decisions)) |
+| Per-project environment | direnv | a project's `.envrc` sets `AWS_PROFILE`, `PATH` and variables on `cd`; fnm stays the owner of node versions and uv of python ([direnv](direnv.md)) |
 | Containers | podman in its VM | `docker` and `docker compose` are podman ([podman](podman.md)) |
 | SSH keys | Secretive | git signs and pushes through its agent ([git](git.md)) |
 | Colours | the base16 theme, as the terminal's 16 ANSI colours | every tool that draws in the terminal ([theme](theme.md)) |

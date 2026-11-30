@@ -11,10 +11,10 @@ What it is
   `real_script_dir` for the functions (also in a shell that has them without reading `.zshrc`, such as Claude
   Code's), and sources the files in [Config](#config) in order.
 - **Start-up** stays fast because nothing slow runs at start. `starship init`, `zoxide init`, `fzf --zsh`,
-  `atuin init`, vivid's colours and lesspipe print shell code; `cached_eval` (in `.zshrc`) keeps that output
-  in `~/.cache/zsh` and only reruns the tool when it was upgraded. Homebrew's environment is written out
-  instead of running `brew shellenv`. Completion is initialised from a dump in `~/.cache/zsh`, rebuilt and
-  security-checked once a day.
+  `atuin init`, `direnv hook`, vivid's colours and lesspipe print shell code; `cached_eval` (in `.zshrc`) keeps
+  that output in `~/.cache/zsh` and only reruns the tool when it was upgraded. Homebrew's environment is
+  written out instead of running `brew shellenv`. Completion is initialised from a dump in `~/.cache/zsh`,
+  rebuilt and security-checked once a day.
 - **Completion** goes through fzf (fzf-tab), matches case-insensitively and inside words, and `cd -<Tab>`
   picks from the directories visited in this shell. Typing a directory name alone `cd`s into it.
 - **Commands with no completion of their own still complete**: a script's subcommands and flags come from the

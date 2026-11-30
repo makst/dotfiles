@@ -1,0 +1,9 @@
+# direnv: loads a project's .envrc when you cd into it and unloads it when you leave (docs/direnv.md).
+# ~/.config/direnv/direnv.toml links here (setup_direnv in zsh/functions/direnv.zsh). Every option:
+# `man direnv.toml`
+
+[global]
+# a bare "direnv: export +AWS_PROFILE ~PATH" line on every cd is noise; the loading and unloading messages stay
+hide_env_diff = true
+# a slow .envrc (a login, a network call) prints a warning after this long, instead of the prompt just hanging
+warn_timeout = "5s"

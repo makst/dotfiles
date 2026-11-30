@@ -53,6 +53,17 @@ check_private() {
   note="zsh/.private, nvim's hidden/"
 }
 
+# the files direnv keeps beside a project's .envrc: .envrc.local holds personal values and secrets
+# (docs/direnv.md), so git's global ignore file has to cover it, or a `git add .` in a project publishes it
+check_envrc_local() {
+  local p
+  for p in .envrc.local .direnv/x; do
+    git -c core.excludesFile=config/git/ignore check-ignore -q --no-index -- $p ||
+      print -r -- "$p: not in config/git/ignore"
+  done
+  note="config/git/ignore"
+}
+
 # config/claude, config/agent and config/codex are ~/.claude, ~/.codex (and each other tool's home) on every
 # machine, next to work projects' own setups: they name no machine path (/opt/homebrew, a home), nothing of
 # this repo (real_script_dir, ~/.config/dotfiles, the repo's own path) and no tool of this Mac beyond zsh, jq,
@@ -122,6 +133,7 @@ check_triage() {
 check "no tokens or private keys" check_secrets
 check "only example and noreply email addresses" check_emails
 check "the private files are ignored and untracked" check_private
+check ".envrc.local and .direnv/ are ignored in every repo" check_envrc_local
 check "config/claude, config/agent and config/codex name nothing of this Mac or repo" check_claude_global
 check "nothing reaches for Intel Homebrew or Rosetta" check_arm64
 check "no code deletes for good" check_deletes
