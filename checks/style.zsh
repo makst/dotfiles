@@ -1,9 +1,9 @@
 # Style checks: the conventions CLAUDE.md, "When changing something", sets for every change, which nothing
 # else would notice breaking: each Brewfile package says what uses it, colours are ANSI names, each zsh
-# function has a comment that says how to call it, lists go through the picker and are in its list, headings
-# stand apart from the text above, docs pages keep the section order of docs/design.md, each file says at the
-# top who uses it, prose wraps at about 110 columns, table rows have the header's cells, $(…) inside ${…} is
-# quoted, scripts are zsh and executable.
+# function has a comment that says how to call it (arguments, then a colon and what it does), lists go through
+# the picker and are in its list, headings stand apart from the text above, docs pages keep the section order of
+# docs/design.md, each file says at the top who uses it, prose wraps at about 110 columns, table rows have the
+# header's cells, $(…) inside ${…} is quoted, scripts are zsh and executable.
 # They only warn (check -w): a missed convention doesn't break the setup. Sourced by check_dotfiles;
 # lib.zsh has the helpers and indexes.
 
@@ -68,6 +68,28 @@ check_function_edges() {
         b = $0; sub(/^[^{]*\{/, "", b); sub(/\} *$/, "", b)
         if (pass(b)) print where ": " fname " only hands its arguments to another; call that one"
       } else { start = 1; lines = 0; body = "" }
+    }
+    { n = 0 }
+  ' $zsh
+  note=$(count $#zsh file)
+}
+
+# usage lines: Tab completes a function from its comment's first line (_usage_function in zsh/functions/zsh.zsh),
+# which says its arguments, then `: ` and what it does (`# gland [--no-check] [branch]: lands…`). Without the
+# `: ` the words of the description would count as arguments. Names starting with _ and zle widgets aren't
+# completed, so they're left out, and so are the hooks' scripts (not shell functions).
+check_usage_lines() {
+  local -a zsh=(${(M)${(f)"$(zsh_files)"}:#zsh/functions/*})
+  awk '
+    function name_of(line) { sub(/^function +/, "", line); sub(/[ ({].*/, "", line); return line }
+    FNR == 1 { n = 0 }
+    /^[[:space:]]*$/ { n = 0; next }
+    /^[[:space:]]*#/ { if (!n) first = $0; n++; next }
+    /^(function +[A-Za-z_][A-Za-z0-9_:-]*|[A-Za-z_][A-Za-z0-9_:-]* *\(\)) *(\(\))? *\{/ {
+      fname = name_of($0)
+      if (n && fname !~ /^_/ && fname !~ /-widget$/ && (index(first, "# " fname) == 1 || index(first, "# Usage: " fname) == 1) \
+          && first !~ /(: |  )/ && first !~ /^# [^ ]+:/)
+        print FILENAME ":" FNR ": the first line of " fname "'"'"'s comment has no `: ` before what it does"
     }
     { n = 0 }
   ' $zsh
@@ -289,6 +311,7 @@ check -w "each Brewfile package says what uses it" check_brew_comments
 check -w "colours are ANSI names, not hex" check_hex_colours
 check -w "each zsh function has a comment" check_function_comments
 check -w "each zsh function's comment says how to call it, none only passes on" check_function_edges
+check -w "a function's usage line says its arguments, a colon, what it does (Tab completes from it)" check_usage_lines
 check -w "lists go through the picker, not a bare fzf" check_picker
 check -w "every picker is in picker.zsh's list" check_picker_list
 check -w "headings have an empty line above them" check_headings

@@ -271,6 +271,28 @@ check_settings_merge() {
   note="6 cases"
 }
 
+# _usage_split (zsh/functions/zsh.zsh), the one reader of usage lines for Tab completion and `;?`: a line of a
+# function and the two shapes of a script's are cut into spec, description and tail, and a line of another
+# command is refused. What Tab then offers from the spec is looked at by hand (docs/zsh.md, "Completion").
+check_usage_split() {
+  local -a cases=(
+    'gland|gland [--no-check] [branch]: lands your own branch|[--no-check] [branch]|lands your own branch'
+    'agent|agent [--tool <t>] <name> [args…]: the tool in a worktree|[--tool <t>] <name> [args…]|the tool in a worktree'
+    'review.sh|review.sh  what it does|\0|what it does'
+    'timezsh|timezsh: how long start-up takes|\0|how long start-up takes'
+    'agent_ask|agent_ask_edit <prompt>: another command|FAIL|'
+  )
+  local c f got
+  for c in $cases; do
+    f=("${(@s:|:)c}")
+    got=$(zsh -fc 'source zsh/functions/zsh.zsh; _usage_split "$1" "$2" || { print FAIL; exit }
+      print -r -- "${reply[1]}|${reply[2]}"' _ $f[1] $f[2])
+    [[ $got == "${f[3]//\\0/}|$f[4]" || ( $f[3] == FAIL && $got == FAIL ) ]] ||
+      print -r -- "'$f[2]' split into '$got', expected '${f[3]//\\0/}|$f[4]'"
+  done
+  note="${#cases} lines"
+}
+
 # early <name> <function>: runs the function in the background from now on, since the agent, GitHub and tmux
 # checks below each set up their own repo, state or server and take a few hundred milliseconds. Its output and
 # exit status wait in $tmp/early.<name>.* for early_result; disowned, so the `wait` of the checks above doesn't
@@ -1189,6 +1211,7 @@ check "the notify hook notifies a permission or a question, never a finished tur
 check "the status line shows what the session reports" check_statusline
 check "new skills are linked into ~/.claude, removed ones unlinked" check_skill_links
 check "the repo's Claude settings merge into Claude Code's own" check_settings_merge
+check "usage lines split into flags and description the same for Tab and ;?" check_usage_split
 check "after a pull, the running programs reload what changed" check_reload
 check "agent_done removes a worktree only when nothing would be lost" check_agent_done
 check "_agent_worktree brings back what agent_done left" check_agent_resume

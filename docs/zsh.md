@@ -22,6 +22,12 @@ What it is
   with its line's description), and a CLI [carapace](https://carapace.sh) knows (`claude <Tab>` its
   subcommands, `claude --<Tab>` its flags, `claude --model <Tab>` the models) gets carapace's. Anything else
   completes files, as before. As everywhere in zsh, flags show once you type `-`.
+- **This setup's own functions complete from their comment**: the first line above a function, `# name [args…]:
+  what it does`, is its usage line. `agent --<Tab>` offers `--tool` with that description. A placeholder names
+  what comes next: `<branch>` the local branches, `<file>` files, `<dir>` directories, `<push|signing>` those
+  words; any other (`kctx <Tab>` for `[context]`) shows the usage line as a message, so you see what to type.
+  A function with a completion of its own (`gland`, `agent_resume`, `agent_done`) keeps it. The comment is read
+  when Tab is pressed, so start-up doesn't change.
 - **Vi mode** is zsh's own (`bindkey -v`) with a few additions in `zsh/.zshdefault`. The command line starts
   in insert mode, `jj` switches to normal mode, where the usual vim motions and operators work. The cursor is
   a bar in insert mode and a block in normal mode. In normal mode, `;` and `,` are nvim's keys (its pickers
@@ -188,7 +194,7 @@ The plugins are three Homebrew formulae, sourced from `$HOMEBREW_PREFIX/share` i
 | starship | `config/starship/starship.toml`, found through `STARSHIP_CONFIG` |
 | atuin | `config/atuin/config.toml` (linked to `~/.atuin/config.toml`); its list in fzf is `config/atuin/fzf-history`, the widget `fzf-history-widget` in `config/fzf/fzf.zsh` |
 | cached tool output, completion dump | `~/.cache/zsh` |
-| completion for commands without their own (usage lines, then carapace, then files) | `_usage` in `zsh/functions/zsh.zsh`, set as `-default-` in `zsh/.zshdefault` |
+| completion for commands without their own (a function's comment or a script's usage lines, then carapace, then files) | `_usage` in `zsh/functions/zsh.zsh`, set as `-default-` in `zsh/.zshdefault`; `_usage_split` cuts a usage line into arguments and description for it and for `zsh_commands` |
 
 To look out for
 ---
@@ -199,6 +205,9 @@ To look out for
 - A command typed with a leading space isn't saved to history.
 - The terminal's settings are frozen (`ttyctl -f`): a program that exits with the terminal still raw can't
   leave the shell typing `^C` for `C-c`. `stty` on its own changes nothing past its command; `ttyctl -u` first.
+- A function completes from its comment only when the first line is `# name <args>: <what it does>`
+  (`checks/style.zsh` warns otherwise); a placeholder with `|` between spaces (`[a | b]`) is shown as a message,
+  not split into choices. A function from elsewhere (a plugin's) has no such comment and goes on to the rest.
 - A script completes from its usage lines only when they follow the header shape (`# Usage: name …`, further
   forms on indented `#` lines, a description after two spaces); a form's first word is offered as a
   subcommand, `<…>` completes files. The `claude` wrapper's own `--read-only` isn't among carapace's flags.

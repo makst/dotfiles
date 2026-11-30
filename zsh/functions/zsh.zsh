@@ -8,6 +8,96 @@ timezsh() {
   hyperfine --warmup 3 --shell=none "${1-$SHELL} -i -c exit"
 }
 
+# _usage_split <name> <line>: splits a usage line (the comment text after `# `, without `Usage: `) of <name>
+# into reply=(spec description tail), or fails when the line isn't <name>'s. spec is what follows the name up
+# to the description (`[--no-check] [branch]`); the description starts after `: ` or two spaces; tail is all
+# of it (`[--no-check] [branch]: lands…`), what `;?` shows. The one reader of usage lines: _usage (scripts
+# and functions) and zsh_commands use it, so a line means the same in Tab completion and in `;?`.
+function _usage_split() {
+  setopt local_options extended_glob
+  local name=$1 rest=$2 spec desc
+  [[ $rest == "$name" || $rest == "$name"[[:space:]:]* ]] || return 1
+  rest=${rest#"$name"}
+  local tail=${${rest#:}##[[:space:]]#}
+  if [[ $rest == :* ]]; then spec= desc=$tail
+  elif [[ $rest == [[:space:]][[:space:]]* ]]; then spec= desc=$tail
+  else
+    spec=${${rest##[[:space:]]#}%%[[:space:]][[:space:]]*}
+    desc=${${${rest##[[:space:]]#}#"$spec"}##[[:space:]]#}
+    [[ -z $desc && $spec == *': '* ]] && desc=${spec#*: } spec=${spec%%: *}
+  fi
+  reply=("$spec" "$desc" "$tail")
+}
+
+# _usage_function: completion of a function of this setup from the comment above it (`# name [args…]: what
+# it does`, checked by checks/style.zsh): its flags with the description, and for a positional argument what
+# its placeholder names: <branch> the local branches, <file> files, <dir> directories, <a|b> those words;
+# any other shows the usage line as a message. Fails with 2 when the function has no such comment (a
+# function from elsewhere), so _usage goes on. The comment is read when Tab is pressed, from the file zsh
+# says the function came from, so start-up reads nothing. Called by _usage, in its completion context.
+function _usage_function() {
+  setopt local_options extended_glob
+  local name=$words[1] src=${functions_source[$words[1]]} spec desc line
+  [[ $name != _* && -r $src ]] || return 2
+  local -a lines=("${(@f)$(< $src)}")
+  local -i n j
+  for (( n = 1; n <= $#lines; n++ )); do
+    [[ $lines[n] == ("function $name"[[:space:]\(\{]*|"$name("*|"$name ("*) ]] && break
+  done
+  (( n <= $#lines )) || return 2
+  for (( j = n; j > 1; j-- )); do [[ $lines[j-1] == '#'* ]] || break; done
+  (( j < n )) || return 2
+  line=${${lines[j]#\#}# }
+  _usage_split $name "${line#Usage: }" || return 2
+  spec=$reply[1] desc=$reply[2]
+
+  # the usage line's words: a flag (and its <arg>, which takes the next word), or a placeholder
+  local -a toks=(${=spec}) flags pos typed=(${words[2,CURRENT-1]}) seen
+  local -A argflag
+  local -i i k=0 more=0 piped=0
+  local t next prev=$words[CURRENT-1]
+  [[ $spec == *' | '* ]] && piped=1
+  for (( i = 1; i <= $#toks; i++ )); do
+    t=${toks[i]//[\[\]]/} next=${toks[i+1]//[\[\]]/}
+    if [[ $t == -[-[:alnum:]]* ]]; then
+      t=${t%%[=<]*}
+      flags+=($t)
+      [[ $next == '<'* ]] && { argflag[$t]=$next; (( i++ )) }
+    elif [[ $t == ('<'*'>'|*…|*...) || ${toks[i]} == '['*']' ]]; then
+      (( piped )) || pos+=(${t%%(…|...)})
+      [[ $t == *(…|...) ]] && more=1
+    fi
+  done
+  (( CURRENT > 2 && $+argflag[$prev] )) && { _message -r ${argflag[$prev]}; return }
+
+  # the flags still unused, once `-` is typed
+  if [[ $PREFIX == -* ]]; then
+    local -a opts
+    for t in $flags; do
+      (( ${typed[(Ie)$t]} )) && continue
+      opts+=("$t${desc:+:${desc//:/\\:}}")
+    done
+    _describe -t options option opts
+    return
+  fi
+
+  # the positional word being completed: the typed ones that are neither a flag nor a flag's argument
+  for (( i = 1; i <= $#typed; i++ )); do
+    if (( $+argflag[$typed[i]] )); then (( i++ )); elif [[ $typed[i] != -* ]]; then (( k++ )); fi
+  done
+  local want=$pos[k+1]
+  (( k >= $#pos && more )) && want=$pos[-1]
+  want=${${want#<}%>}
+  case $want in
+    '') (( more )) || return 1; _files ;;
+    branch*) compadd -- ${(f)"$(git for-each-ref --format='%(refname:short)' refs/heads 2> /dev/null)"} ;;
+    *file*|path*) _files ;;
+    dir*) _files -/ ;;
+    *'|'*) compadd -- ${(s:|:)want} ;;
+    *) _message -r "$name $spec${desc:+  $desc}" ;;
+  esac
+}
+
 # _usage: Tab completion for a command with none of its own (zsh's -default-, set in zsh/.zshdefault): a
 # script's subcommands and flags from the usage lines at its top, each subcommand with its line's description.
 # Every script here starts that way: `# Usage: name …`, more forms on the indented `#` lines below, a
@@ -18,6 +108,12 @@ timezsh() {
 function _usage() {
   setopt local_options extended_glob
   local cmd=${words[1]/#\~/$HOME} name=${words[1]:t} file line body rest spec desc
+  # a function of this setup: its comment is the usage line (_usage_function); other functions go on below
+  if [[ $words[1] != */* ]] && (( $+functions[$name] )); then
+    _usage_function
+    local -i rc=$?
+    (( rc == 2 )) || return rc
+  fi
   [[ $cmd == */* ]] && file=$cmd || file=${commands[$cmd]}
   local -a specs descs
   local -i n=0 inblock=0
@@ -32,14 +128,8 @@ function _usage() {
     else continue
     fi
     # a form of another command in the same header (agent_ask_edit in agent_ask's) is skipped
-    [[ $rest == "$name" || $rest == "$name"[[:space:]]* ]] || continue
-    rest=${rest#"$name"}
-    if [[ $rest == [[:space:]][[:space:]]* ]]; then spec= desc=${rest##[[:space:]]#}
-    else
-      spec=${${rest##[[:space:]]#}%%[[:space:]][[:space:]]*}
-      desc=${${${rest##[[:space:]]#}#"$spec"}##[[:space:]]#}
-      [[ -z $desc && $spec == *': '* ]] && desc=${spec#*: } spec=${spec%%: *}
-    fi
+    _usage_split $name "$rest" || continue
+    spec=$reply[1] desc=$reply[2]
     specs+=("$spec") descs+=("$desc")
   done < $file
   if (( ! $#specs )); then
@@ -119,9 +209,7 @@ function zsh_commands() {
     function emit(name, line) {
       if (name ~ /^_/ || name ~ /-widget$/) return
       d = desc; sub(/^# */, "", d); sub(/^Usage: */, "", d)
-      if (index(d, name) == 1 && substr(d, length(name) + 1, 1) ~ /^[ :]?$/) d = substr(d, length(name) + 1)
-      sub(/^:? */, "", d)
-      printf "%s\t%-18s \033[90m%s\033[0m\t%s\t%d\t%d\n", name, name, d, FILENAME, line, start ? start : line
+      printf "%s\037%s\037%s\037%d\037%d\n", name, d, FILENAME, line, start ? start : line
     }
     FNR == 1 { start = 0; desc = ""; alias = 0 }
     /^#!/ { next }
@@ -134,7 +222,11 @@ function zsh_commands() {
     # an alias keeps the comment for the next one: a group of aliases has one comment
     /^(alias |\[\[.*&& alias )/ { n = $0; sub(/.*alias /, "", n); sub(/=.*/, "", n); emit(n, FNR); alias = 1; next }
     { start = 0; desc = ""; alias = 0 }
-  ' $files | sort -t $'\t' -k1,1 -u
+  ' $files | sort -t $'\037' -k1,1 -u | while IFS=$'\037' read -r name d file line start; do
+    # the rest of the usage line after the name (_usage_split), dimmed; a comment of another shape as it is
+    _usage_split $name "$d" && d=$reply[3]
+    printf '%s\t%-18s \e[90m%s\e[0m\t%s\t%d\t%d\n' $name $name "$d" $file $line $start
+  done
 }
 
 # setup_node: installs the latest node LTS with fnm (Brewfile, zsh/.exports), makes it the default and
