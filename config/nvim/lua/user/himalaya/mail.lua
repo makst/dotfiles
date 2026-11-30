@@ -946,11 +946,11 @@ function M.note()
     end })
 end
 
--- hand_over(): p in a task list (the selection's tasks, or the cursor's) or its reader: each message read
+-- hand_over([ctx]): p in a task list (the selection's tasks, or the cursor's) or its reader: each message read
 -- (without --seen) and handed with its kept title and your note to the inbox agent (user/messages/tasks), which
 -- drafts an answer for r to start from; nothing is sent
-function M.hand_over()
-  local ctx = context()
+function M.hand_over(ctx)
+  ctx = ctx or context()
   if not ctx or not in_todo(ctx) then return end
   local read, left = {}, #ctx.envelopes
   -- once every message is read (or failed to be), the ones read go over, in the list's order
@@ -971,6 +971,19 @@ function M.hand_over()
       one_done()
     end, { on_fail = one_done })
   end
+end
+
+-- follow_up(): P in a task list or its reader: tell the inbox agent something about this task, "About <task>: "
+-- pasted into its prompt for you to finish; a task it doesn't have yet is handed over as p does
+-- (user/messages/tasks)
+function M.follow_up()
+  local ctx = context()
+  if not ctx or not in_todo(ctx) then return end
+  local env = ctx.envelopes[1]
+  if not env.messageId then return vim.notify('This message has no Message-ID to know it by', vim.log.levels.WARN) end
+  ctx.envelopes, ctx.ids = { env }, { env.id }
+  tasks.follow_up(triage.key_mail(ctx.account, env.messageId), sender(env) .. ', "' .. (env.subject or '') .. '"',
+    function() M.hand_over(ctx) end)
 end
 
 -- page(delta): the next (1) or previous (-1) page of the list

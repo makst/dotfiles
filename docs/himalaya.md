@@ -141,6 +141,10 @@ title, ✎ when you wrote a note, ✉ when the agent drafted an answer.
    your note, to the inbox agent (`agent_inbox`, [agent](agent.md#the-inbox-agent)): a coding agent in a tmux
    window named `inbox`, started for it the first time, or one already there, where the line asking it is
    pasted for you to send with Enter. It drafts an answer to each and sends nothing.
+   **Steer it** while it works or after: `P` on a task jumps to the agent with `About <the task>: ` in its
+   prompt, for you to finish ("shorter, and offer Thursday instead") and send; a task it doesn't have yet is
+   handed over as with `p`. In its window you can also type at any time: Enter queues a message for its next
+   step, Esc stops it to listen. It rewrites the draft, and the next `r` reads the new one.
 3. **Answer**: when a row shows ✉, `r` opens the reply with the agent's draft in it, as you would have
    written it: read it, fix what it left as `TODO:`, and `:w` to send or save it as a draft, as always.
 4. **Finish**: `e` takes the star away (Slack: completes it in Later), and its title, note and draft go too.
@@ -215,7 +219,8 @@ In a list and in the reader (`;?` lists them):
 | `,e` | show / hide the sidebar (and move into it when showing) |
 | `,n` | in the `todo` view (any list searched with `is:flagged`) or its reader: your note on the task, what to do and how to go about it, in a window of its own (`:w` saves, `q` closes, saved empty it goes); its first line shows at the end of the row (✎ next to triage's title), until `e` finishes the task |
 | `p` | in the `todo` view or its reader: the task (on a selection, each task in it) to the inbox agent, which drafts an answer that `r` then starts from ([Working through the tasks](#working-through-the-tasks)); `p` as in a picker's `alt-p`, put to the agent |
-| `r` on a task with ✉ | the reply starts from the agent's draft |
+| `P` | in the `todo` view or its reader: tell the inbox agent something about this task: its window, with `About <task>: ` in the prompt for you to finish; a task it doesn't have yet (or no agent running) is handed over as with `p` |
+| `r` on a task with ✉ | the reply starts from the agent's draft (the newest: close an open reply and `r` again after asking for a change) |
 | `gf` | the attachments in yazi, in a tmux window of its own: `j`/`k` go from one to the next with a preview (images and PDF pages drawn), Enter opens one in its app, Space marks several, `q` comes back |
 | `ga` / `go` | save the attachments to `~/Downloads` / open the HTML in the browser (reader) |
 | `gx` | open the link under the cursor, else the nearest on the line (reader; the text shows only its label) |

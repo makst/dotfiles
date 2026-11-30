@@ -1,7 +1,7 @@
 -- The tasks of mail's and Slack's todo views (docs/himalaya.md, "Working through the tasks"): what is kept about
 -- a task beyond its star or Later entry, and handing tasks to an agent. Used by user/messages/triage (s on a
 -- task it suggested keeps its title and ask), user/himalaya/mail and user/slack/chat (,n, p, r and e in the todo
--- views). Nothing here asks himalaya or Slack: the callers read the messages and pass them in.
+-- views, and P). Nothing here asks himalaya or Slack: the callers read the messages and pass them in.
 --
 --   tasks.key_saved(ws, channel, ts)   a Slack task's key: its saved message (a mail's is triage.key_mail's)
 --   tasks.get(key)        the kept task, { title, ask, why, note, about }, or nil
@@ -19,6 +19,10 @@
 --                         answer to each into its drafts/ folder and sends nothing. items: { { key, source, from,
 --                         subject, when, text } }, text the message (or thread) as text; the kept title, ask and
 --                         note are added here. Returns the prompt file's path, or nil when tmux isn't there.
+--   tasks.follow_up(key, about, hand_over)
+--                         P: something to tell the agent about a task it has: "About <key> (<about>): " pasted
+--                         into its prompt for you to finish (agent_inbox --say); when it was never handed this
+--                         task, or no agent is running, hand_over() is called instead, as p would
 --
 -- State, ${XDG_STATE_HOME:-~/.local/state}/inbox-tasks/ (mode 700), written only here:
 --   tasks/<key>.json  a kept task: { key, kind = 'task', title, ask, why, note, about }
@@ -93,6 +97,31 @@ function M.finished(key)
   os.remove(dir .. '/' .. key .. '.json')
   cache[dir .. '/' .. key .. '.json'] = nil
   os.remove(agent .. '/drafts/' .. key .. '.md')
+end
+
+-- handed(key): whether the task went to the agent: a draft of it, or a prompt file that has it
+local function handed(key)
+  if vim.uv.fs_stat(agent .. '/drafts/' .. key .. '.md') then return true end
+  for _, file in ipairs(vim.fn.glob(agent .. '/ask-*.md', false, true)) do
+    for _, line in ipairs(vim.fn.readfile(file)) do
+      if line == '## ' .. key then return true end
+    end
+  end
+  return false
+end
+
+function M.follow_up(key, about, hand_over)
+  if not vim.env.TMUX then
+    return vim.notify('The inbox agent runs in a tmux window: start nvim in tmux', vim.log.levels.WARN)
+  end
+  if not handed(key) then return hand_over() end
+  local text = 'About ' .. key .. ' (' .. (about or ''):gsub('[\r\n]', ' ') .. '): '
+  vim.system({ 'zsh', '-i', '-c', 'agent_inbox --say "$1"', 'zsh', text }, { text = true }, function(out)
+    vim.schedule(function()
+      if out.code == 3 then return hand_over() end
+      if out.code ~= 0 then vim.notify('agent_inbox failed: ' .. vim.trim(out.stderr or ''), vim.log.levels.ERROR) end
+    end)
+  end)
 end
 
 -- prompt(items): the agent's instructions and the tasks, as Markdown

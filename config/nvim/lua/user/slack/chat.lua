@@ -1519,6 +1519,17 @@ function M.hand_over()
   if ctx and in_later(ctx) then hand_over(ctx.list, { ctx.row }) end
 end
 
+-- follow_up(): P in Later or its reader: tell the inbox agent something about this task, "About <task>: "
+-- pasted into its prompt for you to finish; a task it doesn't have yet is handed over as p does
+-- (user/messages/tasks)
+function M.follow_up()
+  local ctx = context()
+  if not ctx or not in_later(ctx) then return end
+  local row = ctx.row
+  tasks.follow_up(tasks.key_saved(ctx.ws, row.channel, row.ts), about(ctx.ws, row),
+    function() hand_over(ctx.list, { row }) end)
+end
+
 function M.hand_over_selection()
   local list = vim.api.nvim_get_current_buf()
   local state = lists[list]

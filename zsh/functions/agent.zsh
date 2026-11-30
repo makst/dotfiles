@@ -75,11 +75,14 @@ function agent() {
 # drafts/ there; it sends nothing. When a pane already runs an agent there, the line asking it to read <file> is
 # pasted into that pane's prompt, not sent, and the pane focused, as nvim's review comments are (you read it and
 # press Enter); else the tool starts in a new tmux window named inbox, told to read <file>. Without a file, just
-# goes there or starts it. Needs tmux.
+# goes there or starts it. --say <text> pastes <text> into the running agent's prompt instead, for a follow-up
+# you finish typing (nvim's P: "About <task>: "); with no agent there it starts none and returns 3. Needs tmux.
 #   agent_inbox ~/.local/state/inbox-tasks/agent/ask-20261130-140000.md
+#   agent_inbox --say 'About mail-gmail-3fa2c1d0e9b84a77: '
 function agent_inbox() {
-  local opt tool pane
-  [[ $1 == --tool ]] && { opt=${2:?usage: agent_inbox [--tool <tool>] [file]}; shift 2 }
+  local opt tool pane say
+  [[ $1 == --tool ]] && { opt=${2:?usage: agent_inbox [--tool <tool>] [file | --say <text>]}; shift 2 }
+  [[ $1 == --say ]] && { say=${2:?usage: agent_inbox --say <text>}; shift 2 }
   local file=${1:-} dir=${XDG_STATE_HOME:-$HOME/.local/state}/inbox-tasks/agent
   [[ -n $TMUX ]] || { print -u2 "agent_inbox: needs tmux"; return 1 }
   [[ -z $file || -r $file ]] || { print -u2 "agent_inbox: can't read $file"; return 1 }
@@ -87,9 +90,10 @@ function agent_inbox() {
   mkdir -p -m 700 $dir/drafts || return
   # tmux names a pane's directory with the links resolved
   dir=${dir:A}
-  local ask=${file:+"Read ${file:t} in this folder and do what it asks: draft answers to the tasks in it."}
+  local ask=${say:-${file:+"Read ${file:t} in this folder and do what it asks: draft answers to the tasks in it."}}
   pane=$(tmux list-panes -a -f '#{E:@agent-pane}' -F $'#{pane_id}\t#{pane_current_path}' |
     awk -F '\t' -v dir=$dir '$2 == dir { print $1; exit }')
+  [[ -z $pane && -n $say ]] && { print -u2 "agent_inbox: no inbox agent is running"; return 3 }
   if [[ -n $pane ]]; then
     [[ -n $ask ]] && { tmux set-buffer -b inbox -- $ask && tmux paste-buffer -p -b inbox -t $pane || return }
     tmux select-window -t $pane \; select-pane -t $pane

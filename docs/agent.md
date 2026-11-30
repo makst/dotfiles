@@ -379,8 +379,12 @@ nvim's `p` in a `todo` view starts it ([himalaya](himalaya.md#working-through-th
    line is pasted into its prompt, not sent, and its pane focused, as nvim's review comments are: you read
    it and press Enter. The conversation carries on there, so you can ask for changes to a draft.
 3. It writes one answer per task to `drafts/<key>.md`, and nvim shows ✉ on the task.
+4. To steer it, `P` on a task in nvim runs `agent_inbox --say 'About <key> (<sender, subject>): '`: pasted
+   into the running agent's prompt for you to finish, its pane focused. With no agent running it returns 3
+   and nvim hands the task over as `p` does. You can also type in its window any time.
 
-`agent_inbox` without a file goes to the agent, or starts it.
+`agent_inbox` without a file goes to the agent, or starts it. A closed `inbox` window ends the conversation;
+`claude --continue` in `~/.local/state/inbox-tasks/agent` brings it back (`agent_resume` knows only repo agents).
 
 Adding a skill
 ---
@@ -432,7 +436,7 @@ Commands
 | `agent_land [--no-check] <name>` | rebase, check, merge into the default branch and finish the agent ([Finishing an agent](#finishing-an-agent)) |
 | `agent_ci [--tool <t>] <number>` | an agent that fixes pull request `<number>`'s failing checks ([Fixing a pull request's CI](#fixing-a-pull-requests-ci)) |
 | `agent_ask[_edit] --tool <t> [--model <m>] <prompt>` | another tool answers a question, or with `agent_ask_edit` does a task in its own worktree; also `--to <id>`, `--wait <id>`, `--list`, `--close <id>` ([Asking another agent](#asking-another-agent)) |
-| `agent_inbox [--tool <t>] [file]` | the inbox agent, handed a prompt file from nvim's `p` ([The inbox agent](#the-inbox-agent)) |
+| `agent_inbox [--tool <t>] [file \| --say <text>]` | the inbox agent, handed a prompt file from nvim's `p`, or a follow-up from `P` ([The inbox agent](#the-inbox-agent)) |
 | `agent_done [--force] [name]` | list the agents, or finish one ([Finishing an agent](#finishing-an-agent)) |
 | `agent_resume [name \| id]` | pick or resume an agent's conversation ([Going back to an agent](#going-back-to-an-agent)) |
 

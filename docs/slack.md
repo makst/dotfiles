@@ -168,6 +168,7 @@ In a list and in the reader (`;?` lists them):
 | `gc` | the message in its own channel or DM, the cursor on it (a reply: on its thread) and its thread in the reader, to see what was said around it; an older one gets the page that ends with it; `Ctrl-o` comes back to the list (`gc` is nvim's comment operator, of no use in a list) |
 | `,n` | in Later (the `todo` view) or its reader: your note on the task, as in mail ([himalaya](himalaya.md#keys)) |
 | `p` | in Later or its reader: the task (on a selection, each one) with its thread to the inbox agent, which drafts an answer; `r` on it then starts from the draft ([himalaya](himalaya.md#working-through-the-tasks)) |
+| `P` | in Later or its reader: tell the inbox agent something about this task, as in mail ([himalaya](himalaya.md#keys)) |
 | `gf` | the files of the whole thread (the message's and its replies') in yazi, in a tmux window of its own: `j`/`k` go from one to the next with a preview (images and PDF pages drawn), Enter opens one in its app, Space marks several, `q` comes back |
 | `gx` | in the reader, open the link under the cursor (its text shows only the label) |
 | `R` | read the list again (in the reader: the thread, from Slack) |
