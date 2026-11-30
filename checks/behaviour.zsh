@@ -861,7 +861,9 @@ run_agent_answer() {
 run_agent_gate() {
   local t=$tmp/gate hook=$PWD/config/agent/hooks/gate.sh got i
   local -a seen
-  mkdir -p $t && git init -q $t/r && git -C $t/r commit -q --allow-empty -m init || return
+  # unsigned: signing goes through Secretive's agent, which can fail to answer while the groups run at once
+  mkdir -p $t && git init -q $t/r &&
+    git -C $t/r -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m init || return
   git -C $t/r config agent.check 'test ! -e bad || { print bad file found; exit 1 }'
   local json='{"session_id":"s1","cwd":"'$t/r'"}'
   gate() { print -r -- $json | XDG_STATE_HOME=$t/state PATH=$minimal_path $hook $1 2>&1 }
