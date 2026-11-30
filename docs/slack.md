@@ -48,8 +48,8 @@ What it is
   `config/nvim/lua/user/slack` is a thin layer: every list and action is a `slackcli --json` command, so nvim
   shows what Slack has; only the conversations `;#` lists are kept, as listing them takes minutes.
 - **The keys are mail's.** The same action has the same key as in [himalaya](himalaya.md#keys): `e` done, `s`
-  for later, `U` unread, `r` reply, `g/` search, `]]` the next message. Going through what's unread is going
-  through an inbox: one key per message, and the reader goes on to the next one.
+  a task (for later), `U` unread, `r` reply, `g/` search, `]]` the next message. Going through what's unread is
+  going through an inbox: one key per message, and the reader goes on to the next one.
 
 Once per Mac
 ---
@@ -75,8 +75,8 @@ Going through what's unread
    the unread channels and DMs. `C-w h` goes into it, Enter on one opens it as the list on the right (the
    list takes the focus), `R` reads the counts again, `,e` hides it.
    Enter on the first message: its thread opens below. Then one key per message: `e` done, `r` and `:w` `s` to
-   answer in the thread, `s` to do later, `+` to react (`-` takes it back), `]]` to skip it. `e` and `s`
-   open the next one.
+   answer in the thread, `s` to do later (saved, then read as `e` marks it), `+` to react (`-` takes it back),
+   `]]` to skip it. `e` and `s` open the next one.
 3. `e` is done with the whole conversation: it's marked read and all its messages leave the list, the older
    ones further down too. Slack keeps one read cursor per channel, so marking one message marks every older
    one as well; read a conversation's messages before pressing `e` on one. Opening a message marks nothing.
@@ -155,7 +155,7 @@ In a list and in the reader (`;?` lists them):
 | `r` | reply in the message's thread |
 | `c` | write a new message in the message's channel |
 | `e` | done: in the unread lists, the whole conversation marked read and its messages gone from the list; in a channel, read up to here; in Later, completed. Then the next message |
-| `s` | save for later (a to-do in Later); then the next message |
+| `s` | a task: save for later (a to-do in Later), then mark read as `e` does (in the unread lists the whole conversation; in Later it's only saved); then the next message |
 | `U` | the channel marked unread from this message on; then the next message |
 | `+` | react with an emoji, picked from a list (Slack's emoji and the workspace's own, the usual ones first: 👀 👍 ✅ 🙏 🎉 …); a name typed that matches nothing is sent as it is |
 | `-` | take one of your reactions away; with more than one of yours on the message, pick it from a list |
@@ -291,7 +291,9 @@ Decisions
   together, a few seconds after start so nvim's start-up doesn't change; `prefetch` in `config.lua` turns it off.
 - **Act first, ask after**: `e` and `+` waiting a minute for Slack made the keys feel broken; they change the
   screen at once and undo it, with slackcli's error, when Slack says no.
-- **Nothing marked read on opening**: Slack's read cursor is per channel, so `e` moves it on purpose.
+- **Nothing marked read on opening**: Slack's read cursor is per channel, so `e` moves it on purpose. Mail
+  works the same way now ([himalaya](himalaya.md#decisions)): unread means not handled yet in both.
+- **`s` marks read too**: a task lives in Later, not among the unread as well, as a starred mail does.
 - **Newest first, and `e` done with a whole conversation**: every list reads like mail's. Marking one message
   read marks the older ones in its channel too, which in a newest-first list are the ones not seen yet, so
   in the unread list `e` says what Slack does: the conversation is done. A thread still reads oldest first,

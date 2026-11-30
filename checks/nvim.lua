@@ -11,6 +11,8 @@
 --   views:    each mail view a new Mac starts with (config/machine/himalaya-views.lua) has a name, an account
 --             of config/himalaya/config.toml, a mailbox and a search, and no account has two of one name; each
 --             Slack view (config/machine/slack-views.lua) has a name, the workspace '*' and a source, each name once
+--   unread:   mail opens a message without --seen and its e / U / s only mark one way, so unread means not
+--             handled yet in mail as in Slack (docs/himalaya.md, "Decisions")
 --   cache:    user/messages/cache.lua makes directories mode 700 and files 600, gives back what it was given,
 --             drops a corrupt file (in a throwaway cache directory)
 local repo = arg[1]
@@ -262,6 +264,20 @@ for i, v in ipairs(slack) do
   end
 end
 count('views', #views + #slack)
+
+-- unread: opening a mail marks nothing (no --seen), e and U mark read / unread one way, s stars and marks read;
+-- a slip back to Gmail's archive on e or a toggle on U would make unread stop meaning not handled yet
+do
+  local mail = read(config .. '/lua/user/himalaya/mail.lua') or ''
+  local keys = read(config .. '/lua/user/himalaya/keymaps.lua') or ''
+  if mail:find("'%-%-seen'") then problem('unread', 'user/himalaya/mail.lua: a command with --seen marks a mail read') end
+  for lhs, call in pairs({ e = 'mail%(%)%.mark%(true%)', U = 'mail%(%)%.mark%(false%)', s = 'mail%(%)%.star%(%)' }) do
+    if not keys:find("'" .. lhs .. "', function%(%) " .. call) then
+      problem('unread', 'user/himalaya/keymaps.lua: ' .. lhs .. ' is not bound to ' .. call:gsub('%%', ''))
+    end
+  end
+  count('unread', 4)
+end
 
 -- cache: user/messages/cache.lua keeps work messages in plain files, so it must make its directories mode 700
 -- and its files 600 (fixing a directory that exists with a wider mode), give back what it was given, and drop

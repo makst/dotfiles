@@ -61,16 +61,20 @@ Once per Mac
    accounts you use and keep `default = true` on the one to open first.
 5. `himalaya -a gmail account check`: `imap: OK` and `smtp: OK`. (A store account has no login to check:
    `neverest account check -a posteo` does it.)
-6. Posteo has no archive mailbox at first: `himalaya -a posteo mailbox create Archive`, for `e`
+6. Posteo has no archive mailbox at first: `himalaya -a posteo mailbox create Archive`, for `M` to file into
    (on the server: do it before the first sync, while the account still reads IMAP).
 
 Reading mail
 ---
 1. `inbox` in the shell, `:Mail` in nvim (the default account's inbox; `inbox posteo` for another), or `;@` to
    pick any account's mailbox (Gmail's labels are mailboxes too).
-2. `j`/`k` and Enter: the message opens below the list and is marked read; `]]` / `[[` in it go to the next
-   / previous one.
-3. `e` archives, `dd` deletes, `s` stars, `U` marks unread, `M` moves to another mailbox. Done on the message
+2. `j`/`k` and Enter: the message opens below the list; `]]` / `[[` in it go to the next / previous one.
+   Opening marks nothing: a message stays unread until you say what was done with it, so unread means not
+   handled yet, as in Slack.
+3. `e` done: marks it read and leaves it in the mailbox. `s` a task: stars it and marks it read (on a starred
+   one: unstars it). `U` not done after all: marks it unread. `M` moves it to another mailbox, the archive
+   (Gmail's All Mail) too. `dd` deletes. `e` and `U` only ever mark one way, so a selection of read and unread
+   messages doesn't flip. Done on the message
    the reader shows (in the reader, or on its line of the list), the reader then shows the next one. The list
    and the reader change first and himalaya is asked after, so a key never waits for the server; if it fails,
    the list is read again and the error shown. In the list, `V` selects several messages for the same keys.
@@ -87,14 +91,16 @@ Writing mail
 
 Going through a mailbox
 ---
-1. Open it and narrow it: `g/` `is:unread` (or `from:…`, `date:2w`); `ggVG` and `e` or `d` clears a whole
-   sender's mail at once. An empty `g/` lists everything again.
+1. Open it and narrow it: `g/` `is:unread` (or `from:…`, `date:2w`); `ggVG` and `e` marks a whole sender's
+   mail read, `d` deletes it. In a list that shows only unread mail, what `e` or `s` marks read leaves it. An
+   empty `g/` lists everything again.
 2. The sidebar (`C-w h`) lists every account's mailboxes with their unread counts; Enter or `l` on one opens it
    as the list on the right, `R` reads the counts again, `za` folds an account. The names come at once, the
    counts a moment later (himalaya asks the server one mailbox at a time). In a view that finds `is:unread`,
    the badge is its mailbox's count.
    Enter on the first message, then one key per message: `e` done, `dd` not wanted, `r` / `a` and `:w` `s` to
-   answer, `s` to do later, `U` to read again, `M` to file it. Each opens the next message; `]]` skips one.
+   answer, `s` to do later, `U` to come back to, `M` to file it. Each opens the next message (which marks
+   nothing); `]]` skips one.
 3. What's starred is what's left to do: the `starred` view (`;@`) lists it, in Gmail across every label.
 
 Saved views
@@ -123,8 +129,8 @@ one is set per Mac, in `~/.config/dotfiles/himalaya.toml`.
 nvim finds out which accounts read a store itself (`himalaya account list` names each account's backends; a
 `pimdir` one is a store). For those accounts only:
 - **It syncs while mail is open.** Opening a list runs `neverest sync -a <account>` at once, and again every
-  minute while a list of the account is open; about a second after each action (read, archive, delete, move,
-  star, send) it runs once more, so a run of keys is one sync. Never two at the same time for an account. It
+  minute while a list of the account is open; about a second after each action (mark, star, move, delete,
+  send) it runs once more, so a run of keys is one sync. Never two at the same time for an account. It
   says nothing unless it fails; then neverest's error line is shown once. With no list open nothing runs.
 - **A sync that changed something reloads the open lists**, the cursor staying on its message, and the
   sidebar's counts. A list in the middle of a visual selection waits for the next minute. `R` reloads from the
@@ -154,10 +160,11 @@ In a list and in the reader (`;?` lists them):
 | `]]` / `[[` | next / previous page (list), next / previous message (reader) |
 | `r` / `a` / `f` | reply / reply to everyone / forward |
 | `c` | write a new message from the list's account |
-| `e` | archive: out of the inbox, still in All Mail; then the next message |
+| `e` | done: mark read, the message stays in its mailbox; then the next message |
 | `dd` (`d` on a selection) | delete: to the trash, for good when it's there already; then the next message |
-| `M` | move to a mailbox of the same account, picked from the list (Gmail: a label); then the next message |
-| `s` / `U` | star or unstar / mark read or unread; then the next message |
+| `M` | move to a mailbox of the same account, picked from the list (Gmail: a label; the archive is All Mail); then the next message |
+| `s` | a task: star and mark read (all starred already: unstar); then the next message |
+| `U` | not done: mark unread; then the next message |
 | `g/` | search the mailbox |
 | `gS` | save the search as a view, for `;@`, `:Mail` and `inbox` |
 | `R` | reload the list |
@@ -223,7 +230,7 @@ To look out for
   posteo`) have finished it.
 - Two nvims, or a sync by hand while nvim syncs, take turns on the store: the one that finds it held (neverest
   exit 4, "busy") waits a minute and tries again, without a message.
-- Posteo: if `e` says the mailbox `Archive` doesn't exist, make it (step 6 of "Once per Mac"). If Sent,
+- Posteo: if `M` to `Archive` says the mailbox doesn't exist, make it (step 6 of "Once per Mac"). If Sent,
   Drafts or Trash isn't found, `himalaya -a posteo mailbox list` shows the names to set as `mailbox.alias.*`.
 - Moving a message to another account isn't possible: `M` lists the same account's mailboxes only.
 - A reply sent from a draft written again stays in its thread, but the message it answers isn't marked
@@ -255,10 +262,15 @@ Decisions
   either way.
 - **IMAP and an app password, not the Gmail API**: no Google Cloud project or OAuth token to keep. Labels are
   mailboxes over IMAP; Gmail's own search syntax and categories need the API (`gmail.*` in himalaya).
-- **Gmail's keys in the list and reader**: `r`, `a`, `f`, `c`, `e`, `s`, `U` are Gmail's shortcuts, taking
-  letters whose vim meaning edits text, which a read-only buffer can't. Motion keys, `/`, `v` and `q` stay
-  vim's; `dd` deletes as it deletes a line; `]]` / `[[` are next / previous. `f`, `e` and `M` give up find,
-  end of word and the middle of the window there.
+- **Unread means not handled yet**: opening marks nothing, `e` marks read, `U` unread, `s` stars and marks
+  read, the same verbs as Slack's, whose read position per conversation can't mark a message read on opening.
+  So the bold `•` (and Gmail's bold on the phone) says what's left to look at, and a starred task isn't counted
+  as unread as well. `e` no longer archives, as Gmail's does: archiving went to `M`, which picks the mailbox,
+  and `E` stays free. Mail read and not acted on stays unread; that's the price.
+- **Gmail's keys in the list and reader**: `r`, `a`, `f`, `c`, `s`, `U` are Gmail's shortcuts (`e` is done, as
+  in Slack: see above), taking letters whose vim meaning edits text, which a read-only buffer can't. Motion
+  keys, `/`, `v` and `q` stay vim's; `dd` deletes as it deletes a line; `]]` / `[[` are next / previous. `f`,
+  `e` and `M` give up find, end of word and the middle of the window there.
 - **`@` for mail, not a letter**: `,m` / `;m` were harpoon's marks; `@` is the mail sign.
 - **A draft is built again, not changed**: IMAP can't change a stored message, and `message compose` has no
   flag for a thread. So the draft is built with compose, its `In-Reply-To` and `References` put back on top,

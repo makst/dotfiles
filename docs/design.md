@@ -216,7 +216,7 @@ has every check.
 
 | Principle | Checked | Not checked |
 |---|---|---|
-| Learn it once | each layer keeps to its modifier; Ghostty's `cmd` keys reach tmux bindings; `docs/vim-keys.md` agrees with nvim, VS Code and IdeaVim on the keys it lists and has an entry for every TUI in the Brewfile | that a tool's keys are vim's (only that it has an entry); that a new key joins its family in "Same key, every layer"; that every nvim key is in `docs/vim-keys.md` and in the other editors |
+| Learn it once | each layer keeps to its modifier; Ghostty's `cmd` keys reach tmux bindings; `docs/vim-keys.md` agrees with nvim, VS Code and IdeaVim on the keys it lists and has an entry for every TUI in the Brewfile; mail opens a message without marking it read and binds `e` / `U` / `s` to the one-way marks, as Slack's keys work (`checks/nvim.lua`, "unread") | that a tool's keys are vim's (only that it has an entry); that a new key joins its family in "Same key, every layer"; that every nvim key is in `docs/vim-keys.md` and in the other editors |
 | One search away | each file starts with a comment; every picker is in `config/tmux/picker.zsh`'s list; every nvim key set with `vim.keymap.set` is in a `keymaps.lua` and has a desc; the links, paths and names in the docs exist; setup steps and symlinks agree with `docs/setup.md` | that the top comment names who uses the file; nvim keys a plugin takes as a table; that a tool's parts carry its name; that a thing is defined only once; that state has a list with a preview |
 | Same shape, every page | the order of a page's sections; a heading has an empty line above it; the README links every page | one kind per section; that a page says what the config does, beyond the names it mentions; that a change and its page are one commit |
 | One tool per job | no zsh file runs `fzf` or `fzf-tmux` itself; each agent tool defines the whole interface of the agent layer (including `_agent_<t>_ask`) and wires the `rm` guard, every state mark and the answer hook in its hooks; Claude Code allows `agent_ask`, asks for `agent_ask_edit`, runs both outside the sandbox and denies writing their state directory, and Codex's rules decide the same; `agent_ask` end to end with a stub tool: answer, follow-up (its escape removed), read-only, refusals, `--edit` refused (`checks/behaviour.zsh`); the links diagram in `docs/setup.md` is what the setup links | lists in nvim; a second tool for any other job in the table; the seams; that a tool's start runs it in a sandbox; that a Mermaid diagram parses beyond having no `;` in a line, which needs mermaid-cli (Node and a headless browser): GitHub shows a broken one as an error box |
@@ -275,9 +275,10 @@ In nvim, one letter is one area: `,` plus the letter acts on it, `;` plus the le
 file / list the marked ones (harpoon), `,n` / `;n` write a review comment / list them, `,g…` / `;g` act through
 git / list the branch's changed files, `,@` / `;@` write a message / list a mailbox (mail,
 [himalaya](himalaya.md)), `,#` / `;#` write a message / list a channel (Slack, [slack](slack.md)), in which mail's
-keys do the same. `,e` shows the tree of the place you are in: the file tree in nvim, yazi in zsh and, in the
-tab of mail or Slack, the sidebar of views and unread conversations (`l` or Enter opens, `R` reads the counts
-again, `q` closes, as in the file tree).
+keys do the same: one verb each, `e` done (read), `U` not done (unread), `s` a task (starred or saved for later,
+and read), and opening marks nothing, so unread means not handled yet. `,e` shows the tree of the place you are
+in: the file tree in nvim, yazi in zsh and, in the tab of mail or Slack, the sidebar of views and unread
+conversations (`l` or Enter opens, `R` reads the counts again, `q` closes, as in the file tree).
 `?` lists the keys, searchable: `;?` in nvim (VS Code and Android Studio too), `C-a ?` in tmux, `g?` in fugitive's
 buffers, and `?` in normal mode in every picker; `ctrl+/` shows / hides a picker's preview.
 

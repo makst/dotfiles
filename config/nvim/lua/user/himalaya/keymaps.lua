@@ -2,7 +2,8 @@
 -- through list_keys and read_keys when it makes one. Loaded by user/himalaya/init.lua. ;? shows them all.
 --
 -- In the list and the reader the letters are Gmail's own shortcuts where vim's would edit text, which these
--- read-only buffers don't: r reply, a reply all, f forward, c compose, e archive, s star, U unread. vim keeps
+-- read-only buffers don't: r reply, a reply all, f forward, c compose, s star, U unread; e is done (read), as in
+-- Slack, not Gmail's archive: M moves, to the archive too. Unread means not handled yet. vim keeps
 -- j/k, gg/G, ctrl-d/u, / and v; dd deletes, as it deletes a line; gf goes to the attachments, as vim's goes to a
 -- file. g/ searches the mailbox and gS saves the
 -- search as a view. ]] / [[ are next / previous (a page in the
@@ -19,10 +20,10 @@ local function shared(buf)
   map('n', 'a', function() mail().write('reply', true) end, 'reply to everyone')
   map('n', 'f', function() mail().write('forward') end, 'forward')
   map('n', 'c', function() mail().write('compose') end, 'write a new message')
-  map({ 'n', 'x' }, 'e', function() mail().move('archive') end, 'archive (out of the inbox, in All Mail)')
-  map({ 'n', 'x' }, 'M', function() mail().move() end, 'move to a mailbox (Gmail: a label)')
-  map({ 'n', 'x' }, 's', function() mail().toggle('flagged') end, 'star / unstar')
-  map({ 'n', 'x' }, 'U', function() mail().toggle('seen') end, 'mark read / unread')
+  map({ 'n', 'x' }, 'e', function() mail().mark(true) end, 'done: mark read (stays in the mailbox)')
+  map({ 'n', 'x' }, 'M', function() mail().move() end, 'move to a mailbox (Gmail: a label; archive: All Mail)')
+  map({ 'n', 'x' }, 's', function() mail().star() end, 'a task: star and mark read (all starred: unstar)')
+  map({ 'n', 'x' }, 'U', function() mail().mark(false) end, 'not done: mark unread')
   map('n', 'dd', function() mail().delete() end, 'delete (to the trash)')
   map('x', 'd', function() mail().delete() end, 'delete the selected (to the trash)')
   map('n', 'R', function() mail().reload() end, 'reload the list')

@@ -1401,14 +1401,15 @@ local function after(ctx, drop)
   return undo, settle
 end
 
--- done(): e, the message dealt with, on screen at once and then sent to Slack; if slackcli fails, it comes back
--- (after) and slackcli's error is shown. In what's unread (and the unread DMs), the whole conversation is: Slack keeps one read cursor
--- per channel, so marking one message marks every older one too, and in a newest-first list those are below
--- it, unseen; so the cursor goes to the conversation's newest message and all its rows leave the list. In a
--- channel, it's marked read up to this message; in the saved items, it's completed. Then the next one. Thread
--- replies keep their own read state in Slack, which slackcli can't change: e marks the channel.
-function M.done()
-  local ctx = context()
+-- done([ctx]): e, the message dealt with (ctx: the one s saved, else the cursor's), on screen at once and then
+-- sent to Slack; if slackcli fails, it comes back (after) and slackcli's error is shown. In what's unread (and
+-- the unread DMs), the whole conversation is: Slack keeps one read cursor per channel, so marking one message
+-- marks every older one too, and in a newest-first list those are below it, unseen; so the cursor goes to the
+-- conversation's newest message and all its rows leave the list. In a channel, it's marked read up to this
+-- message; in the saved items, it's completed. Then the next one. Thread replies keep their own read state in
+-- Slack, which slackcli can't change: e marks the channel.
+function M.done(ctx)
+  ctx = ctx or context()
   if not ctx then return end
   local state = lists[ctx.list]
   local row = ctx.row
@@ -1451,12 +1452,15 @@ function M.unread()
   end)
 end
 
--- save(): s, the message (in a reader: the one on the cursor's line) added to Later as a to-do, then the next one
+-- save(): s, the message (in a reader: the one on the cursor's line) added to Later as a to-do and then marked
+-- read as e marks it (done(ctx): in what's unread the whole conversation), since a task is handled: it lives in
+-- Later, not among the unread. In Later itself it's only saved again; then the next one.
 function M.save()
   local ctx = context()
   if not ctx then return end
   run(ctx.ws, { 'saved', 'add', '--channel-id', ctx.msg.channel, '--timestamp', ctx.msg.ts }, function()
     vim.notify('Saved for later', vim.log.levels.INFO)
+    if lists[ctx.list] and lists[ctx.list].kind ~= 'saved' then return M.done(ctx) end
     after(ctx)
   end)
 end

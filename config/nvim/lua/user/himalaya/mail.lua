@@ -7,8 +7,9 @@
 -- Markdown, macOS's textutil into text when pandoc is missing, and the reader lays it out itself
 -- (user/messages/markdown and user/messages/wrap, as Slack's reader does); the rest is plain Lua.
 --
--- Nothing is kept between sessions: each list asks himalaya again (R). An action (archive, delete, move, star,
--- mark) is done in the list and the reader first, which show the next message at once, and then asked of
+-- Nothing is kept between sessions: each list asks himalaya again (R). Opening a message marks nothing: it stays
+-- unread until e (read), s (starred and read) or U (unread) says what was done with it. An action (mark, star,
+-- move, delete) is done in the list and the reader first, which show the next message at once, and then asked of
 -- himalaya; if that fails, the list is reloaded and the error shown. Writing is a buffer of headers and a body; :w asks whether to send it or save it to the drafts, and
 -- himalaya builds the message (encoding, threading headers, the answered flag, a forward's attachments). Enter
 -- in the drafts writes a saved draft again; an action on the message being read goes on to the next one. A
@@ -680,7 +681,8 @@ function M.read(env, list)
   end
   local state = lists[list]
   if state.drafts then return M.edit(list, env) end
-  run(state.account, { 'message', 'read', '-m', box(state.account, state.mailbox), '--seen', env.id }, function(msg)
+  -- no --seen: opening marks nothing; a message stays unread until e, s or U says what was done with it
+  run(state.account, { 'message', 'read', '-m', box(state.account, state.mailbox), env.id }, function(msg)
     if not vim.api.nvim_buf_is_valid(list) then return end
     local reader = state.reader
     if not (reader and vim.api.nvim_buf_is_valid(reader)) then
@@ -703,13 +705,6 @@ function M.read(env, list)
     end
     draw(reader)
     look.paint(list)
-    -- read on the server now: show it so in the list without asking again
-    if not has_flag(env, 'seen') then
-      env.flags = env.flags or {}
-      table.insert(env.flags, { iana = 'seen' })
-      render(list)
-      sync.later(state.account)
-    end
   end)
 end
 
@@ -743,7 +738,7 @@ function M.step(delta)
   end
 end
 
--- act(ctx, removes, args, apply): an action on ctx's messages (archive, delete, move: removes; star, mark: apply
+-- act(ctx, removes, args, apply): an action on ctx's messages (delete, move: removes; star, mark: apply
 -- changes each envelope), done in the list first and then asked of himalaya with args, so the key doesn't wait
 -- for it. When it was on the message the reader shows (in the reader, or on its line of the list), the reader
 -- shows the list's next one at once, found by id, so a mailbox is gone through one decision per message.
@@ -834,18 +829,37 @@ function M.move(to)
   if to then go(to) else M.pick_mailbox('move to', function(_, mailbox) go(mailbox) end, ctx.account) end
 end
 
--- toggle(flag): adds the flag to the messages, or removes it when they all have it (flagged: starred in Gmail;
--- seen: read)
-function M.toggle(flag)
+-- set(ctx, names, on): adds (on) or removes the flags on ctx's messages, in the list at once and then through
+-- himalaya. In a list that only shows unread mail (a search with is:unread), messages marked read leave it.
+local function set(ctx, names, on)
+  local args = { 'flag', on and 'add' or 'remove', '-m', box(ctx.account, ctx.mailbox) }
+  for _, name in ipairs(names) do vim.list_extend(args, { '-f', name }) end
+  vim.list_extend(args, ctx.ids)
+  local query = lists[ctx.list].query or ''
+  if on and vim.tbl_contains(names, 'seen') and query:match('is:unread') then return act(ctx, true, args) end
+  act(ctx, false, args, function(env)
+    env.flags = vim.tbl_filter(function(f) return not vim.tbl_contains(names, f.iana) end, env.flags or {})
+    if on then for _, name in ipairs(names) do table.insert(env.flags, { iana = name }) end end
+  end)
+end
+
+-- mark(read): e (read) and U (unread): marks the messages read or unread, one way only, so a selection of both
+-- kinds never flips. Unread means not handled yet (docs/himalaya.md, "Going through a mailbox").
+function M.mark(read)
+  local ctx = context()
+  if not ctx then return end
+  set(ctx, { 'seen' }, read)
+end
+
+-- star(): s: stars the messages and marks them read, as a task is handled (it lives in the starred view, not
+-- among the unread); when they're all starred already, takes the star away and leaves them read
+function M.star()
   local ctx = context()
   if not ctx then return end
   local all = true
-  for _, env in ipairs(ctx.envelopes) do all = all and has_flag(env, flag) end
-  act(ctx, false, vim.list_extend({ 'flag', all and 'remove' or 'add', '-m', box(ctx.account, ctx.mailbox), '-f', flag },
-    ctx.ids), function(env)
-    env.flags = vim.tbl_filter(function(f) return f.iana ~= flag end, env.flags or {})
-    if not all then table.insert(env.flags, { iana = flag }) end
-  end)
+  for _, env in ipairs(ctx.envelopes) do all = all and has_flag(env, 'flagged') end
+  if all then return set(ctx, { 'flagged' }, false) end
+  set(ctx, { 'flagged', 'seen' }, true)
 end
 
 -- page(delta): the next (1) or previous (-1) page of the list

@@ -3,8 +3,8 @@
 --
 -- They are mail's keys (user/himalaya/keymaps.lua) for the same actions, so one set is learnt for both: r reply
 -- (in the thread), c write a new message (in the channel), e done (unread: the conversation marked read; a
--- channel: read up to here; Later: completed), s save for later, U unread from here, g/ search, gS save the list
--- as a view, R reload, ]] / [[ next / previous (a page in the list, a message in the reader), go open it in
+-- channel: read up to here; Later: completed), s a task (saved for later, then read as e marks it), U unread
+-- from here, g/ search, gS save the list as a view, R reload, ]] / [[ next / previous (a page in the list, a message in the reader), go open it in
 -- Slack, gf the files in yazi (the whole thread's), q close, ,e show / hide the sidebar (the file tree's key: it
 -- is that tab's tree). + reacts and - takes your reaction away, which mail has no use for.
 local M = {}
@@ -17,7 +17,7 @@ local function shared(buf)
   map('r', function() chat().write('reply') end, 'reply in the thread')
   map('c', function() chat().write('compose') end, 'write a new message in the channel')
   map('e', function() chat().done() end, 'done: the conversation read (a channel: up to here; Later: completed); then the next message')
-  map('s', function() chat().save() end, 'save for later; then the next message')
+  map('s', function() chat().save() end, 'a task: save for later and mark read as e does; then the next message')
   map('U', function() chat().unread() end, 'mark the channel unread from this message')
   map('+', function() chat().react() end, 'react with an emoji, picked from a list')
   map('-', function() chat().unreact() end, 'take one of your reactions away (more than one: pick it)')
