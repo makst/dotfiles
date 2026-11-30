@@ -107,24 +107,27 @@ zle -N scratch-tm-widget
 # fzf-history-widget (ctrl+r, and / in normal mode; bound in zsh/.zshdefault after atuin's own): atuin's history
 # in fzf, so it looks and works like every other fzf. Newest first, each command once, with how long it ran
 # (red when it failed) and how long ago; typing filters the commands only. Keys as in every picker
-# (config/tmux/picker.zsh): it opens ready to type, jj for j/k. ctrl+r again cycles atuin's filter modes, shown
-# on the list's border: global, host, session, workspace (the git repo), directory. ? shows the whole command
+# (config/tmux/picker.zsh): it opens ready to type, jj for j/k. Inside a git repo it opens on the repo's
+# commands (atuin's workspace mode), elsewhere on all of them. ctrl+r again cycles atuin's filter modes, shown
+# on the list's border: workspace (the git repo), global, host, session, directory; so from the repo's, one
+# ctrl+r shows everything. ? shows the whole command
 # with its directory and exit code. Enter puts the command on the command line to edit, as atuin's
 # enter_accept = false. atuin still records every command; config/atuin/fzf-history lists them.
 typeset -g _fzf_history=${_fzf_dir:h}/atuin/fzf-history
 fzf-history-widget() {
   source $_fzf_picker
   local cycle="case \$FZF_LIST_LABEL in
-      ' global ') m=host ;; ' host ') m=session ;; ' session ') m=workspace ;; ' workspace ') m=directory ;;
-      *) m=global ;;
+      ' workspace ') m=global ;; ' global ') m=host ;; ' host ') m=session ;; ' session ') m=directory ;;
+      *) m=workspace ;;
     esac
     echo \"change-list-label( \$m )+reload($_fzf_history \$m)\""
   # over picker's options: ranked by the match (--sort), the command the only field searched, and no --track: it
   # kept the cursor on what the first j of jj matched
-  local choice
-  choice=$($_fzf_history global | picker history --insert --read0 --sort --scheme history --tabstop 1 \
-    --with-nth $'{1}\t{4}' --nth 2 --no-track --accept-nth 4 --list-label ' global ' --query "$BUFFER" \
-    --header 'type to filter, jj for j/k · ctrl+r cycles global, host, session, workspace, directory · ctrl+/ whole command' \
+  local choice mode=global
+  git rev-parse --is-inside-work-tree &> /dev/null && mode=workspace
+  choice=$($_fzf_history $mode | picker history --insert --read0 --sort --scheme history --tabstop 1 \
+    --with-nth $'{1}\t{4}' --nth 2 --no-track --accept-nth 4 --list-label " $mode " --query "$BUFFER" \
+    --header 'type to filter, jj for j/k · ctrl+r cycles repo (workspace), global, host, session, directory · ctrl+/ whole command' \
     --bind "ctrl-r:transform:$cycle" \
     --preview $'printf "\e[90m%s · exit %s\e[0m\n\n%s\n" {2} {3} {4}' --preview-window "${picker_preview/nohidden/hidden},wrap")
   [[ -n $choice ]] && BUFFER=$choice CURSOR=$#choice

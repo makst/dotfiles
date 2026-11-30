@@ -51,10 +51,12 @@ Searching history
 - Type the start of a command and press `↑`: only entries starting with it come up. A grey suggestion from
   history appears as you type; `→` or `End` accepts it.
 - `C-r` (`/` in normal mode) opens atuin's history in fzf: newest first, each command once, with how long it
-  ran (red when it failed) and how long ago.
+  ran (red when it failed) and how long ago. Inside a git repo it starts with that repo's commands, elsewhere
+  with all of them.
 - Type to search; `jj` switches to moving with `j`/`k`, as in every picker
-  ([picker keys](tmux.md#picker-keys)). `C-r` again cycles the filter, shown on the list's border: everywhere
-  (`global`), this Mac (`host`), this session, this git repo (`workspace`), this directory.
+  ([picker keys](tmux.md#picker-keys)). `C-r` again cycles the filter, shown on the list's border: this git
+  repo (`workspace`), everywhere (`global`), this Mac (`host`), this session, this directory. From the repo's
+  list, one `C-r` shows everything.
 - `ctrl+/` shows the whole command, wrapped, with its directory and exit code. `Enter` puts the command on the
   command line, ready to edit or run.
 - `atuin stats` shows your most used commands; `atuin search --exit 0 --cwd . <text>` searches from scripts;
@@ -222,6 +224,9 @@ Decisions
   command it knows. **Not `--help` parsing** (`_gnu_generic`): it runs the command, and a script that doesn't
   know `--help` would do its job (`review.sh --help` starts a review). The usage lines are already there,
   which every script and function here has (`checks/style.zsh` checks the functions').
+- **`C-r` starts with the repo's history, not everything's**: in a repo, what you want is usually what you
+  ran there (in this one, 170 commands out of 4,481), and everything is one `C-r` away. The grey suggestions
+  and `↑` stay global.
 - **Grey suggestions from zsh's history, not atuin's**: atuin would start itself on every key press.
 - **atuin's history in fzf, not atuin's own list**: one picker for every list
   (`docs/design.md`, "One tool per job").
