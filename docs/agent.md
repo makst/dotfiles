@@ -350,7 +350,8 @@ agent_done --force fix-login     # the same for a branch you don't want to merge
    project's style.
 2. `agent_land fix-login` merges it and finishes the agent; for a PR instead, `/ship pr`, then `agent_done
    fix-login` once it's merged.
-3. `git push` when you're ready: `agent_land` never pushes.
+3. `git push` when you're ready: `agent_land` never pushes. For your own branch the same steps are
+   `gland` and `gpush` ([git](git.md#aliases-and-functions)).
 
 `agent_land` does in one go what you'd do by hand, and stops at the first step that fails, saying why, with
 the agent left as it was so you can ask it to fix things:

@@ -2,9 +2,10 @@
 # they should. Claude Code's run with only zsh, jq, git and gh on PATH besides the system's own tools, since
 # config/claude must work on any machine with just those. Also the parts that could lose work or break the setup
 # if rewritten from their edge, each tried on its own in a throwaway repo, HOME or tmux server: the agent
-# functions (agent_done, _agent_worktree, agent_land), the GitHub watcher with its inbox list, and the agents'
-# state with the order agents and next-agent show it in. Those take a few hundred milliseconds each, so `early`
-# starts them in the background and the checks collect them. Sourced by check_dotfiles.
+# functions (agent_done, _agent_worktree, agent_land), git's gland and gpush, the GitHub watcher with its inbox
+# list, and the agents' state with the order agents and next-agent show it in. Those take a few hundred
+# milliseconds each, so `early` starts them in the background and the checks collect them. Sourced by
+# check_dotfiles.
 
 mkdir -p $tmp/bin
 for tool in zsh jq git gh; do
@@ -313,6 +314,7 @@ print -r -- $'[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false' > 
 source $real_script_dir/zsh/functions/agent.zsh
 source $real_script_dir/zsh/functions/claude.zsh
 source $real_script_dir/zsh/functions/codex.zsh
+source $real_script_dir/zsh/functions/git.zsh
 
 # bad <problem>: one problem line, named for the case
 bad() { print -r -- "$name: $*" }
@@ -595,6 +597,113 @@ case_behind() {
   [[ $(tip_of $r) == $main && -d $(wt a) ]] || bad "main behind origin/main: main moved or the worktree went"
 }
 runcases lands no_check_set check_fails check_runs_in_worktree conflict behind
+EOF
+  H=$tmp/agent-helpers.zsh T=$t real_script_dir=$repo zsh -f $t/run.zsh
+}
+
+# gland and gpush (zsh/functions/git.zsh): gland lands only a clean, rebased, checked branch of your own on the
+# default branch and deletes it; gpush pushes with -u the first time, plain after, and never a diverged default
+# branch. Local bare origin, no network.
+run_gland() {
+  local t=$tmp/gland
+  mkdir -p $t
+  cat > $t/run.zsh <<'EOF'
+source $H
+case_lands() {
+  git switch -q -c feat; save $r f.txt; tip=$(tip_of $r)
+  out=$(gland --no-check 2>&1) || bad "--no-check on a clean branch: returns $?: $out"
+  [[ $(tip_of $r) == $tip && $(git branch --show-current) == main ]] || bad "main isn't fast-forwarded and checked out"
+  git rev-parse -q --verify refs/heads/feat > /dev/null && bad "the branch is still there"
+  [[ $out == *gpush* ]] || bad "the last line doesn't point to gpush: $out"
+  [[ $(git rev-parse origin/main) != $tip ]] || bad "gland pushed"
+}
+case_rebases() {
+  git switch -q -c feat; save $r f.txt; git switch -q main; save $r m.txt; git switch -q feat
+  gland --no-check > /dev/null 2>&1 || bad "a branch behind main: returns $?"
+  [[ -e f.txt && -e m.txt ]] || bad "main lacks the branch's or its own work"
+  [[ -z $(git rev-list --merges main) ]] || bad "a merge commit"
+  git rev-parse -q --verify refs/heads/feat > /dev/null && bad "the branch is still there"
+  return 0
+}
+case_named() {
+  git switch -q -c feat; save $r f.txt; tip=$(tip_of $r); git switch -q main
+  gland --no-check feat > /dev/null 2>&1 || bad "gland <branch> from main: returns $?"
+  [[ $(tip_of $r) == $tip ]] || bad "gland <branch>: main isn't at the branch"
+}
+case_dirty() {
+  git switch -q -c feat; save $r f.txt; main=$(git rev-parse main); touch new.txt; git add new.txt
+  gland --no-check > /dev/null 2>&1; rc=$?
+  (( rc == 1 )) || bad "uncommitted changes: returns $rc, not 1"
+  [[ $(git rev-parse main) == $main && $(git branch --show-current) == feat ]] || bad "uncommitted changes: main moved or the branch was left"
+}
+case_no_check_set() {
+  git switch -q -c feat; save $r f.txt; main=$(git rev-parse main)
+  err=$(gland 2>&1 > /dev/null); rc=$?
+  (( rc == 1 )) || bad "without agent.check: returns $rc, not 1"
+  [[ $err == *agent.check* ]] || bad "without agent.check: stderr doesn't say how to set it: $err"
+  [[ $(git rev-parse main) == $main ]] || bad "without agent.check: main moved"
+}
+case_check_fails() {
+  git switch -q -c feat; save $r f.txt; main=$(git rev-parse main); git config agent.check false
+  gland > /dev/null 2>&1; rc=$?
+  (( rc == 1 )) || bad "with a failing agent.check: returns $rc, not 1"
+  [[ $(git rev-parse main) == $main && $(git branch --show-current) == feat ]] || bad "with a failing agent.check: main moved or the branch was left"
+}
+case_check_runs() {
+  git switch -q -c feat; save $r f.txt; tip=$(tip_of $r); git config agent.check 'test -f f.txt'
+  gland > /dev/null 2>&1 || bad "a passing agent.check: returns $?"
+  [[ $(git rev-parse main) == $tip ]] || bad "a passing agent.check: main isn't at the branch"
+}
+case_conflict() {
+  git switch -q -c feat; save $r conf.txt theirs; tip=$(tip_of $r); git switch -q main; save $r conf.txt ours
+  main=$(git rev-parse main); git switch -q feat
+  err=$(gland --no-check 2>&1 > /dev/null); rc=$?
+  (( rc == 1 )) || bad "a conflict: returns $rc, not 1"
+  [[ $err == *conf.txt* ]] || bad "a conflict: stderr doesn't name the file: $err"
+  [[ $(git rev-parse feat) == $tip && $(git rev-parse main) == $main ]] || bad "a conflict: a branch moved"
+  [[ -z $(git status --porcelain) && $(git branch --show-current) == feat ]] || bad "a conflict: the checkout isn't clean on the branch"
+  [[ -e $(git rev-parse --absolute-git-dir)/rebase-merge ]] && bad "a conflict: the rebase is still in progress"
+  return 0
+}
+case_behind() {
+  git clone -q $t/origin.git $t/other; save $t/other p.txt; git -C $t/other push -q origin main
+  git fetch -q; git switch -q -c feat; save $r f.txt; main=$(git rev-parse main)
+  err=$(gland --no-check 2>&1 > /dev/null); rc=$?
+  (( rc == 1 )) || bad "main behind origin/main: returns $rc, not 1"
+  [[ $err == *pull* ]] || bad "main behind origin/main: stderr doesn't say to pull: $err"
+  [[ $(git rev-parse main) == $main ]] || bad "main behind origin/main: main moved"
+}
+case_other_worktree() {
+  git switch -q -c feat; save $r f.txt; git switch -q main
+  git worktree add -q $t/wt feat; main=$(git rev-parse main)
+  err=$(gland --no-check feat 2>&1 > /dev/null); rc=$?
+  (( rc == 1 )) || bad "a branch out in another worktree: returns $rc, not 1"
+  [[ $err == *$t/wt* ]] || bad "a branch out in another worktree: stderr doesn't name it: $err"
+  [[ $(git rev-parse main) == $main ]] || bad "a branch out in another worktree: main moved"
+}
+case_push_first() {
+  git switch -q -c feat; save $r f.txt
+  gpush > /dev/null 2>&1 || bad "the first gpush: returns $?"
+  [[ $(git rev-parse --abbrev-ref feat@{upstream} 2> /dev/null) == origin/feat ]] || bad "the first gpush: no upstream origin/feat"
+  [[ $(git rev-parse origin/feat) == $(tip_of $r) ]] || bad "the first gpush: origin lacks the commit"
+  save $r g.txt
+  gpush > /dev/null 2>&1 || bad "the second gpush: returns $?"
+  [[ $(git -C $t/origin.git rev-parse feat) == $(tip_of $r) ]] || bad "the second gpush: origin lacks the commit"
+}
+case_push_main() {
+  save $r m.txt
+  gpush > /dev/null 2>&1 || bad "gpush on a main ahead of origin's: returns $?"
+  [[ $(git -C $t/origin.git rev-parse main) == $(tip_of $r) ]] || bad "gpush on main: origin lacks the commit"
+}
+case_push_diverged() {
+  git clone -q $t/origin.git $t/other; save $t/other p.txt; git -C $t/other push -q origin main
+  git fetch -q; save $r m.txt; theirs=$(git -C $t/origin.git rev-parse main)
+  err=$(gpush 2>&1 > /dev/null); rc=$?
+  (( rc == 1 )) || bad "a diverged main: returns $rc, not 1"
+  [[ $err == *pull* ]] || bad "a diverged main: stderr doesn't say to pull: $err"
+  [[ $(git -C $t/origin.git rev-parse main) == $theirs ]] || bad "a diverged main: origin moved"
+}
+runcases lands rebases named dirty no_check_set check_fails check_runs conflict behind other_worktree push_first push_main push_diverged
 EOF
   H=$tmp/agent-helpers.zsh T=$t real_script_dir=$repo zsh -f $t/run.zsh
 }
@@ -978,6 +1087,7 @@ jq -n --arg t '$t'/r/AGENTS.md '\''{result: ([{kind: "agents", target: $t, actio
 check_agent_done() { early_result agent_done "7 cases"; }
 check_agent_resume() { early_result agent_resume "5 cases"; }
 check_agent_land() { early_result agent_land "6 cases"; }
+check_gland() { early_result gland "13 cases"; }
 check_agent_start() { early_result agent_start "3 cases"; }
 check_agent_codex() { early_result agent_codex "2 cases"; }
 check_github_watch() { early_result github_watch "4 runs and the inbox"; }
@@ -991,6 +1101,7 @@ agent_helpers
 early agent_done run_agent_done
 early agent_resume run_agent_resume
 early agent_land run_agent_land
+early gland run_gland
 early agent_start run_agent_start
 early agent_codex run_agent_codex
 early github_watch run_github_watch
@@ -1014,6 +1125,7 @@ check "after a pull, the running programs reload what changed" check_reload
 check "agent_done removes a worktree only when nothing would be lost" check_agent_done
 check "_agent_worktree brings back what agent_done left" check_agent_resume
 check "agent_land lands only a clean, rebased, checked branch" check_agent_land
+check "gland lands only a clean, rebased, checked branch; gpush never pushes a diverged main" check_gland
 check "agent starts the chosen tool in a new worktree" check_agent_start
 check "Codex's conversations are listed, resumed and told from reviews" check_agent_codex
 check "the GitHub watcher notices what changed and nothing else" check_github_watch

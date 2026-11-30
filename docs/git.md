@@ -152,6 +152,8 @@ Commands
 |---|---|
 | `git go <branch>` | switch to the branch, creating it if needed |
 | `gsw [branch]` | the same with a name; without one, pick a branch (local or remote, newest first) in fzf, its log as the preview (`zsh/functions/git.zsh`) |
+| `gpush` | push the current branch: the first time `-u origin HEAD` (it then tracks origin), later a plain push, never forced; on the default branch only when origin's is an ancestor of it (pushing it after `gland` is normal), else it says to pull; asks for Touch ID |
+| `gland [--no-check] [branch]` | land your own branch (default: the current one) on the default branch in one go: stops with uncommitted changes, with the default branch behind origin's, or with the branch out in another worktree (an agent's is [`agent_land`](agent.md#finishing-an-agent)); rebases it onto the default branch (a conflict is undone and stops), runs `git config agent.check` (without one it stops, `--no-check` skips it), moves to the default branch, `merge --ff-only`, `branch -d`. Never pushes; `gpush` does. Tab completes the branch |
 | `gs` | git status in nvim (fugitive), alone in the window: [Staging and committing](#staging-and-committing) |
 | `greview` | the branch's changed files in nvim's `;g` picker, to review ([nvim](nvim.md#reviewing-a-branch)) |
 | `gfix` | commit what's staged as `--fixup` of a commit picked from the branch's own, `git show` as the preview; `git rebase -i --autosquash` folds it in |
@@ -194,6 +196,12 @@ To look out for
 
 Decisions
 ---
+- **`gland` and `gpush` as functions, not aliases**: landing is rebase, checks, switch, merge and delete, with
+  each step's refusal explained, so it is the same shape as `agent_land` (they share the rebase and check
+  step, `_agent_rebase_check`), and a typo in `git push -u origin HEAD` or a forgotten `--ff-only` can't land
+  anything. Neither pushes in the other's place: `gland` ends by saying `gpush` pushes, so landing stays
+  local and pushing, which waits for Touch ID, stays a step of its own. `gpush` never forces; a rejected push
+  is a pull first. Making the branch is `gsw <name>` / `git go`; there is no second way.
 - **fugitive, not lazygit**: one place for git, inside nvim, with vim's keys in every list; see
   [nvim](nvim.md#decisions).
 - **Secretive keys, not key files**: the private halves can't be copied. The price: no backups, so a new Mac

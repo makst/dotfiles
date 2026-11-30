@@ -399,6 +399,35 @@ function agent_done() {
   return 0
 }
 
+# _agent_not_behind <repo> <default>: fails, saying to pull, when the local default branch is behind origin's
+# (what agent_land and gland (zsh/functions/git.zsh) land on is pushed afterwards, so it must contain origin's)
+function _agent_not_behind() {
+  if git -C $1 rev-parse -q --verify refs/remotes/origin/$2 > /dev/null &&
+    ! git -C $1 merge-base --is-ancestor origin/$2 $2; then
+    print -u2 "$2 is behind origin/$2; pull it first"
+    return 1
+  fi
+}
+
+# _agent_rebase_check <dir> <branch> <default> [command]: the steps agent_land and gland share, in <dir>
+# where <branch> is checked out: rebase it onto <default> and run <command> (the repo's agent.check, none
+# when empty) there. Returns 0 when both passed, 2 after a conflict (names the files on stderr, and the rebase
+# is aborted, so the branch is as it was), 3 when the command failed (the caller says so in its own words, it
+# knows the hint to give), 1 for any other rebase failure (git's own message).
+function _agent_rebase_check() {
+  local dir=$1 branch=$2 default=$3 cmd=$4 out
+  if ! out=$(git -C $dir rebase -q $default 2>&1); then
+    local conflicts=$(git -C $dir diff --name-only --diff-filter=U)
+    git -C $dir rebase --abort 2> /dev/null
+    [[ -n $conflicts ]] || { print -ru2 -- $out; return 1 }
+    print -u2 "$branch conflicts with $default in:\n$conflicts"
+    return 2
+  fi
+  [[ -z $cmd ]] && return 0
+  print "checking $branch: $cmd"
+  (cd $dir && eval $cmd) || return 3
+}
+
 # agent_land [--no-check] <name>: lands a finished agent on the default branch and finishes it, in one go
 # instead of rebase, checks, merge and agent_done by hand. Stops at the first step that fails and says why:
 # 1. the agent's work is committed (/ship in its window does that) and the local default branch isn't behind
@@ -424,11 +453,7 @@ function agent_land() {
     git -C $wt status --short >&2
     return 1
   fi
-  if git -C $main rev-parse -q --verify refs/remotes/origin/$default > /dev/null &&
-    ! git -C $main merge-base --is-ancestor origin/$default $default; then
-    print -u2 "$default is behind origin/$default; pull it first"
-    return 1
-  fi
+  _agent_not_behind $main $default || return
   if (( check )); then
     cmd=$(git -C $main config agent.check)
     [[ -n $cmd ]] || {
@@ -442,21 +467,13 @@ function agent_land() {
     return
   fi
 
-  local out
-  if ! out=$(git -C $wt rebase -q $default 2>&1); then
-    local conflicts=$(git -C $wt diff --name-only --diff-filter=U)
-    git -C $wt rebase --abort 2> /dev/null
-    [[ -n $conflicts ]] || { print -ru2 -- $out; return 1 }  # not a conflict: git's own message
-    print -u2 "$branch conflicts with $default in:\n$conflicts\nask $name to rebase onto $default, then land again"
-    return 1
-  fi
-  if (( check )); then
-    print "checking $branch: $cmd"
-    (cd $wt && eval $cmd) || {
-      print -u2 "checks failed on $branch (rebased onto $default); fix them in $name, then land again"
-      return 1
-    }
-  fi
+  _agent_rebase_check $wt $branch $default "$cmd"
+  case $? in
+    0) ;;
+    2) print -u2 "ask $name to rebase onto $default, then land again"; return 1 ;;
+    3) print -u2 "checks failed on $branch (rebased onto $default); fix them in $name, then land again"; return 1 ;;
+    *) return 1 ;;
+  esac
   local count=$(git -C $main rev-list --count $default..$branch)
   # the main checkout has the default branch out: merge there, so its files move too; else move the branch alone
   if [[ $(git -C $main branch --show-current) == $default ]]; then
