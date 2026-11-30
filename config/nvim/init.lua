@@ -1,3 +1,9 @@
+-- ShadowVim (nvim inside Xcode) sets g:shadowvim before this runs: it gets its own config, as lazy.nvim, LSP
+-- and the UI plugins can't run inside Xcode
+if vim.g.shadowvim then
+  require('user.shadowvim')
+  return
+end
 vim.loader.enable() -- bytecode cache, replaces impatient.nvim
 require('user.base')
 require('user.keymaps')

@@ -37,8 +37,14 @@ projects), `xcbeautify` (readable build output) and `swiftformat`. Then:
    sudo xcode-select -s /Applications/Xcode.app && sudo xcodebuild -license accept
    ```
 3. In nvim, `:checkhealth xcodebuild` should show nothing missing.
-4. In Xcode, Editor → Vim Mode, for vim keys there too. Plain vim only: Xcode takes no mappings, so not
-   nvim's own keys (see [vim-keys](vim-keys.md)).
+4. For nvim's keys in Xcode, install [ShadowVim](https://github.com/mickael-menu/ShadowVim) (not in Homebrew,
+   so not in the Brewfile):
+   ```sh
+   cd ~/Downloads && curl -LO https://github.com/mickael-menu/ShadowVim/releases/download/0.2.1/ShadowVim-0.2.1.zip \
+     && unzip ShadowVim-0.2.1.zip && mv ShadowVim.app /Applications/
+   ```
+   Open it, give it Accessibility (System Settings → Privacy & Security), and turn off Xcode's own Editor →
+   Vim Mode. It lives in the menu bar (its settings window is empty). See [vim-keys](vim-keys.md#config).
 
 ### Once per project
 In nvim at the project's root:
