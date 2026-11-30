@@ -257,6 +257,7 @@ end
 local conversations, refreshing = {}, {}
 local cache = require('user.messages.cache')
 local triage = require('user.messages.triage')
+local tasks = require('user.messages.tasks')
 
 -- cached(ws): the workspace's conversations as last listed, { at, entries }, from memory or the cache; nil when
 -- they never were
@@ -346,6 +347,9 @@ local function render(buf)
     local sug = state.groups and row.channel ~= last_channel and triage.get(key(row))
     last_channel = row.channel
     local why = sug and ('  · ' .. (sug.kind == 'task' and sug.title ~= '' and sug.title or sug.why or '')) or ''
+    -- in Later, what's kept about the task: its title, your note
+    local label = state.kind == 'saved' and tasks.label(tasks.key_saved(state.ws, row.channel, row.ts)) or ''
+    if label ~= '' then why = '  · ' .. label end
     local t = tonumber(row.ts)
     local day = t and os.date('%Y-%m-%d', t)
     local date = (dated and t and day ~= last_day) and look.day(t) or ''
@@ -1436,6 +1440,28 @@ local function show(list, row, msgs, keep)
   look.paint(list)
 end
 
+-- in_later(ctx): whether the action is in Later (the todo view) or its reader; says where to go when not
+local function in_later(ctx)
+  if lists[ctx.list].kind == 'saved' then return true end
+  vim.notify('That works on a task: s it, then use the todo view (slack todo)', vim.log.levels.INFO)
+end
+
+-- note(): ,n in Later or its reader: your own note on the saved task, what to do and how, in a window of its
+-- own (user/codetour/editor), kept with the title triage gave it (user/messages/tasks) and shown at the end of
+-- its row; saved empty, it goes. e completing the task drops it.
+function M.note()
+  local ctx = context()
+  if not ctx or not in_later(ctx) then return end
+  local row = ctx.row
+  local key = tasks.key_saved(ctx.ws, row.channel, row.ts)
+  local task = tasks.get(key)
+  require('user.codetour.editor').edit({ text = task and task.note or '', title = 'note · ' .. conv(ctx.ws, row),
+    at_cursor = true, on_save = function(text)
+      tasks.set_note(key, text, about(ctx.ws, row))
+      if vim.api.nvim_buf_is_valid(ctx.list) then render(ctx.list) end
+    end })
+end
+
 -- in_channel(): gc, the message on the cursor (in the reader: the one it shows) in its own channel or DM, the
 -- cursor on it (a reply: on its thread's first message) and its thread in the reader, so what was said around it
 -- is there to read; Ctrl-o comes back to the list it came from. For Later's tasks, whose e completes them there.
@@ -1576,6 +1602,7 @@ function M.done(ctx)
   if not ctx.saving then triage.handled(triage.key_slack(ctx.ws, row.channel), 'read', about(ctx.ws, row)) end
   local here = row_id(row)
   if state.kind == 'saved' then
+    tasks.finished(tasks.key_saved(ctx.ws, row.channel, row.ts))
     local undo, settle = after(ctx, function(r) return row_id(r) == here end)
     return run(ctx.ws, { 'saved', 'complete', '--channel-id', row.channel, '--timestamp', row.ts }, settle,
       { on_fail = undo })
@@ -1615,7 +1642,7 @@ end
 
 -- save(): s, the message (in a reader: the one on the cursor's line) added to Later as a to-do and then marked
 -- read as e marks it (done(ctx): in what's unread the whole conversation), since a task is handled: it lives in
--- Later, not among the unread. In Later itself it's only saved again; then the next one.
+-- Later, not among the unread, with triage's title when it suggested the task (user/messages/triage). In Later itself it's only saved again; then the next one.
 function M.save(ctx)
   ctx = ctx or context()
   if not ctx then return end
@@ -1626,7 +1653,7 @@ function M.save(ctx)
   if sug and sug.message and sug.message ~= '' and lists[ctx.list].kind == 'triage' and not readers[vim.api.nvim_get_current_buf()] then
     ts = sug.message
   end
-  triage.handled(key, 'task', about(ctx.ws, ctx.row))
+  triage.handled(key, 'task', about(ctx.ws, ctx.row), tasks.key_saved(ctx.ws, ctx.msg.channel, ts))
   ctx.saving = true
   run(ctx.ws, { 'saved', 'add', '--channel-id', ctx.msg.channel, '--timestamp', ts }, function()
     vim.notify('Saved for later', vim.log.levels.INFO)

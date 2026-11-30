@@ -1,6 +1,7 @@
 -- A floating window to write a stop's note in: an ordinary markdown buffer, so several lines and all of vim's
 -- keys. :w saves and closes (:wq and ZZ too); q in normal mode, :q or leaving the window closes without
--- saving. Used by user/codetour/review (,n) and user/codetour/picker (M-r in ;l and ;n).
+-- saving. Used by user/codetour/review (,n), user/codetour/picker (M-r in ;l and ;n), and mail's and Slack's
+-- task notes (,n in user/himalaya/mail and user/slack/chat).
 local M = {}
 
 -- M.edit(opts)

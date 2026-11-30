@@ -36,6 +36,7 @@ local wrap = require('user.messages.wrap')
 local cache = require('user.messages.cache')
 local files = require('user.messages.files')
 local triage = require('user.messages.triage')
+local tasks = require('user.messages.tasks')
 
 -- lists[buf] = { account, mailbox, page, query, envelopes, reader, drafts, loading }: a list buffer's state; reader is
 -- its reader, loading true while himalaya is asked (reload), drafts true when the mailbox is the account's drafts (Enter writes a message there instead of reading it)
@@ -222,6 +223,7 @@ local function render(buf)
   state.groups = state.triage and triage.order(state.envelopes, key) or nil
   for i, env in ipairs(state.envelopes) do stamps[i] = stamp(env.date) end
   local dated = state.triage or look.dated(stamps, #state.envelopes)
+  local todo = (state.query or ''):match('is:flagged')
   local last_day
   for i, env in ipairs(state.envelopes) do
     local from = env.from and env.from[1]
@@ -240,8 +242,11 @@ local function render(buf)
       name_col = name_col, name_end = #head })
     local line = head .. '  ' .. (env.subject or ''):gsub('[\r\n]', ' ')
     local s = state.triage and triage.get(key(env))
-    rows[#rows].why = s and #line or nil
+    -- in a task list (is:flagged), what's kept about the task: its title, your note
+    local label = not s and todo and env.messageId and tasks.label(key(env)) or ''
+    rows[#rows].why = (s or label ~= '') and #line or nil
     if s then line = line .. '  · ' .. (s.kind == 'task' and s.title ~= '' and s.title or s.why or '') end
+    if label ~= '' then line = line .. '  · ' .. label end
     table.insert(lines, line)
   end
   if #lines == 0 then
@@ -868,12 +873,17 @@ end
 -- kinds never flips. Unread means not handled yet (docs/himalaya.md, "Going through a mailbox"). In a list of
 -- the tasks (a search with is:flagged, as the starred view is), e is a task finished, as e in Slack's Later: the
 -- star goes too and the message leaves the list.
--- handled(ctx, did): e or s told triage what was done with the messages (user/messages/triage)
+-- handled(ctx, did): e or s told triage what was done with the messages (user/messages/triage); did =
+-- 'finished': the tasks are done, their kept titles go
 local function handled(ctx, did)
   for _, env in ipairs(ctx.envelopes) do
-    local from = env.from and env.from[1]
-    triage.handled(triage.key_mail(ctx.account, env.messageId), did,
-      (from and (from.name or from.email) or '') .. ', "' .. (env.subject or '') .. '"')
+    local key = triage.key_mail(ctx.account, env.messageId)
+    if did == 'finished' then
+      tasks.finished(key)
+    else
+      local from = env.from and env.from[1]
+      triage.handled(key, did, (from and (from.name or from.email) or '') .. ', "' .. (env.subject or '') .. '"')
+    end
   end
 end
 
@@ -882,6 +892,7 @@ function M.mark(read)
   if not ctx then return end
   if read then handled(ctx, 'read') end
   if read and (lists[ctx.list].query or ''):match('is:flagged') then
+    handled(ctx, 'finished')
     local function flag(op, name)
       return vim.list_extend({ 'flag', op, '-m', box(ctx.account, ctx.mailbox), '-f', name }, vim.deepcopy(ctx.ids))
     end
@@ -898,9 +909,41 @@ function M.star()
   if not ctx then return end
   local all = true
   for _, env in ipairs(ctx.envelopes) do all = all and has_flag(env, 'flagged') end
-  if all then return set(ctx, { 'flagged' }, false) end
+  if all then
+    handled(ctx, 'finished')
+    return set(ctx, { 'flagged' }, false)
+  end
   handled(ctx, 'task')
   set(ctx, { 'flagged', 'seen' }, true)
+end
+
+-- in_todo(ctx): whether the action is in a task list (a search with is:flagged, as the todo view is) or its
+-- reader; says where to go when not
+local function in_todo(ctx)
+  if (lists[ctx.list].query or ''):match('is:flagged') then return true end
+  vim.notify('That works on a task: s it, then use the todo view (inbox todo)', vim.log.levels.INFO)
+end
+
+local function sender(env)
+  local from = env.from and env.from[1]
+  return from and (from.name and (from.name .. ' <' .. (from.email or '') .. '>') or from.email) or ''
+end
+
+-- note(): ,n in a task list or its reader: your own note on the task, what to do and how, in a window of its
+-- own (user/codetour/editor), kept with the title triage gave it (user/messages/tasks) and shown at the end of
+-- its row; saved empty, it goes. e finishing the task drops it.
+function M.note()
+  local ctx = context()
+  if not ctx or not in_todo(ctx) then return end
+  local env = ctx.envelopes[1]
+  if not env.messageId then return vim.notify('This message has no Message-ID to keep a note by', vim.log.levels.WARN) end
+  local key = triage.key_mail(ctx.account, env.messageId)
+  local task = tasks.get(key)
+  require('user.codetour.editor').edit({ text = task and task.note or '', title = 'note · ' .. (env.subject or ''),
+    at_cursor = true, on_save = function(text)
+      tasks.set_note(key, text, sender(env) .. ', "' .. (env.subject or '') .. '"')
+      if vim.api.nvim_buf_is_valid(ctx.list) then render(ctx.list) end
+    end })
 end
 
 -- page(delta): the next (1) or previous (-1) page of the list

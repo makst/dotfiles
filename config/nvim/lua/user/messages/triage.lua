@@ -14,10 +14,12 @@
 --   triage.select_keys(buf, groups_of)
 --                         ip / ap in visual and operator mode select the group under the cursor (vip e: a group
 --                         at once; the keys are in user/messages/keymaps); groups_of() gives the list's groups
---   triage.handled(key, did, about)
+--   triage.handled(key, did, about[, task_key])
 --                         you pressed e (did = 'read') or s ('task') on the item: its suggestion is removed, and
 --                         when it said otherwise, a line goes into overrides.log, which teaches the next run;
---                         about: a short description (sender, subject) for that line
+--                         about: a short description (sender, subject) for that line. A task suggestion you
+--                         accept with s is kept by user/messages/tasks under task_key (default key), so the todo
+--                         view shows its title and the agent gets its ask
 --   triage.bar()          for the list's bar: when inbox_triage last ran, '' when never
 --
 -- State: ${XDG_STATE_HOME:-~/.local/state}/inbox-tasks/triage/, described in zsh/bin/inbox_triage.
@@ -33,22 +35,24 @@ end
 
 function M.key_slack(ws, channel) return 'slack-' .. ws .. '-' .. channel end
 
--- cache[key] = { mtime, value }: a file is read again only when it changed
+-- cache[path] = { mtime, value }: a file is read again only when it changed
 local cache = {}
-function M.get(key)
-  local path = dir .. '/' .. key .. '.json'
+local function load(path)
   local st = vim.uv.fs_stat(path)
   if not st then
-    cache[key] = nil
+    cache[path] = nil
     return nil
   end
-  local c = cache[key]
-  if c and c.mtime == st.mtime.sec then return c.value end
+  local c = cache[path]
+  local mtime = st.mtime.sec .. '.' .. st.mtime.nsec
+  if c and c.mtime == mtime then return c.value end
   local ok, value = pcall(vim.json.decode, table.concat(vim.fn.readfile(path), '\n'))
   value = ok and type(value) == 'table' and order[value.kind] and value or nil
-  cache[key] = { mtime = st.mtime.sec, value = value }
+  cache[path] = { mtime = mtime, value = value }
   return value
 end
+
+function M.get(key) return load(dir .. '/' .. key .. '.json') end
 
 function M.order(rows, key_of)
   local rank = {}
@@ -93,11 +97,13 @@ function M.select_keys(buf, groups_of)
   end)
 end
 
-function M.handled(key, did, about)
+function M.handled(key, did, about, task_key)
   local s = M.get(key)
   if not s then return end
-  os.remove(dir .. '/' .. key .. '.json')
-  cache[key] = nil
+  if did == 'task' and s.kind == 'task' then require('user.messages.tasks').keep(task_key or key, s, about) end
+  local path = dir .. '/' .. key .. '.json'
+  os.remove(path)
+  cache[path] = nil
   local agreed = (did == 'read' and s.kind == 'read') or (did == 'task' and s.kind == 'task')
   if agreed then return end
   local line = string.format('%s\t%s: suggested %s (%s), did %s', os.date('%Y-%m-%d %H:%M'),

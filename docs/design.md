@@ -272,16 +272,17 @@ splitting and closing differ in letter from layer to layer (`,sv` / `cmd+d`, `,q
 `cmd+d` and `cmd+w` are the Mac's own keys for them, which Ghostty hands to tmux.
 `C-Space` goes to tmux in every pane, nvim's too, so nvim's completion opens with `Tab` instead.
 In zsh's completion list (fzf-tab), `[` / `]` go to the previous / next group of completions.
-In nvim, one letter is one area: `,` plus the letter acts on it, `;` plus the letter lists it. `,m` / `;m` mark a
-file / list the marked ones (harpoon), `,n` / `;n` write a review comment / list them, `,g…` / `;g` act through
-git / list the branch's changed files, `,@` / `;@` write a message / list a mailbox (mail,
-[himalaya](himalaya.md)), `,#` / `;#` write a message / list a channel (Slack, [slack](slack.md)), in which mail's
-keys do the same: one verb each, `e` done (read), `U` not done (unread), `s` a task (starred or saved for later,
-and read), and opening marks nothing, so unread means not handled yet. `,e` shows the tree of the place you are
-in: the file tree in nvim, yazi in zsh and, in the tab of mail or Slack, the sidebar of views and unread
-conversations (`l` or Enter opens, `R` reads the counts again, `q` closes, as in the file tree).
-`?` lists the keys, searchable: `;?` in nvim (VS Code and Android Studio too), `C-a ?` in tmux, `g?` in fugitive's
-buffers, and `?` in normal mode in every picker; `ctrl+/` shows / hides a picker's preview.
+In nvim, one letter is one area: `,` plus the letter acts on it, `;` plus the letter lists it. `,m` / `;m`
+mark a file / list the marked ones (harpoon), `,n` / `;n` write a review comment / list them (`,n` on a task
+in mail's or Slack's `todo` writes your note on it), `,g…` / `;g` act through git / list the branch's changed
+files, `,@` / `;@` write a message / list a mailbox (mail, [himalaya](himalaya.md)), `,#` / `;#` write a
+message / list a channel (Slack, [slack](slack.md)), in which mail's keys do the same: one verb each, `e` done
+(read), `U` not done (unread), `s` a task (starred or saved for later, and read), and opening marks nothing,
+so unread means not handled yet. `,e` shows the tree of the place you are in: the file tree in nvim, yazi in
+zsh and, in the tab of mail or Slack, the sidebar of views and unread conversations (`l` or Enter opens, `R`
+reads the counts again, `q` closes, as in the file tree). `?` lists the keys, searchable: `;?` in nvim (VS
+Code and Android Studio too), `C-a ?` in tmux, `g?` in fugitive's buffers, and `?` in normal mode in every
+picker; `ctrl+/` shows / hides a picker's preview.
 
 Decisions
 ---

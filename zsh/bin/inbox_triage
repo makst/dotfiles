@@ -28,6 +28,8 @@
 #   batch.md       what the last run sent (or --dry-run would send)
 #   runs.log       one line per run: time, items, model, tokens in, tokens out, cost (USD), seconds
 #   overrides.log  one line each time you did something else than suggested (nvim writes it)
+# A task suggestion you accept with s is kept beside it, in ../tasks/, by nvim's user/messages/tasks.lua, whose
+# comment describes it.
 # An item with a suggestion is skipped (a Slack conversation with newer messages is sorted again); --again sorts
 # them all. Exit codes: 0 sorted (or nothing new), 1 error, 2 the answer couldn't be read (kept as answer.json).
 

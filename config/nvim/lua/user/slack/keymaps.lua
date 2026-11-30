@@ -25,6 +25,7 @@ local function shared(buf)
   map('go', function() chat().browser() end, 'open the message in Slack')
   -- gc is nvim's comment operator, which a message list and reader have no use for
   map('gc', function() chat().in_channel() end, 'the message in its channel, with what was said around it (Ctrl-o: back)')
+  map('<leader>n', function() chat().note() end, 'a note on the task: what to do, how (in the todo view)')
   map('gf', function() chat().files() end, "the thread's files in yazi (j/k with a preview, Enter opens one)")
   map('R', function() chat().reload() end, 'reload the list (in the reader: the thread, from Slack)')
   map('g/', function() chat().search() end, 'search (from:@alice in:#channel has:link after:2026-11-01 …)')
