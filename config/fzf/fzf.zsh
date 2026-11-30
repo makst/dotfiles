@@ -51,8 +51,9 @@ fif() {
 
 # _find_run <command> / _find_open [command]: the find keys in normal mode (bound in zsh/.zshdefault), nvim's
 # in the shell: ;f files, ;a all files (ignored ones too), ;g the branch's changed files (greview), ;r grep, ;p
-# projects, and ,gs git status, ,e yazi, ,tt / ,tm the shells. Each but the shells puts the command it runs on
-# the command line and runs it, so it lands in the history; what was typed comes back afterwards.
+# projects, and ,gs git status, ,e yazi, ,tt / ,tm the shells (;?, the commands, is commands-widget below).
+# Each but the shells puts the command it runs on the command line and runs it, so it lands in the history;
+# what was typed comes back afterwards.
 _find_run() {
   zle push-line
   BUFFER=$1
@@ -76,6 +77,23 @@ yazi-widget() { _find_run yazi }
 # Not put on the command line: they show and hide, they don't run a command.
 scratch-tt-widget() { ~/.config/tmux/scratch tt; zle reset-prompt }
 scratch-tm-widget() { ~/.config/tmux/scratch tm; zle reset-prompt }
+# commands-widget (;? in normal mode): this setup's own commands (zsh_commands in zsh/functions/zsh.zsh), found
+# by name or by what they do, with the definition and its comment as the preview. Enter puts the name on the
+# command line, in insert mode, to finish typing. The shell's twin of nvim's ;? (keys).
+commands-widget() {
+  source $_fzf_picker
+  local choice
+  # ranked by the match (--sort), and no --track: it holds the cursor on a line while the best match moves up
+  choice=$(zsh_commands | picker commands --insert --sort --no-track \
+    --header 'type a name or what it does, jj for j/k · Enter puts it on the command line · Esc quits' \
+    --preview 'bat --color=always --style=numbers --highlight-line {4} --line-range {5}: {3}' \
+    --preview-window $picker_preview)
+  zle reset-prompt
+  [[ -n $choice ]] || return
+  BUFFER="${choice%%$'\t'*} " CURSOR=${#BUFFER}
+  zle vi-insert
+}
+zle -N commands-widget
 zle -N find-files-widget
 zle -N find-all-files-widget
 zle -N git-review-widget

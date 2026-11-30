@@ -286,7 +286,8 @@ so unread means not handled yet. `,e` shows the tree of the place you are in: th
 zsh and, in the tab of mail or Slack, the sidebar of views and unread conversations (`l` or Enter opens, `R`
 reads the counts again, `q` closes, as in the file tree). `?` lists the keys, searchable: `;?` in nvim (VS
 Code and Android Studio too), `C-a ?` in tmux, `g?` in fugitive's buffers, and `?` in normal mode in every
-picker; `ctrl+/` shows / hides a picker's preview.
+picker; in zsh, where you type commands rather than press keys, `;?` lists the commands; `ctrl+/` shows /
+hides a picker's preview.
 
 Decisions
 ---

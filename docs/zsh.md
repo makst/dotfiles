@@ -108,6 +108,7 @@ Normal mode has vim's motions and operators: `dw`, `cb`, `yy`, `p`, `.` repeats,
 | `;g` | normal | the branch's changed files, to review in nvim (`greview`, see [nvim](nvim.md#reviewing-a-branch)) |
 | `;r` | normal | grep the project as you type, open the match in nvim at its line (`fif`) |
 | `;p` | normal | projects: the sessionizer (`tm`) |
+| `;?` | normal | this setup's commands (functions, aliases, `zsh/bin`), found by name or by what they do, with the definition and its comment as the preview; Enter puts the name on the command line (`zsh_commands`; nvim's `;?` lists keys the same way) |
 | `,gs` / `,e` | normal | git status in nvim (`gs`) / yazi |
 | `,tt` / `,tm` | normal | show or hide nvim's two shells for this directory, in a tmux pane below; inside one, hide it |
 | `Tab` | insert | completion through fzf, see [fzf](fzf.md#completing-with-tab-fzf-tab) |
@@ -131,6 +132,7 @@ Commands
 | `klo`, `kex` | kubectl: follow a pod's logs / a shell in it (bash, else sh), the pod given or picked in fzf |
 | `copy_last_cmd` | copy the previous command to the clipboard |
 | `sn` / `sp` | Spotify next / previous track |
+| `zsh_commands` | every command this setup defines, with the first line of its comment: the list `;?` picks from (`zsh/functions/zsh.zsh`) |
 | `timezsh` | benchmark shell start-up (hyperfine), see [Measuring start-up](#measuring-start-up) |
 | `fix_completion_dirs` | fix zsh's *insecure directories* warning, see [To look out for](#to-look-out-for) |
 

@@ -103,6 +103,40 @@ function zi() {
   __zoxide_cd "${dir%%$'\t'*}"
 }
 
+# zsh_commands: every command this setup defines (functions and aliases in the shell's files, this Mac's
+# ~/.config/dotfiles/zshrc and zsh/.private included, and the scripts in zsh/bin), one per line, sorted:
+# "name<tab>shown<tab>file<tab>line<tab>first comment line". "shown" is the name and the first line of the
+# comment above it, which is its usage line, dimmed; a run of aliases under one comment shares it. Names
+# starting with _ and zle widgets (*-widget) are left out: you don't type them. Read from the files, not the
+# running shell, so it works in any shell. The list of `;?` in zsh's normal mode (commands-widget in
+# config/fzf/fzf.zsh).
+function zsh_commands() {
+  setopt local_options bare_glob_qual
+  local -a files=($real_script_dir/.zshrc $real_script_dir/zsh/{.exports,.zshdefault,.aliases,.private}(N)
+    $real_script_dir/zsh/functions/*.zsh(N) $real_script_dir/config/fzf/fzf.zsh
+    $real_script_dir/config/tmux/picker.zsh ~/.config/dotfiles/zshrc(N) $real_script_dir/zsh/bin/*(N))
+  awk '
+    function emit(name, line) {
+      if (name ~ /^_/ || name ~ /-widget$/) return
+      d = desc; sub(/^# */, "", d); sub(/^Usage: */, "", d)
+      if (index(d, name) == 1 && substr(d, length(name) + 1, 1) ~ /^[ :]?$/) d = substr(d, length(name) + 1)
+      sub(/^:? */, "", d)
+      printf "%s\t%-18s \033[90m%s\033[0m\t%s\t%d\t%d\n", name, name, d, FILENAME, line, start ? start : line
+    }
+    FNR == 1 { start = 0; desc = ""; alias = 0 }
+    /^#!/ { next }
+    # a script in zsh/bin: its name, and the comment under the shebang
+    FILENAME ~ /\/zsh\/bin\// { if (FNR == 2 && /^#/) { start = 1; desc = $0; n = FILENAME; sub(/.*\//, "", n); emit(n, 2) } nextfile }
+    # a comment right after an alias starts a new block
+    /^#/ { if (alias) { start = 0; alias = 0 }; if (!start) { start = FNR; desc = $0 }; next }
+    /^function [A-Za-z_]/ { n = $2; sub(/\(.*/, "", n); emit(n, FNR); start = 0; next }
+    /^[A-Za-z_][A-Za-z0-9_-]*\(\)/ { n = $0; sub(/\(.*/, "", n); emit(n, FNR); start = 0; next }
+    # an alias keeps the comment for the next one: a group of aliases has one comment
+    /^(alias |\[\[.*&& alias )/ { n = $0; sub(/.*alias /, "", n); sub(/=.*/, "", n); emit(n, FNR); alias = 1; next }
+    { start = 0; desc = ""; alias = 0 }
+  ' $files | sort -t $'\t' -k1,1 -u
+}
+
 # setup_node: installs the latest node LTS with fnm (Brewfile, zsh/.exports), makes it the default and
 # installs the global npm packages into it. Through fnm exec: a shell started before node had a default (a
 # new Mac's) has no `npm` on PATH (Homebrew's node, which the language servers run on, isn't linked: Brewfile).

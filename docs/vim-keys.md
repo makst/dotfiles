@@ -101,7 +101,8 @@ How each tool gets its vim keys:
   line), so `/`, `n` and `N` use Xcode's find bar. ⌘ keys go straight to Xcode; `:w` does nothing, save with
   `,w` or ⌘S. Installed by hand (see [mobile](mobile.md#once-per-mac)).
 - **zsh**: vi mode, `jj` leaves insert mode. In normal mode nvim's find keys work too: `;f` / `;a` files, `;g`
-  changed files, `;r` grep, `;p` projects, `,gs` git status, `,e` yazi (see [zsh](zsh.md#vi-mode)).
+  changed files, `;r` grep, `;p` projects, `,gs` git status, `,e` yazi, and `;?` lists the shell's commands
+  as nvim's lists its keys (see [zsh](zsh.md#vi-mode)).
 - **fzf pickers** ([all of them](tmux.md#pickers)): a normal mode with `j`/`k`, `g`/`G`, `/` to filter and
   `jj` back from typing (see [tmux](tmux.md#picker-keys)).
 - **Claude Code**: the prompt is in vim mode (`editorMode` in `config/claude/settings.json`), `jj` leaves

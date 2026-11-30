@@ -69,6 +69,7 @@ Keys
 | `Alt+C` | `cd` into a subdirectory |
 | `**<Tab>` | fzf completion after a command, e.g. `vim **<Tab>`, `cd **<Tab>`, `kill **<Tab>` |
 | `;f` / `;a`, `;g`, `;r`, `;p` | in normal mode: nvim's pickers in the shell, files, the branch's changes, grep, projects ([zsh](zsh.md#vi-mode)) |
+| `;?` | in normal mode: this setup's commands, found by name or by what they do ([zsh](zsh.md#vi-mode)) |
 
 ### Inside any fzf list
 
