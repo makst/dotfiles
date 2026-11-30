@@ -35,6 +35,7 @@ local markdown = require('user.messages.markdown')
 local wrap = require('user.messages.wrap')
 local cache = require('user.messages.cache')
 local files = require('user.messages.files')
+local triage = require('user.messages.triage')
 
 -- lists[buf] = { account, mailbox, page, query, envelopes, reader, drafts, loading }: a list buffer's state; reader is
 -- its reader, loading true while himalaya is asked (reload), drafts true when the mailbox is the account's drafts (Enter writes a message there instead of reading it)
@@ -216,8 +217,11 @@ end
 local function render(buf)
   local state = lists[buf]
   local lines, rows, stamps = {}, {}, {}
+  -- a triage view: grouped by suggestion, each row's reason at its end, the day always in the row
+  local function key(env) return triage.key_mail(state.account, env.messageId) end
+  state.groups = state.triage and triage.order(state.envelopes, key) or nil
   for i, env in ipairs(state.envelopes) do stamps[i] = stamp(env.date) end
-  local dated = look.dated(stamps, #state.envelopes)
+  local dated = state.triage or look.dated(stamps, #state.envelopes)
   local last_day
   for i, env in ipairs(state.envelopes) do
     local from = env.from and env.from[1]
@@ -234,7 +238,11 @@ local function render(buf)
     table.insert(rows, { unread = unread, quiet = automated(from and from.email), name = name, bullet = #bullet,
       flag = #bullet, attach = #bullet + #flag, marks_end = #bullet + #flag + #attach, date = c0, date_end = name_col - 2,
       name_col = name_col, name_end = #head })
-    table.insert(lines, head .. '  ' .. (env.subject or ''):gsub('[\r\n]', ' '))
+    local line = head .. '  ' .. (env.subject or ''):gsub('[\r\n]', ' ')
+    local s = state.triage and triage.get(key(env))
+    rows[#rows].why = s and #line or nil
+    if s then line = line .. '  · ' .. (s.kind == 'task' and s.title ~= '' and s.title or s.why or '') end
+    table.insert(lines, line)
   end
   if #lines == 0 then
     lines = { state.loading and 'Asking mail…' or state.query and 'No message matches ' .. state.query or 'No messages' }
@@ -245,8 +253,10 @@ local function render(buf)
   vim.bo[buf].modified = false
   vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
   if not dated then look.days(buf, ns, stamps) end
+  if state.groups then triage.mark(buf, ns, state.groups) end
   for i, r in ipairs(rows) do
     local l = i - 1
+    if r.why then vim.api.nvim_buf_set_extmark(buf, ns, l, r.why, { end_col = #lines[i], hl_group = 'MessagesQuiet', priority = 210 }) end
     -- the quiet marks: * and @ (the • is the text's colour, bold)
     vim.api.nvim_buf_set_extmark(buf, ns, l, r.flag, { end_col = r.marks_end, hl_group = 'MailMarks', priority = 200 })
     vim.api.nvim_buf_set_extmark(buf, ns, l, r.date, { end_col = r.date_end, hl_group = 'MailDate' })
@@ -261,7 +271,7 @@ local function render(buf)
     end
   end
   local bar = string.format(' page %d  %d of %s%s', state.page, #state.envelopes, state.total or '?',
-    state.query and ('  matching ' .. state.query) or '')
+    state.query and ('  matching ' .. state.query) or '') .. (state.triage and triage.bar() or '')
   local info = { key = 'mail:' .. state.account, title = function() return state.account .. ': ' .. state.mailbox end,
     busy = function() return state.loading end,
     span = function(line) if state.envelopes[line] then return line, line end end }
@@ -358,7 +368,7 @@ function M.command(args)
     account = account or names[1]
     local rest = table.concat(args, ' ')
     for _, v in ipairs(views({ account })) do
-      if v[1] == rest then return M.open(account, v[3], v[4]) end
+      if v[1] == rest then return M.open(account, v[3], v[4], v[5]) end
     end
     M.open(account, rest)
   end)
@@ -406,12 +416,13 @@ function M.accounts(on_done)
   end, { quiet = true })
 end
 
--- open([account, mailbox, search]): the list of an account's mailbox (the default account, the inbox, when nil)
--- in a tab of its own, or in the window of this tab that already shows a list; with search, only the messages
--- matching it (a view), else all of them
-function M.open(account, mailbox, search)
+-- open([account, mailbox, search, kind]): the list of an account's mailbox (the default account, the inbox, when
+-- nil) in a tab of its own, or in the window of this tab that already shows a list; with search, only the
+-- messages matching it (a view), else all of them; kind 'triage' (a view's fifth field) groups them by what
+-- inbox_triage suggested (user/messages/triage)
+function M.open(account, mailbox, search, kind)
   if not account then
-    return M.accounts(function(names) M.open(names[1], mailbox, search) end)
+    return M.accounts(function(names) M.open(names[1], mailbox, search, kind) end)
   end
   mailbox = (mailbox and mailbox ~= '') and mailbox or 'inbox'
   local win
@@ -456,6 +467,16 @@ function M.open(account, mailbox, search)
   end
   vim.wo.cursorline, vim.wo.wrap, vim.wo.number, vim.wo.relativenumber = true, false, false, false
   lists[buf].query = search
+  -- a triage view and the plain mailbox share the buffer: the kind of the last open counts
+  local was = lists[buf].triage
+  lists[buf].triage = kind == 'triage' or nil
+  if lists[buf].triage and not was then
+    triage.select_keys(buf, function() return lists[buf] and lists[buf].groups end)
+  elseif was and not lists[buf].triage then
+    for _, obj in ipairs({ 'ip', 'ap' }) do
+      pcall(vim.keymap.del, { 'x', 'o' }, obj, { buffer = buf })
+    end
+  end
   sidebar.show()
   M.reload(buf, 1)
   -- the minute timer syncs at once when it starts; opening another list of a running one syncs about now
@@ -847,9 +868,19 @@ end
 -- kinds never flips. Unread means not handled yet (docs/himalaya.md, "Going through a mailbox"). In a list of
 -- the tasks (a search with is:flagged, as the starred view is), e is a task finished, as e in Slack's Later: the
 -- star goes too and the message leaves the list.
+-- handled(ctx, did): e or s told triage what was done with the messages (user/messages/triage)
+local function handled(ctx, did)
+  for _, env in ipairs(ctx.envelopes) do
+    local from = env.from and env.from[1]
+    triage.handled(triage.key_mail(ctx.account, env.messageId), did,
+      (from and (from.name or from.email) or '') .. ', "' .. (env.subject or '') .. '"')
+  end
+end
+
 function M.mark(read)
   local ctx = context()
   if not ctx then return end
+  if read then handled(ctx, 'read') end
   if read and (lists[ctx.list].query or ''):match('is:flagged') then
     local function flag(op, name)
       return vim.list_extend({ 'flag', op, '-m', box(ctx.account, ctx.mailbox), '-f', name }, vim.deepcopy(ctx.ids))
@@ -868,6 +899,7 @@ function M.star()
   local all = true
   for _, env in ipairs(ctx.envelopes) do all = all and has_flag(env, 'flagged') end
   if all then return set(ctx, { 'flagged' }, false) end
+  handled(ctx, 'task')
   set(ctx, { 'flagged', 'seen' }, true)
 end
 
@@ -1187,7 +1219,7 @@ function M.pick_mailbox(title, on_pick, account)
         local entries, picked = {}, {}
         if not on_pick then
           for _, v in ipairs(views(names)) do
-            table.insert(picked, { v[2], v[3], v[4] })
+            table.insert(picked, { v[2], v[3], v[4], v[5] })
             table.insert(entries, string.format('%d\t★ %s  %s', #picked, v[2], v[1]))
           end
         end
@@ -1202,7 +1234,7 @@ function M.pick_mailbox(title, on_pick, account)
           actions = {
             enter = function(selected)
               local p = selected[1] and picked[tonumber(selected[1]:match('^(%d+)'))]
-              if p then (on_pick or M.open)(p[1], p[2], p[3]) end
+              if p then (on_pick or M.open)(p[1], p[2], p[3], p[4]) end
             end,
           },
         }))
@@ -1309,8 +1341,9 @@ function sidebar.sections()
     local count = (v[4] or ''):match('^%s*is:unread%s*$') and box_of(v[2]).unread[box(v[2], v[3] or ''):lower()] or box_of(v[2]).unread[(v[3] or ''):lower()] or nil
     table.insert(entries, { id = 'view\0' .. v[2] .. '\0' .. v[1], text = #names > 1 and (v[2] .. '  ' .. v[1]) or v[1],
       badge = count and count > 0 and tostring(count) or nil, unread = count ~= nil and count > 0,
-      open = function() M.open(v[2], v[3], v[4]) end,
-      current = cur ~= nil and cur.account == v[2] and same(v[2], cur.mailbox, v[3]) and cur.query == v[4] })
+      open = function() M.open(v[2], v[3], v[4], v[5]) end,
+      current = cur ~= nil and cur.account == v[2] and same(v[2], cur.mailbox, v[3]) and cur.query == v[4] and
+        (cur.triage or false) == (v[5] == 'triage') })
   end
   table.insert(out, { name = 'Views', entries = entries })
   for _, account in ipairs(names) do

@@ -102,6 +102,23 @@ check_links_keep() {
   note=$(count $#links link)
 }
 
+# triage: zsh/bin/inbox_triage, which hands strangers' messages to Claude, calls it with no tools, no MCPs, none
+# of your settings or hooks and a budget, and never marks, moves or sends anything (docs/himalaya.md, "Triage"):
+# a message that talks to an assistant can then at worst give a wrong suggestion, which you still decide on
+check_triage() {
+  local f=zsh/bin/inbox_triage flag
+  [[ -r $f ]] || { print "$f: missing"; return }
+  # the call with its continuation lines
+  local call=$(awk '/^[^#]*claude -p/ { p = 1 } p { printf "%s ", $0 } p && !/\\$/ { exit }' $f)
+  [[ -n $call ]] || { print "$f: no claude -p call"; return }
+  for flag in '--restricted' '--tools ""' '--strict-mcp-config' '--max-budget-usd' '--no-session-persistence'; do
+    [[ $call == *"$flag"* ]] || print "$f: claude -p without $flag"
+  done
+  grep -nE '^[^#]*(--seen|flag (add|remove)|mark-read|saved add|message (send|move|delete)|messages send)' $f |
+    awk -F: -v f=$f '{ print f ":" $1 ": inbox_triage changes mail or Slack; only the keys in nvim may" }'
+  note="claude flags, no marks"
+}
+
 check "no tokens or private keys" check_secrets
 check "only example and noreply email addresses" check_emails
 check "the private files are ignored and untracked" check_private
@@ -109,3 +126,4 @@ check "config/claude, config/agent and config/codex name nothing of this Mac or 
 check "nothing reaches for Intel Homebrew or Rosetta" check_arm64
 check "no code deletes for good" check_deletes
 check "every link the setup makes keeps a real file" check_links_keep
+check "inbox_triage gives Claude no tools and changes nothing" check_triage

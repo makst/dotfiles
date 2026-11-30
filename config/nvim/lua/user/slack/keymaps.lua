@@ -37,6 +37,9 @@ end
 function M.list_keys(buf)
   shared(buf)
   vim.keymap.set('n', '<CR>', function() chat().read() end, { buffer = buf, desc = 'Slack: read the message and its thread' })
+  -- on a selection (vip in ★ triage: a group), once for each conversation in it, as mail's e and s work on one
+  vim.keymap.set('x', 'e', function() chat().done_selection() end, { buffer = buf, desc = 'Slack: done, each conversation in the selection' })
+  vim.keymap.set('x', 's', function() chat().save_selection() end, { buffer = buf, desc = 'Slack: a task, each conversation in the selection' })
   vim.keymap.set('n', ']]', function() chat().page(1) end, { buffer = buf, desc = 'Slack: next page (a channel: older)' })
   vim.keymap.set('n', '[[', function() chat().page(-1) end, { buffer = buf, desc = 'Slack: previous page (a channel: newer)' })
 end

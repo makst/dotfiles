@@ -105,6 +105,9 @@ end
 
 -- conv(ws, row): where a row's message is, as a list shows it: a DM by its person (lookup), a group DM by its
 -- people but you (Slack names it mpdm-a--b--c-1: @a, b, c), else the name the answer gave
+-- about(ws, row): a row as overrides.log names it (user/messages/triage): where and who
+local about
+
 local function conv(ws, row)
   local named = (names[ws or ''] or {})[row.channel]
   if named then return named end
@@ -224,6 +227,10 @@ local function sender(ws, msg)
     (msg.bot_id and 'bot'))
 end
 
+about = function(ws, row)
+  return string.format('%s, %s: "%s"', conv(ws, row), who(ws, row.user, row.username), (row.text or ''):sub(1, 80))
+end
+
 -- unread_from(ts): the timestamp just before ts, so a read cursor set to it leaves ts itself unread
 local function unread_from(ts)
   local s, us = ts:match('^(%d+)%.(%d+)$')
@@ -249,6 +256,7 @@ end
 -- background once a day old. refreshing[ws] is true while they're being listed.
 local conversations, refreshing = {}, {}
 local cache = require('user.messages.cache')
+local triage = require('user.messages.triage')
 
 -- cached(ws): the workspace's conversations as last listed, { at, entries }, from memory or the cache; nil when
 -- they never were
@@ -284,6 +292,8 @@ local sources = {
     keep = function(c) return (c.mention_count or 0) > 0 end },
   threads = { label = 'unread threads', empty = 'No unread thread replies' },
   saved = { label = 'saved for later', empty = 'Nothing saved for later' },
+  -- what's unread, grouped by what inbox_triage suggested (user/messages/triage), a conversation's rows together
+  triage = { label = 'unread, sorted', empty = 'All caught up', unread = true, max = 15, triage = true },
 }
 
 -- ws_labels[profile] = the workspace's name as Slack has it (slackcli's profile is often the team id), from
@@ -310,14 +320,32 @@ local function render(buf)
   local src = sources[state.kind]
   local lines, cols = {}, {}
   local wide = state.kind ~= 'channel'
+  -- a triage list: each conversation's rows together (the newest conversation first), then grouped by suggestion
+  local function key(row) return triage.key_slack(state.ws, row.channel) end
+  state.groups = nil
+  if src and src.triage then
+    local newest = {}
+    for _, row in ipairs(state.rows) do
+      newest[row.channel] = math.max(newest[row.channel] or 0, tonumber(row.ts) or 0)
+    end
+    table.sort(state.rows, function(a, b)
+      if a.channel ~= b.channel then return newest[a.channel] > newest[b.channel] end
+      return (tonumber(a.ts) or 0) > (tonumber(b.ts) or 0)
+    end)
+    state.groups = triage.order(state.rows, key)
+  end
   local stamps = {}
   for i, row in ipairs(state.rows) do stamps[i] = tonumber(row.ts) or 0 end
-  local dated = look.dated(stamps)
+  local dated = state.groups ~= nil or look.dated(stamps)
   local win = vim.fn.win_findbuf(buf)[1]
   -- the sign column takes 2, the initials 3
   local width = (win and vim.api.nvim_win_get_width(win) or vim.o.columns) - 2 - (wide and 3 or 0)
-  local last_day
+  local last_day, last_channel
   for _, row in ipairs(state.rows) do
+    -- a triage list's reason, at the end of each conversation's first row (the text makes room for it)
+    local sug = state.groups and row.channel ~= last_channel and triage.get(key(row))
+    last_channel = row.channel
+    local why = sug and ('  · ' .. (sug.kind == 'task' and sug.title ~= '' and sug.title or sug.why or '')) or ''
     local t = tonumber(row.ts)
     local day = t and os.date('%Y-%m-%d', t)
     local date = (dated and t and day ~= last_day) and look.day(t) or ''
@@ -332,12 +360,13 @@ local function render(buf)
     local c3 = #head
     head = head .. '  '
     local replies = (row.replies or 0) > 0 and ('  ↳ ' .. row.replies) or ''
-    local room = math.max(20, width - wrap.width(head) - (replies ~= '' and 8 or 0))
+    local room = math.max(20, width - wrap.width(head) - (replies ~= '' and 8 or 0) - wrap.width(why))
     local p = preview(state.ws, row, room)
     local body = p.text
     if replies ~= '' then body = body .. string.rep(' ', room - wrap.width(body)) .. replies end
-    table.insert(cols, { c1, c2, c3, name, #head, p.marks, replies ~= '' and #head + #p.text, c0, has_files })
-    table.insert(lines, head .. body)
+    table.insert(cols, { c1, c2, c3, name, #head, p.marks, replies ~= '' and #head + #p.text, c0, has_files,
+      why ~= '' and #head + #body or nil })
+    table.insert(lines, head .. body .. why)
   end
   if #lines == 0 and state.loading then
     lines = { 'Asking Slack…' }
@@ -349,6 +378,7 @@ local function render(buf)
   vim.bo[buf].modifiable, vim.bo[buf].modified = false, false
   vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
   if not dated then look.days(buf, ns, stamps) end
+  if state.groups then triage.mark(buf, ns, state.groups) end
   for i, c in ipairs(cols) do
     local l = i - 1
     vim.api.nvim_buf_set_extmark(buf, ns, l, c[8], { end_col = c[1] - 2, hl_group = 'SlackDate' })
@@ -361,11 +391,13 @@ local function render(buf)
     end
     if bot then vim.api.nvim_buf_set_extmark(buf, ns, l, c[3], { end_col = #lines[i], hl_group = 'MessagesQuiet', priority = 200 }) end
     if c[7] then vim.api.nvim_buf_set_extmark(buf, ns, l, c[7], { end_col = #lines[i], hl_group = 'MessagesQuiet' }) end
+    if c[10] then vim.api.nvim_buf_set_extmark(buf, ns, l, c[10], { end_col = #lines[i], hl_group = 'MessagesQuiet', priority = 210 }) end
   end
   local bar = string.format(' %s%s%s%s', state.kind == 'channel' and (state.name or '') .. '  ' or '',
     count(#state.rows, 'message'),
     state.page and ('  page ' .. state.page .. ' of ' .. (state.pages or '?')) or '',
-    (state.more or 0) > 0 and ('  ' .. count(state.more, 'more conversation') .. ' unread: R after e') or '')
+    (state.more or 0) > 0 and ('  ' .. count(state.more, 'more conversation') .. ' unread: R after e') or '') ..
+    (state.groups and triage.bar() or '')
   local info = { key = 'slack:' .. state.ws, title = function() return list_title(state) end,
     busy = function() return state.loading end,
     span = function(line) if state.rows[line] then return line, line end end }
@@ -751,6 +783,9 @@ function M.open(ws, kind, arg, title, focus)
     lists[buf] = blank(ws, kind, arg)
     vim.api.nvim_create_autocmd('BufWipeout', { buffer = buf, callback = function() lists[buf] = nil end })
     require('user.slack.keymaps').list_keys(buf)
+    if sources[kind] and sources[kind].triage then
+      triage.select_keys(buf, function() return lists[buf] and lists[buf].groups end)
+    end
   end
   lists[buf].title = title
   local last = #lists[buf].rows == 0 and last_answer(lists[buf])
@@ -1538,6 +1573,7 @@ function M.done(ctx)
   if not ctx then return end
   local state = lists[ctx.list]
   local row = ctx.row
+  if not ctx.saving then triage.handled(triage.key_slack(ctx.ws, row.channel), 'read', about(ctx.ws, row)) end
   local here = row_id(row)
   if state.kind == 'saved' then
     local undo, settle = after(ctx, function(r) return row_id(r) == here end)
@@ -1580,15 +1616,47 @@ end
 -- save(): s, the message (in a reader: the one on the cursor's line) added to Later as a to-do and then marked
 -- read as e marks it (done(ctx): in what's unread the whole conversation), since a task is handled: it lives in
 -- Later, not among the unread. In Later itself it's only saved again; then the next one.
-function M.save()
-  local ctx = context()
+function M.save(ctx)
+  ctx = ctx or context()
   if not ctx then return end
-  run(ctx.ws, { 'saved', 'add', '--channel-id', ctx.msg.channel, '--timestamp', ctx.msg.ts }, function()
+  -- in a triage list, the message triage named as the task, when it named one in this conversation
+  local key = triage.key_slack(ctx.ws, ctx.row.channel)
+  local sug = triage.get(key)
+  local ts = ctx.msg.ts
+  if sug and sug.message and sug.message ~= '' and lists[ctx.list].kind == 'triage' and not readers[vim.api.nvim_get_current_buf()] then
+    ts = sug.message
+  end
+  triage.handled(key, 'task', about(ctx.ws, ctx.row))
+  ctx.saving = true
+  run(ctx.ws, { 'saved', 'add', '--channel-id', ctx.msg.channel, '--timestamp', ts }, function()
     vim.notify('Saved for later', vim.log.levels.INFO)
     if lists[ctx.list] and lists[ctx.list].kind ~= 'saved' then return M.done(ctx) end
     after(ctx)
   end)
 end
+
+-- each_conversation(fn): fn(ctx) once for each conversation among the rows of the visual selection in a list
+-- (e and s on a selection: Slack marks a whole conversation read, so one call each)
+local function each_conversation(fn)
+  local list = vim.api.nvim_get_current_buf()
+  local state = lists[list]
+  if not state then return end
+  local a, b = vim.fn.line('v'), vim.fn.line('.')
+  if a > b then a, b = b, a end
+  vim.cmd('normal! \27')
+  local seen, todo = {}, {}
+  for l = a, b do
+    local row = state.rows[l]
+    if row and not seen[row.channel] then
+      seen[row.channel] = true
+      table.insert(todo, { list = list, ws = state.ws, row = row, msg = row, reader = state.reader })
+    end
+  end
+  for _, ctx in ipairs(todo) do fn(ctx) end
+end
+
+function M.done_selection() each_conversation(M.done) end
+function M.save_selection() each_conversation(M.save) end
 
 -- frequent: the reactions at the top of +'s picker, in this order; the rest follow by name
 local frequent = { 'eyes', '+1', 'white_check_mark', 'pray', 'tada', 'raised_hands', 'heart', 'joy', '100', 'rocket' }

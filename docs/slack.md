@@ -108,8 +108,8 @@ Reading a channel and searching
 Views
 ---
 A view is a list saved under a name: what's unread, a narrower part of it, a channel or a search. Each Mac has
-its own set, in `~/.config/dotfiles/slack-views.lua`; a new Mac starts with `unread`, `DMs`, `mentions`,
-`threads`, `channels` and `saved`, each of every workspace.
+its own set, in `~/.config/dotfiles/slack-views.lua`; a new Mac starts with `unread`, `triage`, `todo`, `DMs`,
+`mentions`, `threads`, `channels` and `saved`, each of every workspace.
 1. `;#` lists the views first, as `★ <workspace>  DMs`; Enter opens it. In the shell, `slack DMs` or
    `slack <workspace> mentions`; in nvim, `:Slack DMs`.
 2. To save one: open the list (a channel, `g/` and a search, or any view), then `gS` and a name. It's added to
@@ -120,11 +120,12 @@ its own set, in `~/.config/dotfiles/slack-views.lua`; a new Mac starts with `unr
 | Source | Lists |
 |---|---|
 | `unread` | every unread conversation's unread messages |
+| `triage` | the same, grouped by what `inbox_triage` suggested (mark read, tasks, you decide), a conversation's messages together, its reason at the end of its first row; `vip` selects a group for `e` or `s` ([himalaya](himalaya.md#triage)) |
 | `channels` | the same, channels only |
 | `dms` | the same, DMs and group DMs only |
 | `mentions` | the unread conversations that mention you, with all their unread messages |
 | `threads` | the threads you follow with unread replies, one line each (their first message) |
-| `saved` | Later's to-dos |
+| `saved` | Later's to-dos (the `todo` view) |
 | `#<channel>`, or a conversation's id | a channel's messages, or a DM's (`gS` saves a DM by its id) |
 | anything else | a search, in Slack's language (`g/`) |
 
@@ -156,7 +157,8 @@ In a list and in the reader (`;?` lists them):
 | `r` | reply in the message's thread |
 | `c` | write a new message in the message's channel |
 | `e` | done: in the unread lists, the whole conversation marked read and its messages gone from the list; in a channel, read up to here; in Later, completed. Then the next message |
-| `s` | a task: save for later (a to-do in Later), then mark read as `e` does (in the unread lists the whole conversation; in Later it's only saved); then the next message |
+| `s` | a task: save for later (a to-do in Later), then mark read as `e` does (in the unread lists the whole conversation; in Later it's only saved); in `triage` the message the suggestion named is saved; then the next message |
+| `e` / `s` on a selection | the same for each conversation in it (`vip` in `triage`: a group) |
 | `U` | the channel marked unread from this message on; then the next message |
 | `+` | react with an emoji, picked from a list (Slack's emoji and the workspace's own, the usual ones first: 👀 👍 ✅ 🙏 🎉 …); a name typed that matches nothing is sent as it is |
 | `-` | take one of your reactions away; with more than one of yours on the message, pick it from a list |
@@ -199,7 +201,7 @@ Config
 | the logins | the macOS Keychain (service `slackcli`) with `--secret-backend keychain`, else `~/.config/slackcli/workspaces.json` | each workspace's session and which is the default, written by `slackcli auth`; not in the repo, and nothing to link |
 | `slack` | `zsh/functions/slack.zsh` | `nvim +Slack` |
 | nvim's Slack | `config/nvim/lua/user/slack/` | `chat.lua` the lists, reader and writing; `mrkdwn.lua` Slack's markup as styled text for them; `emoji.lua` Slack's emoji by name, generated from iamcal/emoji-data (its top comment has the command); `keymaps.lua` the keys; `config.lua` `:Slack` and the colours (`SlackReaction`, `SlackReactionMine` for the chips, `SlackLink`, `SlackBold`, `SlackItalic`, `SlackStrike`, `SlackCode`, `SlackQuoteBar` for the reader's text, links to the `Messages*` groups mail's reader uses too, `SlackMention` in the accent, the rest links to the theme's groups) |
-| how messages look | `config/nvim/lua/user/messages/` | shared with mail: `markdown.lua` mail's Markdown as styled text (mrkdwn.lua's shape); `wrap.lua` lays styled text out in lines of a width, with an indent or a quote's bar on each; `cache.lua` the messages cache (`get`, `put`, `folder`, `clear`; its top comment says what it writes); `files.lua` a message's files in yazi (`gf`); `look.lua` the initials, day lines, current-message bar, status line (a lualine extension, listed in `lualine.lua`) and winbar focus; `config.lua` the colours `MessagesAvatar1`–`6` and `MessagesName1`–`6` (made from the theme's red, yellow, green, cyan, blue and magenta), `MessagesQuiet` (times, bots, the day lines' rule: the comment colour without italics), `MessagesBar`, `MessagesBold`, `MessagesItalic`, `MessagesStrike`, `MessagesCode`, `MessagesLink` (underlined in the accent) and `MessagesQuoteBar` for both readers' text, `MessagesDay` (bold, the text colour), `MessagesDayRule`, `MessagesWinBar`, `MessagesStatus*`, `MessagesSide*` and `MessagesBadge*` for the sidebar |
+| how messages look | `config/nvim/lua/user/messages/` | shared with mail: `markdown.lua` mail's Markdown as styled text (mrkdwn.lua's shape); `wrap.lua` lays styled text out in lines of a width, with an indent or a quote's bar on each; `cache.lua` the messages cache (`get`, `put`, `folder`, `clear`; its top comment says what it writes); `files.lua` a message's files in yazi (`gf`); `triage.lua` the `triage` view's groups, `ip` / `ap` and what `e` / `s` tell `inbox_triage` ([himalaya](himalaya.md#config)); `look.lua` the initials, day lines, current-message bar, status line (a lualine extension, listed in `lualine.lua`) and winbar focus; `config.lua` the colours `MessagesAvatar1`–`6` and `MessagesName1`–`6` (made from the theme's red, yellow, green, cyan, blue and magenta), `MessagesQuiet` (times, bots, the day lines' rule: the comment colour without italics), `MessagesBar`, `MessagesBold`, `MessagesItalic`, `MessagesStrike`, `MessagesCode`, `MessagesLink` (underlined in the accent) and `MessagesQuoteBar` for both readers' text, `MessagesDay` (bold, the text colour), `MessagesDayRule`, `MessagesWinBar`, `MessagesStatus*`, `MessagesSide*` and `MessagesBadge*` for the sidebar |
 | the sidebar | `config/nvim/lua/user/messages/sidebar.lua`, `keymaps.lua` | the window on the left (30 columns, manual folds) and its keys, shared with mail; Slack's part is at the end of `chat.lua`'s lists: which views and conversations, and the counts |
 
 To look out for

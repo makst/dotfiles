@@ -281,7 +281,7 @@ directory in the link's place (not a link) to the Trash, as `<name>-<time>`, and
 | `setup_fzf` | moves the `~/.fzf.zsh` link an earlier setup made to the Trash; zsh sources `config/fzf/fzf.zsh` from the checkout, no link |
 | `setup_atuin` | links `~/.atuin/config.toml`, imports the zsh history the first time, if there is one |
 | `setup_btop` | links `~/.config/btop/btop.conf` |
-| `setup_himalaya` | links himalaya's shared settings and this Mac's mail accounts, which it copies from `config/machine` when missing (see [himalaya](himalaya.md#config)) |
+| `setup_himalaya` | links himalaya's shared settings and this Mac's mail accounts, which it copies from `config/machine` when missing, links `zsh/bin/inbox_triage` as `~/.local/bin/inbox_triage` and copies its starting rules when missing (see [himalaya](himalaya.md#config)) |
 | `setup_neverest` | links neverest's shared settings and this Mac's mail logins, which it copies from `config/machine` when missing, and makes `~/.local/state/neverest` for the mail stores, readable by you only; never connects to a server (see [neverest](neverest.md#config)) |
 | `setup_readline` | links `~/.inputrc` and `~/.editrc`: vi mode in REPLs (see [vim-keys](vim-keys.md#config)) |
 | `setup_node` | installs the latest node LTS with fnm, makes it the default, installs global `typescript` into it |
@@ -329,6 +329,7 @@ overwrites them:
 | `neverest.toml` | `~/.neverestrc`, merged on top of `config/neverest/config.toml` | the logins of the mail accounts that are synced to this Mac (Posteo): addresses and where the passwords are in the Keychain, see [neverest](neverest.md#once-per-mac) |
 | `himalaya-views.lua` | nvim's mail (`;@`, `:Mail`, `gS`) | the saved mail views: a mailbox with a search, under a name, see [himalaya](himalaya.md#saved-views) |
 | `slack-views.lua` | nvim's Slack (`;#`, `:Slack`, `gS`) | the Slack views: what's unread, the DMs, a channel or a search, under a name, see [slack](slack.md#views) |
+| `inbox-rules.md` | `inbox_triage` | this Mac's rules for sorting the unread, in plain words: what to mark read, what's a task, see [himalaya](himalaya.md#triage) |
 | `arrangements` | `alt+w`'s `windows --apply` | which apps go on which workspace and display, in what shape, for each number of displays, see [aerospace](aerospace.md#saved-arrangements) |
 | `forbidden` | `check_dotfiles` | words that must never reach the repo from this Mac, one per line: the company, the work email's domain, work hosts. The checks fail on any of them, in any case, in the repo's files and in the messages of commits not yet pushed. The words stay on this Mac, so the list itself can't leak |
 
@@ -443,6 +444,7 @@ flowchart LR
 | `~/.claude/skills/<name>/` | each skill in `config/agent/skills/`, linked again by `claude` on every start; `~/.claude/skills` itself stays a real directory. The same skills are linked into `~/.agents/skills/<name>/` for Codex by `setup_codex` and `codex` |
 | `~/.local/bin/agent_ask` | `zsh/bin/agent_ask`, by `setup_agent` |
 | `~/.local/bin/agent_ask_edit` | `zsh/bin/agent_ask`, by `setup_agent` |
+| `~/.local/bin/inbox_triage` | `zsh/bin/inbox_triage`, by `setup_himalaya` |
 | `~/.codex/hooks.json` | `config/codex/hooks.json` |
 | `/etc/codex/config.toml` | `config/codex/config.toml`, by `setup_codex_system` with `sudo` |
 | `~/.codex/hooks/`, `~/.codex/AGENTS.md` | `config/agent/hooks/`, `config/agent/AGENTS.md` (shared by every agent tool) |

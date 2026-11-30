@@ -231,8 +231,8 @@ if not ok or type(views) ~= 'table' then
 end
 for i, v in ipairs(views) do
   local where = views_file .. ', view ' .. i
-  if type(v) ~= 'table' or #v ~= 4 then
-    problem('views', where .. ': not { name, account, mailbox, search }')
+  if type(v) ~= 'table' or not (#v == 4 or (#v == 5 and v[5] == 'triage')) then
+    problem('views', where .. ": not { name, account, mailbox, search[, 'triage'] }")
   elseif not accounts[v[2]] then
     problem('views', where .. ' (' .. tostring(v[1]) .. '): no account ' .. tostring(v[2]) .. ' in config/himalaya/config.toml')
   elseif named[v[2] .. '/' .. v[1]] then

@@ -1,0 +1,120 @@
+-- ★ triage in mail's and Slack's lists (docs/himalaya.md, "Triage"): the suggestions inbox_triage (zsh/bin) left,
+-- read here, and what you then did, written back. Used by user/himalaya/mail and user/slack/chat, which list the
+-- unread as usual and ask this file how to order, mark and group them; nothing here asks himalaya, Slack or
+-- Claude, and nothing here starts a run: inbox_triage is started from the shell only.
+--
+--   triage.key_mail(account, message_id)   the key inbox_triage gives a mail: mail-<account>-<16 hex of sha256>
+--   triage.key_slack(ws, channel)          the key of a Slack conversation: slack-<ws>-<channel>
+--   triage.get(key)       the suggestion, { kind (read | task | decide), why, title, ask, message, latest }, or nil
+--   triage.order(rows, key_of)
+--                         rows in place, grouped read, task, decide, then those without a suggestion, each group in
+--                         the order it had; returns groups, { { kind, from, to } } (row numbers)
+--   triage.mark(buf, ns, groups)
+--                         a heading line above each group ("mark read · 4"), as virtual lines, so a row stays a line
+--   triage.select_keys(buf, groups_of)
+--                         ip / ap in visual and operator mode select the group under the cursor (vip e: a group
+--                         at once; the keys are in user/messages/keymaps); groups_of() gives the list's groups
+--   triage.handled(key, did, about)
+--                         you pressed e (did = 'read') or s ('task') on the item: its suggestion is removed, and
+--                         when it said otherwise, a line goes into overrides.log, which teaches the next run;
+--                         about: a short description (sender, subject) for that line
+--   triage.bar()          for the list's bar: when inbox_triage last ran, '' when never
+--
+-- State: ${XDG_STATE_HOME:-~/.local/state}/inbox-tasks/triage/, described in zsh/bin/inbox_triage.
+local M = {}
+
+local dir = (vim.env.XDG_STATE_HOME or vim.fn.expand('~/.local/state')) .. '/inbox-tasks/triage'
+local order = { read = 1, task = 2, decide = 3 }
+local labels = { read = 'mark read', task = 'tasks', decide = 'you decide', none = 'not sorted yet' }
+
+function M.key_mail(account, message_id)
+  return 'mail-' .. account .. '-' .. vim.fn.sha256(message_id or ''):sub(1, 16)
+end
+
+function M.key_slack(ws, channel) return 'slack-' .. ws .. '-' .. channel end
+
+-- cache[key] = { mtime, value }: a file is read again only when it changed
+local cache = {}
+function M.get(key)
+  local path = dir .. '/' .. key .. '.json'
+  local st = vim.uv.fs_stat(path)
+  if not st then
+    cache[key] = nil
+    return nil
+  end
+  local c = cache[key]
+  if c and c.mtime == st.mtime.sec then return c.value end
+  local ok, value = pcall(vim.json.decode, table.concat(vim.fn.readfile(path), '\n'))
+  value = ok and type(value) == 'table' and order[value.kind] and value or nil
+  cache[key] = { mtime = st.mtime.sec, value = value }
+  return value
+end
+
+function M.order(rows, key_of)
+  local rank = {}
+  for i, row in ipairs(rows) do
+    local s = M.get(key_of(row))
+    rank[row] = { s and order[s.kind] or 4, i }
+  end
+  table.sort(rows, function(a, b)
+    local x, y = rank[a], rank[b]
+    if x[1] ~= y[1] then return x[1] < y[1] end
+    return x[2] < y[2]
+  end)
+  local groups = {}
+  for i, row in ipairs(rows) do
+    local kind = ({ 'read', 'task', 'decide', 'none' })[rank[row][1]]
+    local last = groups[#groups]
+    if last and last.kind == kind then last.to = i else table.insert(groups, { kind = kind, from = i, to = i }) end
+  end
+  return groups
+end
+
+function M.mark(buf, ns, groups)
+  for i, g in ipairs(groups) do
+    local lines = { { { labels[g.kind] .. ' · ' .. (g.to - g.from + 1), 'MessagesDay' } } }
+    if i > 1 then table.insert(lines, 1, { { '' } }) end
+    vim.api.nvim_buf_set_extmark(buf, ns, g.from - 1, 0, { virt_lines = lines, virt_lines_above = true, strict = false })
+  end
+end
+
+function M.select_keys(buf, groups_of)
+  require('user.messages.keymaps').triage_keys(buf, function()
+    local line = vim.fn.line('.')
+    for _, g in ipairs(groups_of() or {}) do
+      if line >= g.from and line <= g.to then
+        if vim.fn.mode():match('[vV\22]') then vim.cmd('normal! \27') end
+        vim.api.nvim_win_set_cursor(0, { g.from, 0 })
+        vim.cmd('normal! V')
+        vim.api.nvim_win_set_cursor(0, { g.to, 0 })
+        return
+      end
+    end
+  end)
+end
+
+function M.handled(key, did, about)
+  local s = M.get(key)
+  if not s then return end
+  os.remove(dir .. '/' .. key .. '.json')
+  cache[key] = nil
+  local agreed = (did == 'read' and s.kind == 'read') or (did == 'task' and s.kind == 'task')
+  if agreed then return end
+  local line = string.format('%s\t%s: suggested %s (%s), did %s', os.date('%Y-%m-%d %H:%M'),
+    (about or key):gsub('[\t\n]', ' '), s.kind, s.why or '', did)
+  local f = io.open(dir .. '/overrides.log', 'a')
+  if f then
+    f:write(line, '\n')
+    f:close()
+  end
+end
+
+function M.bar()
+  local path = dir .. '/runs.log'
+  if vim.fn.filereadable(path) == 0 then return '  inbox_triage never ran' end
+  local last = vim.fn.readfile(path, '', -1)[1] or ''
+  local when = last:match('^([^\t]+)')
+  return when and ('  sorted ' .. when) or ''
+end
+
+return M

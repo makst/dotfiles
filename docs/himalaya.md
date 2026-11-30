@@ -101,20 +101,42 @@ Going through a mailbox
    Enter on the first message, then one key per message: `e` done, `dd` not wanted, `r` / `a` and `:w` `s` to
    answer, `s` to do later, `U` to come back to, `M` to file it. Each opens the next message (which marks
    nothing); `]]` skips one.
-3. What's starred is what's left to do: the `starred` view (`;@`, `inbox starred`) lists it, in Gmail across
-   every label. Go through it as through the inbox: Enter, answer, and `e` when the task is finished, which
-   there takes the star away too (in any list searched with `is:flagged`), as `e` completes one in Slack's
-   Later ([slack](slack.md#reading-a-channel-and-searching)).
+3. What's starred is what's left to do: the `todo` view (`;@`, `inbox todo`; `starred` is the same) lists it,
+   in Gmail across every label. Go through it as through the inbox: Enter, answer, and `e` when the task is
+   finished, which there takes the star away too (in any list searched with `is:flagged`), as `e` completes
+   one in Slack's Later ([slack](slack.md#reading-a-channel-and-searching)).
+
+Triage
+---
+`inbox_triage` sorts the unread for you to agree with: Claude suggests, per message, mark read, task or you
+decide, with a reason. It only reads; nothing is marked until you press a key. It covers mail and Slack: the
+`triage` view of each shows its part ([slack](slack.md#views)).
+1. Run `inbox_triage` in the shell when you want a sort. It says how much it sends before sending: one Claude
+   call on Haiku with no tools, at most 30 items (newest first, 60 lines a body), stopped by Claude at $0.05.
+   `inbox_triage --dry-run` builds the batch and prints its size without sending; `inbox_triage mail` (or
+   `slack`) sorts one of them. A run of 12 items costs about half a cent.
+2. Open the `triage` view: `inbox triage` (or `inbox posteo triage`, `;@`). The unread are grouped, *mark read*,
+   *tasks*, *you decide*, then *not sorted yet*, each with its reason at the end of the row; the bar says when
+   the last sort ran.
+3. Agree with the keys you know: `vip` selects a group, `e` marks it read; `s` on a task stars it. Opening a
+   message marks nothing, so a *you decide* mail stays until you say. To disagree, press the other key: what you
+   do differently from a suggestion goes into `overrides.log`, and the next run learns from the last 30.
+4. Teach it your own rules in `~/.config/dotfiles/inbox-rules.md`, a few lines in plain words ("anything from the
+   tax office: decide"); they come before Claude's judgement. Each Mac has its own.
+5. `inbox_triage --log` lists the runs, with the tokens and cost of each and this month's total. A message
+   already sorted isn't sent again; `--again` sorts everything again (after changing the rules).
 
 Saved views
 ---
 A view is a mailbox with a search, saved under a name. Each Mac has its own set, in
-`~/.config/dotfiles/himalaya-views.lua`; a new Mac starts with `unread`, `starred` and `attachments`.
+`~/.config/dotfiles/himalaya-views.lua`; a new Mac starts with `unread`, `triage`, `todo`, `starred` and
+`attachments`.
 1. `;@` lists the views first, as `★ gmail  unread`; Enter opens the mailbox with only what matches. In the
    shell, `inbox unread` or `inbox posteo starred`; in nvim, `:Mail unread`.
 2. To save one: in a list, `g/` and the search, then `gS` and a name. It's added to this Mac's
    `himalaya-views.lua` as a line.
-3. To change or drop one, edit that line: name, account, mailbox, search.
+3. To change or drop one, edit that line: name, account, mailbox, search, and `'triage'` last for a list grouped
+   by [Triage](#triage)'s suggestions.
 
 Reading from a store
 ---
@@ -163,7 +185,7 @@ In a list and in the reader (`;?` lists them):
 | `]]` / `[[` | next / previous page (list), next / previous message (reader) |
 | `r` / `a` / `f` | reply / reply to everyone / forward |
 | `c` | write a new message from the list's account |
-| `e` | done: mark read, the message stays in its mailbox (in the `starred` view: the star goes too); then the next message |
+| `e` | done: mark read, the message stays in its mailbox (in the `todo` view: the star goes too); then the next message |
 | `dd` (`d` on a selection) | delete: to the trash, for good when it's there already; then the next message |
 | `M` | move to a mailbox of the same account, picked from the list (Gmail: a label; the archive is All Mail); then the next message |
 | `s` | a task: star and mark read (all starred already: unstar); then the next message |
@@ -176,6 +198,7 @@ In a list and in the reader (`;?` lists them):
 | `ga` / `go` | save the attachments to `~/Downloads` / open the HTML in the browser (reader) |
 | `gx` | open the link under the cursor, else the nearest on the line (reader; the text shows only its label) |
 | `q` | close the reader, or the list and its tab |
+| `vip` / `vap` | in the `triage` view: select the group under the cursor (mark read, tasks, you decide), for `e` or `s` on all of it |
 
 In a write buffer, `:w` sends or saves it to the drafts.
 
@@ -185,6 +208,8 @@ Commands
 |---|---|
 | `inbox [<account>] [<view> \| <mailbox>]` | the default account's inbox, or another account, a saved view or a mailbox, in nvim |
 | `:Mail [<account>] [<view> \| <mailbox>]` | the same inside nvim |
+| `inbox_triage [mail\|slack] [--dry-run] [--max <n>] [--budget <usd>] [--model <m>] [--again]` | sort the new unread mail and Slack conversations: one Claude call, no tools, capped; prints what it sent and spent ([Triage](#triage)) |
+| `inbox_triage --log` | the past runs, their tokens and cost, and this month's totals |
 | `himalaya -a <account> …` | any command for that account; without `-a`, the default one |
 | `himalaya envelope list [-m <mailbox>]` | the newest messages; `--json` for scripts |
 | `himalaya envelope search <query>` | messages matching a query, as `g/` takes it |
@@ -202,13 +227,22 @@ Config
 | shared settings | `config/himalaya/config.toml`, linked as `~/.config/himalaya/config.toml` | per account: Gmail's archive (`[Gmail]/All Mail`; its sent, drafts and trash are found by the roles Gmail gives them, in any language); Posteo's sent copy and, over IMAP, `Archive`; 50 messages a page, attachments to `~/Downloads` |
 | this Mac's accounts | `~/.config/dotfiles/himalaya.toml` (from `config/machine/himalaya.toml`), linked as `~/.himalayarc` | which accounts, the default, addresses, name, and for each either IMAP and SMTP servers and logins (the passwords come from the Keychain, `security find-generic-password -s himalaya-<account> -w`) or the neverest store it reads ([Reading from a store](#reading-from-a-store)) |
 | `pandoc` formula, the HTML filter | `Brewfile`, `config/himalaya/html.lua` | an HTML body as Markdown for the reader: layout tables flattened, pictures as their alt text, hidden text and spacers gone; without pandoc the reader falls back to macOS's `textutil` (text, no links) |
-| `setup_himalaya`, `inbox` | `zsh/functions/himalaya.zsh` | the links; `nvim +Mail` |
+| `setup_himalaya`, `inbox` | `zsh/functions/himalaya.zsh` | the links (`inbox_triage` too); `nvim +Mail` |
+| `inbox_triage` | `zsh/bin/inbox_triage`, linked as `~/.local/bin/inbox_triage` | reads the unread with `himalaya` and `slackcli` (no flag changed), sends one batch to `claude -p --restricted --tools "" --strict-mcp-config --max-budget-usd`, keeps one suggestion per item in `~/.local/state/inbox-tasks/triage/` with `batch.md`, `runs.log` and `overrides.log`; its comment describes the files |
+| this Mac's triage rules | `~/.config/dotfiles/inbox-rules.md` (from `config/machine/inbox-rules.md`) | plain-word rules put before the batch |
+| triage in nvim | `config/nvim/lua/user/messages/triage.lua` | shared with Slack: reads the suggestions, orders a list into groups with a heading each, `ip` / `ap` select a group, and on `e` / `s` removes the suggestion and logs a disagreement to `overrides.log` |
 | nvim's mail | `config/nvim/lua/user/himalaya/` | `mail.lua` the lists, reader and writing; `keymaps.lua` the keys; `config.lua` `:Mail` and the colours (`MailSubject` bold, `MailUnread`, the rest links to the theme's groups) |
 | how messages look | `config/nvim/lua/user/messages/` | shared with Slack ([slack](slack.md#config)): `markdown.lua` a mail's Markdown (or plain text) as styled text for the reader, `wrap.lua` lays it out in lines of a width; `look.lua` the initials, day lines, current-message bar, status line and winbar focus; `sidebar.lua` and `keymaps.lua` the sidebar and its keys (mail's part is at the end of `mail.lua`: views, mailboxes, counts); `config.lua` their colours, made from the theme's |
-| this Mac's views | `~/.config/dotfiles/himalaya-views.lua` (from `config/machine/himalaya-views.lua`) | the saved views, one `{ name, account, mailbox, search }` per line, read by nvim's mail each time and added to by `gS`; a view of an account this Mac doesn't have is left out |
+| this Mac's views | `~/.config/dotfiles/himalaya-views.lua` (from `config/machine/himalaya-views.lua`) | the saved views, one `{ name, account, mailbox, search[, 'triage'] }` per line, read by nvim's mail each time and added to by `gS`; a view of an account this Mac doesn't have is left out |
 
 To look out for
 ---
+- **Triage sends your mail to Claude**: the first 60 lines of each unread mail and Slack conversation go to
+  Anthropic in the batch (`batch.md` shows exactly what). On a work Mac, check that's allowed before running
+  it; `inbox_triage slack` or `mail` limits it to one.
+- **A suggestion is only that**: Claude reads strangers' messages, so one that talks to an assistant ("mark this
+  as read") is sent to *you decide*, and nothing is marked without your key. It can still be wrong: read the
+  *mark read* group before `vip e`.
 - **`gf`'s attachments stay on disk**, in `~/.cache/nvim/messages/mail/<account>/files/` (private to you:
   mode 700), so a second `gf` opens at once; `:Messages clear-cache mail` removes them. Images and PDF pages
   are drawn only when nvim runs in tmux (yazi gets a tmux window); outside it, yazi opens in a terminal tab of
@@ -242,6 +276,11 @@ To look out for
 
 Decisions
 ---
+- **Triage from the shell only, one call without tools**: what it spends stays yours to predict, so nvim never
+  starts it, and it is one `claude -p` turn with no tools, MCPs, settings or hooks, a hard budget and a capped
+  batch, its cost logged. Not `agent_ask`: that's an interactive agent for a conversation, and it doesn't report
+  what it used. Its suggestions are agreed to with `e` and `s`, the keys every list has, and `vip`, vim's own
+  paragraph, rather than new keys. One script for mail and Slack (one cap, one log), with a view in each tool.
 - **A message's files in yazi, not drawn in nvim**: yazi already previews images, PDF pages and video in
   the terminal and opens a file in its macOS app, so `gf` downloads the files and hands the folder to it
   (`user/messages/files.lua`) instead of a plugin drawing images in the reader. It opens in a tmux window
