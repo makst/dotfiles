@@ -267,6 +267,7 @@ Every hook, by event:
 | SessionStart, UserPromptSubmit, PostToolUse, PermissionRequest, Notification, Stop, SessionEnd | `tmux-state.sh working`, `waiting`, `done`, `idle` or `off`, as the event says |
 | Stop (Claude Code runs an event's hooks in parallel, in no order) | `answer.sh`: hands the answer back to the agent that asked, when `agent_ask` started this session; nothing otherwise |
 | UserPromptSubmit, Stop | `gate.sh start` / `gate.sh stop`: the [check gate](agent.md#the-check-gate); at Stop it runs `agent.check` after a turn that changed the repo and keeps Claude going while they fail (timeout 600 s) |
+| SessionEnd, PreCompact; SessionStart | `review.sh`: the [lesson review](agent.md#lessons-from-a-session), detached; `review.sh notice` at SessionStart says how many lessons wait |
 | PermissionRequest, Notification (a question), Stop | `bell.sh` (Notification and Stop), `notify.sh` (PermissionRequest and the question) |
 
 The scripts need zsh and jq; a formatter, tmux or terminal-notifier that isn't there is skipped.

@@ -892,6 +892,53 @@ run_agent_gate() {
   [[ -z $got ]] || print "gate.sh: ran for an agent_ask child"
 }
 
+# config/agent/hooks/review.sh with a stand-in claude that always proposes one lesson: a session of 2 prompts
+# isn't reviewed; one of 6 is, once, its lesson waits and SessionStart's notice counts it; the same session
+# again reviews nothing new; take adds the text to its target and refuses a target in a missing directory; drop
+# sets one aside; an agent_ask child isn't reviewed
+run_agent_review() {
+  local t=$tmp/review hook=$PWD/config/agent/hooks/review.sh got i
+  local s=$t/state/agent/lessons
+  mkdir -p $t/bin $t/r $t/tx || return
+  # the stand-in reviewer: its answer, as claude -p --output-format json prints it
+  print -r -- '#!/bin/zsh
+cat > /dev/null
+jq -n --arg t '$t'/r/AGENTS.md '\''{result: ([{kind: "agents", target: $t, action: "add", text: "- a lesson",
+  why: "w", evidence: "e"}, {kind: "agents", target: "/nonexistent/x.md", text: "t", why: "w", evidence: "e"}]
+  | tojson)}'\''' > $t/bin/claude && chmod +x $t/bin/claude
+  # transcript <file> <prompts>: a Claude Code transcript with that many prompts and a tool call each
+  transcript() {
+    for i in {1..$2}; do
+      print -r -- '{"type":"user","message":{"content":"prompt '$i'"}}'
+      print -r -- '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"ls"}}]}}'
+    done > $1
+  }
+  # session_end <session> [env…]: the session ends; the review runs in the foreground, so it's done after
+  session_end() {
+    local session=$1; shift
+    jq -n --arg s $session --arg t $t/tx/$session.jsonl --arg c $t/r '{session_id: $s, transcript_path: $t, cwd: $c}' |
+      env XDG_STATE_HOME=$t/state PATH=$t/bin:$minimal_path AGENT_REVIEW_FOREGROUND=1 "$@" $hook
+  }
+  review() { XDG_STATE_HOME=$t/state PATH=$minimal_path $hook "$@" }
+  transcript $t/tx/short.jsonl 2; session_end short
+  [[ -z $(print $s/pending/*(N)) ]] || print "review.sh: reviewed a session of 2 prompts"
+  transcript $t/tx/long.jsonl 6; session_end long
+  local -a keys=(${(f)"$(review list | cut -f1)"})
+  (( $#keys == 2 )) || print "review.sh: a session of 6 prompts left ${#keys} lessons, not 2: $(cat $s/log 2> /dev/null)"
+  [[ $(print '{}' | review notice) == *'2 lesson'* ]] || print "review.sh: the notice didn't count the 2 lessons"
+  session_end long
+  [[ $(grep -c lesson $s/log) == 1 ]] || print "review.sh: the same session was reviewed again with nothing new"
+  got=$(review take ${keys[1]})
+  [[ $got == "1 $t/r/AGENTS.md" && $(<$t/r/AGENTS.md) == '- a lesson' ]] ||
+    print "review.sh: take printed '$got' and wrote '$(<$t/r/AGENTS.md 2> /dev/null)'"
+  review take ${keys[2]} 2> /dev/null && print "review.sh: took a lesson whose target is in a missing directory"
+  review drop ${keys[2]}
+  [[ -z $(review list) && $(jq -r .outcome $s/done.jsonl | tr '\n' ' ') == 'taken dropped ' ]] ||
+    print "review.sh: after take and drop, still waiting: $(review list)"
+  transcript $t/tx/child.jsonl 6; session_end child AGENT_ASK_DIR=$t/x
+  [[ -z $(print $s/pending/*(N)) ]] || print "review.sh: reviewed an agent_ask child"
+}
+
 # each early run's problems, as a check: the promise is the label below
 check_agent_done() { early_result agent_done "7 cases"; }
 check_agent_resume() { early_result agent_resume "5 cases"; }
@@ -903,6 +950,7 @@ check_agent_state() { early_result agent_state "hook, list, next-agent"; }
 check_agent_ask() { early_result agent_ask "ask, follow-up, refusals, exits, limit, close"; }
 check_agent_answer_hook() { early_result agent_answer "2 turns, 2 refusals"; }
 check_agent_gate_hook() { early_result agent_gate "7 cases"; }
+check_agent_review_hook() { early_result agent_review_hook "6 cases"; }
 
 agent_helpers
 early agent_done run_agent_done
@@ -915,6 +963,7 @@ early agent_state run_agent_state
 early agent_ask run_agent_ask
 early agent_answer run_agent_answer
 early agent_gate run_agent_gate
+early agent_review_hook run_agent_review
 
 group "Behaviour: the scripts that run on their own do what they should"
 check "zsh starts without errors" check_zsh_start
@@ -937,3 +986,4 @@ check "the agents' state and the order the lists show it in" check_agent_state
 check "agent_ask hands a task to another tool and brings the answer back" check_agent_ask
 check "answer.sh writes a child's answers only into agent_ask's state" check_agent_answer_hook
 check "gate.sh blocks a turn's end while its change fails the checks, 3 times at most" check_agent_gate_hook
+check "review.sh proposes lessons once per session and takes or drops them on request" check_agent_review_hook

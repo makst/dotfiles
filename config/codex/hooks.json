@@ -1,6 +1,8 @@
 {
   "hooks": {
-    "SessionStart": [{"hooks": [{"type": "command", "command": "~/.codex/hooks/tmux-state.sh idle"}]}],
+    "SessionStart": [{"hooks": [
+      {"type": "command", "command": "~/.codex/hooks/tmux-state.sh idle"},
+      {"type": "command", "command": "~/.codex/hooks/review.sh notice"}]}],
     "UserPromptSubmit": [{"hooks": [
       {"type": "command", "command": "~/.codex/hooks/tmux-state.sh working"},
       {"type": "command", "command": "~/.codex/hooks/gate.sh start"}]}],
@@ -15,6 +17,9 @@
       {"type": "command", "command": "~/.codex/hooks/tmux-state.sh done"},
       {"type": "command", "command": "~/.codex/hooks/gate.sh stop", "timeout": 600}]}],
     "Interrupt": [{"hooks": [{"type": "command", "command": "~/.codex/hooks/tmux-state.sh idle"}]}],
-    "SessionEnd": [{"hooks": [{"type": "command", "command": "~/.codex/hooks/tmux-state.sh off"}]}]
+    "PreCompact": [{"hooks": [{"type": "command", "command": "~/.codex/hooks/review.sh"}]}],
+    "SessionEnd": [{"hooks": [
+      {"type": "command", "command": "~/.codex/hooks/tmux-state.sh off"},
+      {"type": "command", "command": "~/.codex/hooks/review.sh"}]}]
   }
 }

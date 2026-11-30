@@ -82,11 +82,12 @@ Config
   | Codex event | Script |
   |---|---|
   | PreToolUse on Bash | `no-recursive-rm.sh` |
-  | SessionStart, Interrupt | `tmux-state.sh idle` |
+  | SessionStart, Interrupt | `tmux-state.sh idle`; on SessionStart also `review.sh notice` |
   | UserPromptSubmit, PostToolUse | `tmux-state.sh working`; on UserPromptSubmit also `gate.sh start` |
   | PermissionRequest | `tmux-state.sh waiting codex` (no approval watcher), `notify.sh Codex` |
   | Stop | `answer.sh` (first), `bell.sh`, `tmux-state.sh done`, `gate.sh stop` (the [check gate](agent.md#the-check-gate), timeout 600 s: Codex's Stop hook keeps the turn going on `{"decision":"block"}`, with the reason as the next prompt) |
-  | SessionEnd | `tmux-state.sh off` |
+  | SessionEnd | `tmux-state.sh off`, `review.sh` (the [lesson review](agent.md#lessons-from-a-session)) |
+  | PreCompact | `review.sh` |
 
 - **`config/codex/rules/agent.rules`** → `~/.codex/rules/agent.rules`, a **copy**, not a link: Codex's command
   rules for the agent layer. Codex skips a rules file that is a symlink (Codex 0.170.0: with the link, `agent_ask`

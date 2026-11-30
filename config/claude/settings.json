@@ -254,6 +254,20 @@
           {
             "type": "command",
             "command": "~/.claude/hooks/tmux-state.sh off"
+          },
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/review.sh"
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/review.sh"
           }
         ]
       }
@@ -278,6 +292,10 @@
           {
             "type": "command",
             "command": "~/.claude/hooks/tmux-state.sh idle"
+          },
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/review.sh notice"
           }
         ]
       }

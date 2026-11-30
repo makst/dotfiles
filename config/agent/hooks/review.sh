@@ -1,0 +1,246 @@
+#!/bin/zsh
+# Usage: review.sh                 (SessionEnd, PreCompact; the hook's JSON on stdin) starts a lesson review
+#        review.sh notice          (SessionStart) says how many lessons are waiting
+#        review.sh list            the waiting lessons, "<key><tab><line>", for agent_lessons' picker
+#        review.sh show <key>      one lesson in full, for the picker's preview
+#        review.sh take <key>      adds the lesson's text to its target file; prints "<line> <file>" to open
+#        review.sh drop <key>      sets a lesson aside without using it
+#        review.sh --dry <transcript> [cwd]   prints what a review of that transcript proposes; saves nothing
+# The lesson review (docs/agent.md, "Lessons from a session"). Before a session's context is lost (/clear, exit,
+# compaction) a second model, Claude Sonnet without tools or hooks (`claude -p --safe-mode --tools ""`), reads
+# the part of the transcript not reviewed yet and proposes what is worth keeping: a check or hook first, then a
+# line for AGENTS.md / CLAUDE.md, then a memory. It writes nothing but its proposals; agent_lessons
+# (zsh/functions/agent.zsh) shows them, and you take or drop each one. The review runs detached, so the hook
+# returns at once. Model: `git config agent.reviewModel` (default claude-sonnet-5-5).
+# Does nothing for a session of fewer than 5 prompts or without a tool call, for an agent_ask child
+# (AGENT_ASK_DIR), for the reviewer itself (AGENT_REVIEW), with `git config agent.review false`, or without
+# `claude` on PATH.
+# State: ${XDG_STATE_HOME:-~/.local/state}/agent/lessons/
+#   pending/<session>.<n>.jsonl  the lessons of one review, one JSON object per line, waiting
+#   done.jsonl                   lessons taken or dropped, with "outcome": nothing is deleted
+#   reviewed/<session>           how many lines of the session's transcript have been reviewed
+#   log                          what the reviews printed, for when one proposes nothing
+
+setopt local_options bare_glob_qual extended_glob
+mode=${1:-start}
+state=${XDG_STATE_HOME:-$HOME/.local/state}/agent/lessons
+here=${0:A:h}
+umask 077
+
+# lesson_file <key>: the pending file a key ("<file name>#<id>") is in, when the key is well formed
+lesson_file() {
+  local name=${1%%\#*}
+  [[ $name == [A-Za-z0-9_-]##.[0-9]##.jsonl && -f $state/pending/$name ]] || return 1
+  print -r -- $state/pending/$name
+}
+
+# lesson <key>: the lesson's JSON
+lesson() {
+  local f
+  f=$(lesson_file $1) || return 1
+  jq -c --arg id ${1#*\#} 'select(.id == $id)' $f | grep .
+}
+
+# set_aside <key> <outcome>: moves the lesson from pending to done.jsonl with its outcome; an empty pending
+# file is removed (its lessons are all in done.jsonl)
+set_aside() {
+  local f l
+  f=$(lesson_file $1) && l=$(lesson $1) || return 1
+  print -r -- $l | jq -c --arg o $2 --arg d "$(date '+%Y-%m-%d %H:%M')" '. + {outcome: $o, decided: $d}' \
+    >> $state/done.jsonl
+  jq -c --arg id ${1#*\#} 'select(.id != $id)' $f > $f.tmp && mv $f.tmp $f
+  [[ -s $f ]] || rm -f $f
+}
+
+case $mode in
+  notice)
+    typeset -i n=0
+    for f in $state/pending/*.jsonl(N); do n+=$(grep -c . $f); done
+    (( n )) && jq -n --arg m "$n lesson(s) from earlier sessions are waiting: run agent_lessons" '{systemMessage: $m}'
+    exit 0 ;;
+  list)
+    for f in $state/pending/*.jsonl(N); do
+      jq -r --arg f ${f:t} '[$f + "#" + .id, "\(.kind)\t\(.target | sub("^" + env.HOME; "~"))\t\(.text | split("\n")[0] | .[0:80])"]
+        | join("\t")' $f
+    done
+    exit 0 ;;
+  show)
+    lesson $2 | jq -r '"\(.kind) → \(.target) (\(.action))\n\nWhy: \(.why)\n\nSeen: \(.evidence)\n\n\(.text)"
+      + (if .index then "\n\nMEMORY.md: \(.index)" else "" end) + "\n\nFrom \(.tool) in \(.cwd), \(.date)"'
+    exit ;;
+  drop)
+    set_aside $2 dropped
+    exit ;;
+  take)
+    # the target must be absolute and in a directory that exists: the reviewer named it, not you
+    l=$(lesson $2) || { print -u2 "review.sh: no lesson $2"; exit 1 }
+    target=$(print -r -- $l | jq -r .target)
+    [[ $target == /* && $target != *..* && -d ${target:h} ]] ||
+      { print -u2 "review.sh: the target $target isn't in a directory that exists"; exit 1 }
+    typeset -i line=1
+    [[ -s $target ]] && line=$(( $(wc -l < $target) + 2 ))
+    { [[ -s $target ]] && print; print -r -- $l | jq -r .text } >> $target
+    # a new memory gets its line in that directory's MEMORY.md too
+    index=$(print -r -- $l | jq -r '.index // empty')
+    [[ -n $index && -f ${target:h}/MEMORY.md ]] && print -r -- $index >> ${target:h}/MEMORY.md
+    set_aside $2 taken
+    print -r -- "$line $target"
+    exit 0 ;;
+  start|--dry) ;;
+  *) print -u2 "review.sh: unknown mode $mode"; exit 1 ;;
+esac
+
+[[ -z ${AGENT_REVIEW:-} && -z ${AGENT_ASK_DIR:-} ]] && (( $+commands[claude] )) || exit 0
+if [[ $mode == --dry ]]; then
+  transcript=$2 cwd=${3:-$PWD} session=dry
+else
+  input=$(cat)
+  session=$(print -r -- $input | jq -r '.session_id // empty' 2> /dev/null)
+  transcript=$(print -r -- $input | jq -r '.transcript_path // empty' 2> /dev/null)
+  cwd=$(print -r -- $input | jq -r '.cwd // empty' 2> /dev/null)
+fi
+[[ -n $session && $session != *[^A-Za-z0-9_-]* && -r $transcript && -d ${cwd:-/nonexistent} ]] || exit 0
+top=$(git -C $cwd rev-parse --show-toplevel 2> /dev/null)
+[[ -n $top && $(git -C $top config --type=bool agent.review 2> /dev/null) == false ]] && exit 0
+model=${"$(git -C $cwd config agent.reviewModel 2> /dev/null)":-claude-sonnet-5-5}
+
+# the transcript, Claude Code's or Codex's, as lines: USER: and AGENT: text, one TOOL: line per call, its
+# output cut short, failures (ERROR:) longer, since that is where most lessons are
+filter='def clip($n): if length > $n then .[0:$n] + "…" else . end;
+  def flat: if type == "string" then . elif type == "array" then map(.text? // "") | join("") else tostring end;
+  def one: gsub("\\s+"; " ");
+  def human: select(startswith("<") or startswith("# AGENTS") | not);
+  if .type == "user" and (.isMeta | not) then
+    .message.content | if type == "string" then human | "USER: " + . else .[] |
+      if .type == "text" then .text | human | "USER: " + .
+      elif .type == "tool_result" then (.content | flat) as $c
+        | if .is_error == true then "ERROR: " + ($c | clip(800)) else "  → " + ($c | one | clip(150)) end
+      else empty end end
+  elif .type == "assistant" then .message.content[]? |
+    if .type == "text" then "AGENT: " + .text
+    elif .type == "tool_use" then "TOOL " + .name + ": "
+      + ((.input.command // .input.file_path // .input.pattern // .input.description // .input) | tostring | one | clip(200))
+    else empty end
+  elif .type == "response_item" then .payload as $p |
+    if $p.type == "message" and ($p.role == "user" or $p.role == "assistant") then
+      $p.content | map(select(.type == "input_text" or .type == "output_text") | .text | human) | .[]
+        | (if $p.role == "user" then "USER: " else "AGENT: " end) + .
+    elif ($p.type | tostring | endswith("_call")) then
+      "TOOL " + ($p.name // "") + ": " + (($p.input // $p.arguments // "") | tostring | one | clip(200))
+    elif ($p.type | tostring | endswith("_call_output")) then ($p.output | flat) as $c
+      | if ($c | test("exit(ed with)? code:? *[1-9]"; "i")) then "ERROR: " + ($c | clip(800))
+        else "  → " + ($c | one | clip(150)) end
+    else empty end
+  else empty end'
+
+# review: reviews the transcript from line from+1, prints the lessons as JSON lines
+review() {
+  local text
+  text=$(tail -n +$(( from + 1 )) $transcript | jq -r $filter 2> /dev/null)
+  local -a lines=(${(f)text})
+  local -a prompts=(${(M)lines:#USER: *}) calls=(${(M)lines:#TOOL *})
+  # too little to review: 2, so these lines stay unreviewed and count towards the next review
+  (( $#prompts >= 5 && $#calls >= 1 )) || return 2
+  # at most 100k characters: the start, for the task, and the end, for what happened
+  (( $#text > 100000 )) && text="${text[1,20000]}
+[… the middle of the session is left out …]
+${text[-80000,-1]}"
+
+  # what the setup says already, so the reviewer proposes only what is new, and the files it may target
+  local memory=~/.claude/projects/${cwd//[^A-Za-z0-9]/-}/memory f
+  local -a files=($here/../AGENTS.md(N:A))
+  [[ -n $top ]] && files+=($top/{CLAUDE,AGENTS}.md(N))
+  [[ -f $memory/MEMORY.md ]] && files+=($memory/MEMORY.md)
+  local context=
+  for f in $files; do context+="=== $f
+$(<$f)
+
+"; done
+  local checks=
+  [[ -n $top ]] && checks="The project's check command (git config agent.check): $(git -C $top config agent.check 2> /dev/null)
+Its check files: $(git -C $top ls-files 'checks/*' 'check/*' 2> /dev/null | head -50 | sed "s|^|$top/|" | tr '\n' ' ')"
+
+  local prompt="You review a finished session of a coding agent (Claude Code or Codex) and propose the lessons worth
+keeping for later sessions: things the user corrected, a mistake that cost a detour, a fact about the project or
+the tools that was hard to find, a way of working the user asked for or approved. Nothing that the files below
+already say, nothing that only mattered to this task, nothing the code or git history already records.
+
+Put each lesson where it does the most:
+1. kind \"check\": a rule a check can enforce; target is a check file of the project (or a new file beside them);
+   text is the check itself, in that file's language and style.
+2. kind \"hook\": something to stop or fix automatically while an agent works; target a file in $here/.
+3. kind \"agents\" or \"claude-md\": a line for every agent (target $here:h/AGENTS.md) or for this project
+   (target its CLAUDE.md or AGENTS.md below); text is the line(s), in the file's style.
+4. kind \"memory\": only what fits nowhere above${memory:+; target an existing file in $memory/ (action
+   update, text the lines to add) or a new one there (action add, text the whole file with its frontmatter
+   as the others have, and an \"index\" field: its line for MEMORY.md)}.
+5. kind \"skill\": a repeatable procedure; target a SKILL.md in $here:h/skills/<name>/.
+
+Most sessions have no lesson worth keeping: then answer []. Never more than 5.
+Answer with a JSON array only, no prose around it, each element:
+{\"kind\": \"…\", \"target\": \"<absolute path>\", \"action\": \"add|update\", \"text\": \"…\", \"why\": \"one sentence\",
+ \"evidence\": \"a short quote from the session\"}
+
+$checks
+
+The files that hold the current rules and memories:
+$context
+The session (USER: the user, AGENT: the agent, TOOL: a call, → its output, ERROR: a failure):
+$text"
+
+  # no tools, no hooks, no CLAUDE.md, no saved session; out of tmux so nothing marks a pane
+  local out
+  out=$(print -r -- $prompt | (cd ${TMPDIR:-/tmp} && env -u TMUX -u TMUX_PANE AGENT_REVIEW=1 \
+    claude -p --safe-mode --tools '' --no-session-persistence --model $model --output-format json)) ||
+    { print -u2 "review.sh: claude failed: $out"; return 1 }
+  out=$(print -r -- $out | jq -r '.result // empty')
+  [[ $mode == --dry ]] && print -u2 -r -- "the reviewer's answer: $out"
+  # the array, also when the model wrapped it in a fence
+  out=${out#*\`\`\`json}; out=${out%\`\`\`*}
+  local tool=claude
+  [[ $transcript == */.codex/* ]] && tool=codex
+  print -r -- $out | jq -c --arg s $session --arg c $cwd --arg d "$(date '+%Y-%m-%d %H:%M')" --arg t $tool \
+    '.[]? | select(.kind and .target and .text) | . + {session: $s, cwd: $c, date: $d, tool: $t}' ||
+    { print -u2 "review.sh: no JSON array in: $out"; return 1 }
+}
+
+if [[ $mode == --dry ]]; then
+  from=0
+  review
+  exit
+fi
+
+# run: reviews what is new in the session's transcript and saves its lessons. One review per session at a time
+# (PreCompact and then SessionEnd can come close together); each starts where the last one stopped.
+run() {
+  local lock=$state/reviewed/$session.lock i got=0 rc
+  for i in {1..300}; do mkdir $lock 2> /dev/null && { got=1; break }; sleep 2; done
+  (( got )) || return
+  trap "rmdir $lock" EXIT
+  from=$(cat $state/reviewed/$session 2> /dev/null || print 0)
+  local to=${"$(wc -l < $transcript)"// } lessons
+  (( to > from )) || return
+  lessons=$(review)
+  rc=$?
+  (( rc == 2 )) && return
+  print -r -- "$(date '+%Y-%m-%d %H:%M') $session lines $(( from + 1 ))-$to of $transcript"
+  (( rc == 0 )) || return
+  print -r -- $to > $state/reviewed/$session
+  [[ -n $lessons ]] || { print "  nothing to keep"; return }
+  typeset -i n=1
+  while [[ -e $state/pending/$session.$n.jsonl ]]; do n+=1; done
+  i=0
+  for l in ${(f)lessons}; do i+=1; print -r -- $l | jq -c --arg id "$n.$i" '. + {id: $id}'; done \
+    > $state/pending/$session.$n.jsonl.tmp && mv $state/pending/$session.$n.jsonl.tmp $state/pending/$session.$n.jsonl
+  print "  $i lesson(s)"
+}
+
+# detached, so the hook returns at once and the review goes on after the session has ended; in the foreground
+# with AGENT_REVIEW_FOREGROUND, for the checks
+mkdir -p $state/{pending,reviewed} || exit 0
+if [[ -n ${AGENT_REVIEW_FOREGROUND:-} ]]; then
+  ( run ) < /dev/null >> $state/log 2>&1
+else
+  ( run ) < /dev/null >> $state/log 2>&1 &!
+fi
+exit 0

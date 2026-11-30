@@ -268,6 +268,24 @@ check_agent_gate() {
   note=$(count $n tool)
 }
 
+# the lesson review in every tool's hooks: the file _agent_<t>_hooks names runs review.sh at SessionEnd and
+# PreCompact, and review.sh notice at SessionStart (docs/agent.md, "Lessons from a session"). This one warns:
+# without it that tool's sessions end without a review, as they did before
+check_agent_review() {
+  local tool file event
+  local -i n=0
+  while read -r tool file; do
+    n+=1
+    for event in SessionEnd PreCompact; do
+      jq -e --arg e $event '.hooks[$e][]?.hooks[]? | select(.command | test("review\\.sh$"))' $file > /dev/null 2>&1 ||
+        print -r -- "$file: the hooks of $tool never run review.sh at $event, so its lessons are lost with the context"
+    done
+    jq -e '.hooks.SessionStart[]?.hooks[]? | select(.command | test("review\\.sh notice$"))' $file > /dev/null 2>&1 ||
+      print -r -- "$file: the hooks of $tool never run review.sh notice at SessionStart, so waiting lessons go unseen"
+  done < <(agent_hook_files)
+  note=$(count $n tool)
+}
+
 # agent_ask's permissions: Claude Code runs it outside its sandbox (the tmux server starts the child), asks
 # before agent_ask_edit and lets plain questions through, and Codex's rules say the same
 # (config/codex/rules/agent.rules; `codex execpolicy check` runs when Codex is installed). This one fails:
@@ -527,6 +545,7 @@ check "every agent tool has the whole interface" check_agent_tools
 check "every agent tool's hooks run the rm guard" check_agent_rm_guard
 check "every agent tool's hooks hand back agent_ask's answer" check_agent_answer
 check -w "every agent tool's hooks run the check gate" check_agent_gate
+check -w "every agent tool's hooks run the lesson review" check_agent_review
 check "agent_ask is outside the sandbox, and agent_ask_edit asks first" check_agent_ask_rules
 check -w "every agent tool's hooks set every mark, and tmux knows its pane" check_agent_states
 check -w "Codex knows every item of its status line" check_codex_status_line

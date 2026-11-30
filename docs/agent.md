@@ -108,6 +108,35 @@ ends with the warning, so you see it. In a repo without `agent.check` nothing ru
 false` turns the gate off for one clone with checks set. A child of `agent_ask` isn't gated: its answer has
 already gone back when its turn ends.
 
+### Lessons from a session
+
+Before a session's context is lost (`/clear`, exit, or compaction), the hook `review.sh` has a second model
+read the session and propose what is worth keeping: something you corrected, a mistake that cost a detour, a
+fact that was hard to find. It proposes; it writes nothing else. The next session starts with *N lesson(s)
+from earlier sessions are waiting: run agent_lessons*, and `agent_lessons` shows them one by one, the whole
+lesson in the preview: why, the quote from the session it comes from, and the text.
+
+| Key in `agent_lessons` | Does |
+|---|---|
+| Enter | adds the lesson's text to the end of its file and opens the file there in `$EDITOR`, to move or reword it |
+| `d` | drops it |
+| `q` | quits; what's left waits for next time |
+
+Each lesson goes where it does the most, in this order, so a lesson ends up enforced rather than remembered:
+a check in the project's `checks/`, a hook, a line in `AGENTS.md` (every tool, every project) or the
+project's `CLAUDE.md`, a memory (only Claude Code reads those), a skill. The reviewer is given those files as
+they are, so it proposes only what they don't say yet, at most 5 per review, and usually none.
+
+| What | How |
+|---|---|
+| reviewer | Claude Sonnet (`claude-sonnet-5-5`; `git config agent.reviewModel` for another), started with `claude -p --safe-mode --tools ''`: no tools, no hooks, no CLAUDE.md, no saved conversation. It reviews Codex sessions too |
+| what it reads | the part of the transcript not reviewed yet: prompts and replies, one line per tool call, failures in full; at most 100k characters (the start and the end) |
+| skipped | fewer than 5 prompts or no tool call since the last review, a child of `agent_ask`, `git config agent.review false`, a Mac without `claude` |
+| when | detached, after the hook returned: `/clear` stays instant; the lessons are there a minute later |
+
+Try it on any transcript without saving anything: `~/.claude/hooks/review.sh --dry <transcript.jsonl> [dir]`
+prints the reviewer's answer and the lessons. `agent_lessons | cat` lists the waiting ones.
+
 Once per project
 ---
 Tell `agent_land` and [the check gate](#the-check-gate) which checks to run, in the project's main
@@ -440,6 +469,7 @@ Commands
 | `agent_inbox [--tool <t>] [file \| --say <text>]` | the inbox agent, handed a prompt file from nvim's `p`, or a follow-up from `P` ([The inbox agent](#the-inbox-agent)) |
 | `agent_done [--force] [name]` | list the agents, or finish one ([Finishing an agent](#finishing-an-agent)) |
 | `agent_resume [name \| id]` | pick or resume an agent's conversation ([Going back to an agent](#going-back-to-an-agent)) |
+| `agent_lessons` | take or drop the lessons proposed at the end of earlier sessions ([Lessons from a session](#lessons-from-a-session)) |
 
 Config
 ---
@@ -465,6 +495,7 @@ Config
   | `notify.sh [tool name]` | the agent asks for permission or a question: a macOS notification titled with the tool's name (default Claude Code) unless you're looking at the agent's tmux window; clicking it jumps there ([Noticing an agent that waits](#noticing-an-agent-that-waits)); does nothing outside tmux or off macOS |
   | `answer.sh` | on Stop: for a child started by `agent_ask` (it has `AGENT_ASK_DIR`), writes the turn's last message, the hook's `last_assistant_message`, to the child's state directory for `agent_ask` to print (each file written whole and moved into place); does nothing in any other session or for a state directory that is a symlink or outside `~/.local/state/agent-ask`. `bell.sh` and `tmux-state.sh` are quiet at Stop for such a child, so a child that has only answered doesn't ring the bell or turn green: nobody is waiting for it but the agent that asked |
   | `gate.sh start\|stop` | the [check gate](#the-check-gate): `start` when a prompt comes in notes the tree's fingerprint; `stop` at Stop runs `agent.check` if the turn changed the tree and that state isn't checked yet, and blocks the turn's end on a failure (`{"decision":"block"}`, at most 3 times in a row). State per session in `~/.local/state/agent-gate/<session>` |
+  | `review.sh` | at SessionEnd and PreCompact: the [lesson review](#lessons-from-a-session), detached; `review.sh notice` at SessionStart says how many lessons wait; `list`, `show`, `take`, `drop` serve `agent_lessons`. State in `~/.local/state/agent/lessons`: `pending/` (waiting), `done.jsonl` (taken or dropped, kept), `reviewed/<session>` (lines reviewed), `log` |
   | `tmux-state.sh <state>` | records the agent's state (working, waiting, done) in its tmux pane for the marks in [Noticing an agent that waits](#noticing-an-agent-that-waits); for Claude Code it also watches the screen to see whether you approved a permission prompt (other tools stay waiting until their next hook) |
 - **`config/agent/skills/`**: the skills every tool gets, one folder with a `SKILL.md` each. `link_agent_skills
   <dir>` links them into a tool's skills directory (`setup_claude` and the `claude` wrapper do it for
