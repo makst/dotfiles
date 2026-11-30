@@ -917,6 +917,13 @@ function M.star()
   set(ctx, { 'flagged', 'seen' }, true)
 end
 
+-- a draft from the inbox agent shows its ✉ in the open task lists at once (user/messages/tasks)
+tasks.on_draft(function()
+  for buf, state in pairs(lists) do
+    if vim.api.nvim_buf_is_valid(buf) and state.envelopes and (state.query or ''):match('is:flagged') then render(buf) end
+  end
+end)
+
 -- in_todo(ctx): whether the action is in a task list (a search with is:flagged, as the todo view is) or its
 -- reader; says where to go when not
 local function in_todo(ctx)

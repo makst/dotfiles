@@ -19,6 +19,8 @@
 --                         answer to each into its drafts/ folder and sends nothing. items: { { key, source, from,
 --                         subject, when, text } }, text the message (or thread) as text; the kept title, ask and
 --                         note are added here. Returns the prompt file's path, or nil when tmux isn't there.
+--   tasks.on_draft(fn)    fn() runs (on the main loop, once per burst) when the agent writes, changes or removes a
+--                         draft, so an open todo view shows ✉ without R; the folder is watched from the first call
 --   tasks.follow_up(key, about, hand_over)
 --                         P: something to tell the agent about a task it has: "About <key> (<about>): " pasted
 --                         into its prompt for you to finish (agent_inbox --say); when it was never handed this
@@ -97,6 +99,24 @@ function M.finished(key)
   os.remove(dir .. '/' .. key .. '.json')
   cache[dir .. '/' .. key .. '.json'] = nil
   os.remove(agent .. '/drafts/' .. key .. '.md')
+end
+
+-- the drafts folder's watcher (vim.uv's fs_event: no polling), started by the first on_draft, and the functions
+-- it calls; a burst of events (the agent writing several drafts) is one call, 300 ms after the last
+local listeners, watcher, timer = {}, nil, nil
+function M.on_draft(fn)
+  table.insert(listeners, fn)
+  if watcher then return end
+  vim.fn.mkdir(agent .. '/drafts', 'p', tonumber('700', 8))
+  watcher, timer = vim.uv.new_fs_event(), vim.uv.new_timer()
+  if not (watcher and timer) then return end
+  watcher:start(agent .. '/drafts', {}, function(err)
+    if err then return end
+    timer:stop()
+    timer:start(300, 0, vim.schedule_wrap(function()
+      for _, f in ipairs(listeners) do pcall(f) end
+    end))
+  end)
 end
 
 -- handed(key): whether the task went to the agent: a draft of it, or a prompt file that has it

@@ -132,7 +132,8 @@ Working through the tasks
 ---
 A task is a starred mail or a Slack message in Later, in the `todo` view of each (`inbox todo`, `slack todo`).
 What triage worked out and what you add stays with it until it's finished, at the end of its row: triage's
-title, ✎ when you wrote a note, ✉ when the agent drafted an answer.
+title, ✎ when you wrote a note, ✉ when the agent drafted an answer (it appears as the agent writes it: nvim
+watches the drafts folder, no `R` needed).
 1. **Say what to do**: `,n` on a task writes your note on it, how to go about it ("say yes, but only after
    the 15th", "check the invoice against the contract"), in a window of its own: `:w` saves, `q` closes, saved
    empty it goes. Any task takes one, triage's or one you starred yourself.

@@ -1440,6 +1440,13 @@ local function show(list, row, msgs, keep)
   look.paint(list)
 end
 
+-- a draft from the inbox agent shows its ✉ in the open Later lists at once (user/messages/tasks)
+tasks.on_draft(function()
+  for buf, state in pairs(lists) do
+    if vim.api.nvim_buf_is_valid(buf) and state.rows and state.kind == 'saved' then render(buf) end
+  end
+end)
+
 -- in_later(ctx): whether the action is in Later (the todo view) or its reader; says where to go when not
 local function in_later(ctx)
   if lists[ctx.list].kind == 'saved' then return true end

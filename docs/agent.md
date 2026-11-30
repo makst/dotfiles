@@ -378,7 +378,8 @@ nvim's `p` in a `todo` view starts it ([himalaya](himalaya.md#working-through-th
 2. With no agent there yet, `agent_inbox <file>` starts one, told to read the file; with one there, the same
    line is pasted into its prompt, not sent, and its pane focused, as nvim's review comments are: you read
    it and press Enter. The conversation carries on there, so you can ask for changes to a draft.
-3. It writes one answer per task to `drafts/<key>.md`, and nvim shows ✉ on the task.
+3. It writes one answer per task to `drafts/<key>.md`, and nvim's open todo views show ✉ on the task as
+   it does (they watch the folder).
 4. To steer it, `P` on a task in nvim runs `agent_inbox --say 'About <key> (<sender, subject>): '`: pasted
    into the running agent's prompt for you to finish, its pane focused. With no agent running it returns 3
    and nvim hands the task over as `p` does. You can also type in its window any time.
