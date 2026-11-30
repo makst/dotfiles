@@ -895,7 +895,8 @@ run_agent_gate() {
 # config/agent/hooks/review.sh with a stand-in claude that always proposes one lesson: a session of 2 prompts
 # isn't reviewed; one of 6 is, once, its lesson waits and SessionStart's notice counts it; the same session
 # again reviews nothing new; take adds the text to its target and refuses a target in a missing directory; drop
-# sets one aside; an agent_ask child isn't reviewed; a session in a worktree is given the memory folder of the
+# sets one aside; undo takes a take back, unless the file changed since; a reworded take adds the new text; an
+# agent_ask child isn't reviewed; a session in a worktree is given the memory folder of the
 # repository's main checkout, the one Claude Code keeps for all its worktrees
 run_agent_review() {
   local t=$tmp/review hook=$PWD/config/agent/hooks/review.sh got i
@@ -924,7 +925,8 @@ jq -n --arg t '$t'/r/AGENTS.md '\''{result: ([{kind: "agents", target: $t, actio
   transcript $t/tx/short.jsonl 2; session_end short
   [[ -z $(print $s/pending/*(N)) ]] || print "review.sh: reviewed a session of 2 prompts"
   transcript $t/tx/long.jsonl 6; session_end long
-  local -a keys=(${(f)"$(review list | cut -f1)"})
+  # the lesson for AGENTS.md first, then the one whose target is in a missing directory
+  local -a keys=(${(f)"$(review list | sort -t$'\t' -k2 | cut -f1)"})
   (( $#keys == 2 )) || print "review.sh: a session of 6 prompts left ${#keys} lessons, not 2: $(cat $s/log 2> /dev/null)"
   [[ $(print '{}' | review notice) == *'2 lesson'* ]] || print "review.sh: the notice didn't count the 2 lessons"
   session_end long
@@ -936,6 +938,16 @@ jq -n --arg t '$t'/r/AGENTS.md '\''{result: ([{kind: "agents", target: $t, actio
   review drop ${keys[2]}
   [[ -z $(review list) && $(jq -r .outcome $s/done.jsonl | tr '\n' ' ') == 'taken dropped ' ]] ||
     print "review.sh: after take and drop, still waiting: $(review list)"
+  # undo: the file take made is gone and the lesson waits again; reworded, take adds the new text; an undo
+  # after the file changed refuses and leaves it
+  review undo ${keys[1]}
+  [[ ! -e $t/r/AGENTS.md && $(review list | cut -f1) == ${keys[1]} ]] ||
+    print "review.sh: undo left '$(cat $t/r/AGENTS.md 2> /dev/null)', waiting: $(review list)"
+  print -r -- '- reworded' > $t/reworded
+  review take ${keys[1]} $t/reworded > /dev/null
+  [[ $(<$t/r/AGENTS.md) == '- reworded' ]] || print "review.sh: a reworded take wrote '$(<$t/r/AGENTS.md)'"
+  print more >> $t/r/AGENTS.md
+  review undo ${keys[1]} 2> /dev/null && print "review.sh: undid a take whose file changed since"
   transcript $t/tx/child.jsonl 6; session_end child AGENT_ASK_DIR=$t/x
   [[ -z $(print $s/pending/*(N)) ]] || print "review.sh: reviewed an agent_ask child"
   local git=(git -c user.name=t -c user.email=t@t -c commit.gpgsign=false)
@@ -958,7 +970,7 @@ check_agent_state() { early_result agent_state "hook, list, next-agent"; }
 check_agent_ask() { early_result agent_ask "ask, follow-up, refusals, exits, limit, close"; }
 check_agent_answer_hook() { early_result agent_answer "2 turns, 2 refusals"; }
 check_agent_gate_hook() { early_result agent_gate "7 cases"; }
-check_agent_review_hook() { early_result agent_review_hook "7 cases"; }
+check_agent_review_hook() { early_result agent_review_hook "10 cases"; }
 
 agent_helpers
 early agent_done run_agent_done

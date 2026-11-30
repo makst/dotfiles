@@ -1,10 +1,18 @@
 #!/bin/zsh
 # Usage: review.sh                 (SessionEnd, PreCompact; the hook's JSON on stdin) starts a lesson review
 #        review.sh notice          (SessionStart) says how many lessons are waiting
-#        review.sh list            the waiting lessons, "<key><tab><line>", for agent_lessons' picker
-#        review.sh show <key>      one lesson in full, for the picker's preview
-#        review.sh take <key>      adds the lesson's text to its target file; prints "<line> <file>" to open
+#        review.sh list            the waiting lessons, "<key><tab><place><tab><title>", newest first
+#        review.sh json            the waiting lessons as one JSON array, newest first, for nvim's lessons reader
+#                                  (config/nvim/lua/user/lessons): each lesson with its key, title, place
+#                                  (where it goes, in a word or two), meaning (what that place does), file (the
+#                                  target, ~ for $HOME) and body (the text without a memory's frontmatter)
+#        review.sh take <key> [<text file>]
+#                                  adds the lesson's text (or the file's, reworded) to its target file; prints
+#                                  "<line> <file>" to open
 #        review.sh drop <key>      sets a lesson aside without using it
+#        review.sh undo <key>      takes back the last take or drop of that lesson: the lesson waits again, and
+#                                  what take wrote comes out of its files, when they haven't changed since (a file
+#                                  take made is removed: its text is the lesson's, waiting again)
 #        review.sh --dry <transcript> [cwd]   prints what a review of that transcript proposes; saves nothing
 # The lesson review (docs/agent.md, "Lessons from a session"). Before a session's context is lost (/clear, exit,
 # compaction) a second model, Claude Sonnet without tools or hooks (`claude -p --safe-mode --tools ""`), reads
@@ -17,7 +25,9 @@
 # `claude` on PATH.
 # State: ${XDG_STATE_HOME:-~/.local/state}/agent/lessons/
 #   pending/<session>.<n>.jsonl  the lessons of one review, one JSON object per line, waiting
-#   done.jsonl                   lessons taken or dropped, with "outcome": nothing is deleted
+#   done.jsonl                   each decision, the lesson with "key" and "outcome" (taken, dropped, undone);
+#                                a take also records the sizes of the files it wrote, before and after, for
+#                                undo. Nothing is deleted: an undo is a line of its own
 #   reviewed/<session>           how many lines of the session's transcript have been reviewed
 #   log                          what the reviews printed, for when one proposes nothing
 
@@ -41,15 +51,58 @@ lesson() {
   jq -c --arg id ${1#*\#} 'select(.id == $id)' $f | grep .
 }
 
-# set_aside <key> <outcome>: moves the lesson from pending to done.jsonl with its outcome; an empty pending
-# file is removed (its lessons are all in done.jsonl)
+# set_aside <key> <outcome> [<json>]: moves the lesson from pending to done.jsonl with its key, its outcome and
+# the fields of json; an empty pending file is removed (its lessons are all in done.jsonl)
 set_aside() {
   local f l
   f=$(lesson_file $1) && l=$(lesson $1) || return 1
-  print -r -- $l | jq -c --arg o $2 --arg d "$(date '+%Y-%m-%d %H:%M')" '. + {outcome: $o, decided: $d}' \
-    >> $state/done.jsonl
+  print -r -- $l | jq -c --arg k $1 --arg o $2 --arg d "$(date '+%Y-%m-%d %H:%M')" --argjson x ${3:-'{}'} \
+    '. + {key: $k, outcome: $o, decided: $d} + $x' >> $state/done.jsonl
   jq -c --arg id ${1#*\#} 'select(.id != $id)' $f > $f.tmp && mv $f.tmp $f
   [[ -s $f ]] || rm -f $f
+}
+
+# size <file>: its size in bytes, -1 when there is none
+size() { [[ -f $1 ]] && print ${"$(wc -c < $1)"// } || print -- -1 }
+
+# cut_back <file> <size before>: undoes an append: the file back to its old size, or removed when the append
+# made it (-1: it holds only the lesson's text, which goes back to pending, so nothing is lost)
+cut_back() {
+  if (( $2 < 0 )); then
+    rm -f $1
+  elif (( $2 == 0 )); then
+    : > $1
+  else
+    local tmp=$1.undo.$$
+    head -c $2 $1 > $tmp && cat $tmp > $1; rm -f $tmp
+  fi
+}
+
+# unchanged <file> <size>: true when the file is still the size take left it; says so when it isn't
+unchanged() {
+  [[ $(size $1) == $2 ]] || { print -u2 "review.sh: $1 changed since; take the lesson out by hand"; return 1 }
+}
+
+# jq definitions for list and json: a lesson's title (the reviewer's, or else a memory's description or the
+# text's first line), where it goes in a word or two, what that place does, and the text without frontmatter
+describe='def title: .title // (if (.text | startswith("---")) then (.text | capture("description: *\"?(?<d>[^\"\n]*)").d)
+    else (.text | split("\n") | map(select(test("\\S"))) | .[0]) end) // "";
+  def file: .target | sub("^" + env.HOME; "~");
+  def place: {memory: (if .action == "add" then "new memory" else "memory" end), agents: "AGENTS.md",
+    "claude-md": (.target | split("/") | last), check: "check", hook: "hook", skill: "skill"}[.kind] // .kind;
+  def meaning: {memory: "a memory: Claude Code recalls it in later sessions of this repository",
+    agents: "a rule every agent reads, in every project", "claude-md": "a rule for this project",
+    check: "a check that enforces it", hook: "a hook that stops or fixes it while an agent works",
+    skill: "a skill: a procedure an agent can follow"}[.kind] // .kind;
+  def body: .text | sub("^---\n[\\s\\S]*?\n---\n+"; "") | sub("\n+$"; "");
+  def described($f): . + {key: ($f + "#" + .id), title: title, place: place, meaning: meaning, file: file,
+    body: body};'
+
+# all: every waiting lesson, described, as one JSON array, newest first
+all() {
+  local f
+  for f in $state/pending/*.jsonl(N); do jq -c --arg f ${f:t} "$describe"'described($f)' $f; done |
+    jq -s 'sort_by(.date, .key) | reverse'
 }
 
 case $mode in
@@ -59,32 +112,60 @@ case $mode in
     (( n )) && jq -n --arg m "$n lesson(s) from earlier sessions are waiting: run agent_lessons" '{systemMessage: $m}'
     exit 0 ;;
   list)
-    for f in $state/pending/*.jsonl(N); do
-      jq -r --arg f ${f:t} '[$f + "#" + .id, "\(.kind)\t\(.target | sub("^" + env.HOME; "~"))\t\(.text | split("\n")[0] | .[0:80])"]
-        | join("\t")' $f
-    done
+    all | jq -r '.[] | [.key, .place, .title] | join("\t")'
     exit 0 ;;
-  show)
-    lesson $2 | jq -r '"\(.kind) → \(.target) (\(.action))\n\nWhy: \(.why)\n\nSeen: \(.evidence)\n\n\(.text)"
-      + (if .index then "\n\nMEMORY.md: \(.index)" else "" end) + "\n\nFrom \(.tool) in \(.cwd), \(.date)"'
-    exit ;;
+  json)
+    all
+    exit 0 ;;
   drop)
     set_aside $2 dropped
     exit ;;
   take)
     # the target must be absolute and in a directory that exists: the reviewer named it, not you
     l=$(lesson $2) || { print -u2 "review.sh: no lesson $2"; exit 1 }
+    if [[ -n $3 ]]; then
+      [[ -r $3 ]] || { print -u2 "review.sh: can't read $3"; exit 1 }
+      l=$(print -r -- $l | jq -c --rawfile t $3 '.text = ($t | sub("\n+$"; ""))')
+    fi
     target=$(print -r -- $l | jq -r .target)
     [[ $target == /* && $target != *..* && -d ${target:h} ]] ||
       { print -u2 "review.sh: the target $target isn't in a directory that exists"; exit 1 }
+    before=$(size $target) memory=${target:h}/MEMORY.md
     typeset -i line=1
     [[ -s $target ]] && line=$(( $(wc -l < $target) + 2 ))
     { [[ -s $target ]] && print; print -r -- $l | jq -r .text } >> $target
     # a new memory gets its line in that directory's MEMORY.md too
-    index=$(print -r -- $l | jq -r '.index // empty')
-    [[ -n $index && -f ${target:h}/MEMORY.md ]] && print -r -- $index >> ${target:h}/MEMORY.md
-    set_aside $2 taken
+    index=$(print -r -- $l | jq -r '.index // empty') index_before=-1
+    if [[ -n $index && -f $memory ]]; then
+      index_before=$(size $memory)
+      print -r -- $index >> $memory
+    fi
+    # the lesson as taken (its text reworded, if it was), with what undo needs
+    f=$(lesson_file $2) && jq -c --arg id ${2#*\#} --argjson l $l 'if .id == $id then $l else . end' $f > $f.tmp &&
+      mv $f.tmp $f
+    set_aside $2 taken "$(jq -nc --argjson b $before --argjson a $(size $target) --argjson ib $index_before \
+      --argjson ia $(( index_before < 0 ? -1 : $(size $memory) )) \
+      '{size_before: $b, size_after: $a, index_before: $ib, index_after: $ia}')"
     print -r -- "$line $target"
+    exit 0 ;;
+  undo)
+    d=$(jq -c --arg k "$2" 'select(.key == $k)' $state/done.jsonl 2> /dev/null | tail -1)
+    [[ -n $d && $(print -r -- $d | jq -r .outcome) != undone ]] ||
+      { print -u2 "review.sh: nothing to undo for $2"; exit 1 }
+    name=${2%%\#*}
+    [[ $name == [A-Za-z0-9_-]##.[0-9]##.jsonl ]] || exit 1
+    if [[ $(print -r -- $d | jq -r .outcome) == taken ]]; then
+      # both files checked before either is cut, so an undo happens whole or not at all
+      target=$(print -r -- $d | jq -r .target) memory=${target:h}/MEMORY.md
+      sizes=($(print -r -- $d | jq -r '.size_before, .size_after, .index_before, .index_after'))
+      unchanged $target $sizes[2] && { (( sizes[4] < 0 )) || unchanged $memory $sizes[4] } || exit 1
+      cut_back $target $sizes[1]
+      (( sizes[4] < 0 )) || cut_back $memory $sizes[3]
+    fi
+    print -r -- $d | jq -c 'del(.key, .outcome, .decided, .size_before, .size_after, .index_before, .index_after)' \
+      >> $state/pending/$name
+    jq -nc --arg k $2 --arg d "$(date '+%Y-%m-%d %H:%M')" '{key: $k, outcome: "undone", decided: $d}' \
+      >> $state/done.jsonl
     exit 0 ;;
   start|--dry) ;;
   *) print -u2 "review.sh: unknown mode $mode"; exit 1 ;;
@@ -182,7 +263,7 @@ Put each lesson where it does the most:
 
 Most sessions have no lesson worth keeping: then answer []. Never more than 5.
 Answer with a JSON array only, no prose around it, each element:
-{\"kind\": \"…\", \"target\": \"<absolute path>\", \"action\": \"add|update\", \"text\": \"…\", \"why\": \"one sentence\",
+{\"kind\": \"…\", \"title\": \"the lesson in at most 10 plain words\", \"target\": \"<absolute path>\", \"action\": \"add|update\", \"text\": \"…\", \"why\": \"one sentence\",
  \"evidence\": \"a short quote from the session\"}
 
 $checks

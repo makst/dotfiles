@@ -113,19 +113,26 @@ already gone back when its turn ends.
 Before a session's context is lost (`/clear`, exit, or compaction), the hook `review.sh` has a second model
 read the session and propose what is worth keeping: something you corrected, a mistake that cost a detour, a
 fact that was hard to find. It proposes; it writes nothing else. The next session starts with *N lesson(s)
-from earlier sessions are waiting: run agent_lessons*, and `agent_lessons` shows them one by one, the whole
-lesson in the preview: why, the quote from the session it comes from, and the text.
+from earlier sessions are waiting: run agent_lessons*, and `agent_lessons` opens them in nvim (`:Lessons`), laid
+out like mail and Slack: the list on the left, two lines a lesson (what it says; where it would go and when),
+and on the right the lesson under the cursor, wrapped: the file it goes to and what that file is for, why it's
+worth keeping, the text it adds, and the quote from the session it comes from.
 
-| Key in `agent_lessons` | Does |
+| Key in `:Lessons` | Does |
 |---|---|
-| Enter | adds the lesson's text to the end of its file and opens the file there in `$EDITOR`, to move or reword it |
-| `d` | drops it |
-| `q` | quits; what's left waits for next time |
+| `j` / `k` | next / previous lesson (list); Enter goes into the reader, to scroll a long one |
+| `a` | adds the lesson's text to the end of its file (a new memory: its line in `MEMORY.md` too) |
+| `A` | adds it and opens the file there in a new tab, to move it or edit around it |
+| `cc` | rewords it first: the text in a window of its own, `:w` adds it as it reads then, `q` closes without adding |
+| `dd` | drops it, as `dd` deletes in mail and Slack |
+| `u` | takes the last add or drop back: the lesson waits again and what `a` wrote comes out of its files, unless they changed since |
+| `q` | closes; what's left waits for next time |
 
 Each lesson goes where it does the most, in this order, so a lesson ends up enforced rather than remembered:
 a check in the project's `checks/`, a hook, a line in `AGENTS.md` (every tool, every project) or the
-project's `CLAUDE.md`, a memory (only Claude Code reads those), a skill. The reviewer is given those files as
-they are, so it proposes only what they don't say yet, at most 5 per review, and usually none.
+project's `CLAUDE.md`, a memory (only Claude Code reads those; one folder per repository, also for a session
+in a worktree), a skill. The reviewer is given those files as they are, so it proposes only what they don't
+say yet, at most 5 per review, and usually none.
 
 | What | How |
 |---|---|
@@ -469,7 +476,7 @@ Commands
 | `agent_inbox [--tool <t>] [file \| --say <text>]` | the inbox agent, handed a prompt file from nvim's `p`, or a follow-up from `P` ([The inbox agent](#the-inbox-agent)) |
 | `agent_done [--force] [name]` | list the agents, or finish one ([Finishing an agent](#finishing-an-agent)) |
 | `agent_resume [name \| id]` | pick or resume an agent's conversation ([Going back to an agent](#going-back-to-an-agent)) |
-| `agent_lessons` | take or drop the lessons proposed at the end of earlier sessions ([Lessons from a session](#lessons-from-a-session)) |
+| `agent_lessons` | the lessons proposed at the end of earlier sessions, in nvim's `:Lessons`, to add, reword or drop ([Lessons from a session](#lessons-from-a-session)) |
 
 Config
 ---
@@ -495,7 +502,7 @@ Config
   | `notify.sh [tool name]` | the agent asks for permission or a question: a macOS notification titled with the tool's name (default Claude Code) unless you're looking at the agent's tmux window; clicking it jumps there ([Noticing an agent that waits](#noticing-an-agent-that-waits)); does nothing outside tmux or off macOS |
   | `answer.sh` | on Stop: for a child started by `agent_ask` (it has `AGENT_ASK_DIR`), writes the turn's last message, the hook's `last_assistant_message`, to the child's state directory for `agent_ask` to print (each file written whole and moved into place); does nothing in any other session or for a state directory that is a symlink or outside `~/.local/state/agent-ask`. `bell.sh` and `tmux-state.sh` are quiet at Stop for such a child, so a child that has only answered doesn't ring the bell or turn green: nobody is waiting for it but the agent that asked |
   | `gate.sh start\|stop` | the [check gate](#the-check-gate): `start` when a prompt comes in notes the tree's fingerprint; `stop` at Stop runs `agent.check` if the turn changed the tree and that state isn't checked yet, and blocks the turn's end on a failure (`{"decision":"block"}`, at most 3 times in a row). State per session in `~/.local/state/agent-gate/<session>` |
-  | `review.sh` | at SessionEnd and PreCompact: the [lesson review](#lessons-from-a-session), detached; `review.sh notice` at SessionStart says how many lessons wait; `list`, `show`, `take`, `drop` serve `agent_lessons`. State in `~/.local/state/agent/lessons`: `pending/` (waiting), `done.jsonl` (taken or dropped, kept), `reviewed/<session>` (lines reviewed), `log` |
+  | `review.sh` | at SessionEnd and PreCompact: the [lesson review](#lessons-from-a-session), detached; `review.sh notice` at SessionStart says how many lessons wait; `json`, `take`, `drop`, `undo` serve nvim's `:Lessons` (`config/nvim/lua/user/lessons/`), `list` serves `agent_lessons \| cat`. State in `~/.local/state/agent/lessons`: `pending/` (waiting), `done.jsonl` (every take, drop and undo, kept), `reviewed/<session>` (lines reviewed), `log` |
   | `tmux-state.sh <state>` | records the agent's state (working, waiting, done) in its tmux pane for the marks in [Noticing an agent that waits](#noticing-an-agent-that-waits); for Claude Code it also watches the screen to see whether you approved a permission prompt (other tools stay waiting until their next hook) |
 - **`config/agent/skills/`**: the skills every tool gets, one folder with a `SKILL.md` each. `link_agent_skills
   <dir>` links them into a tool's skills directory (`setup_claude` and the `claude` wrapper do it for

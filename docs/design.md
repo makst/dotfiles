@@ -105,7 +105,7 @@ hand the job to it instead of doing it their own way.
 | Completing a command line | zsh's completion system, shown in fzf (fzf-tab, the pickers' keys) | a command's own completion first; for one without, `_usage` reads a script's usage lines or hands a CLI carapace knows to carapace ([zsh](zsh.md#decisions)) |
 | Git: staging, committing, history, reviewing | git, with fugitive in nvim on top; delta and difftastic for diffs; gh for GitHub | `gs` and `,gs` (status), `;g` and `greview` (the branch's changes), nvim's `,go` / `,gp` / `,gn` through gh; git's pager and the pickers' previews are delta |
 | Handing work to another agent tool | `agent_ask`, in the agent layer (`zsh/bin/agent_ask`) | Claude Code's `/ask`, Codex's `$ask` and your shell call it; the other tool runs in a tmux window of the caller's session, under its own sandbox ([agent](agent.md#asking-another-agent)) |
-| Keeping what a session learned | `review.sh` proposes at the session's end, `agent_lessons` takes or drops ([agent](agent.md#lessons-from-a-session)) | Claude Code and Codex run it from their hooks; `/handoff` is the same job done now, by hand, before a `/clear` whose next session carries on the task |
+| Keeping what a session learned | `review.sh` proposes at the session's end, `agent_lessons` opens them in nvim (`:Lessons`) to add, reword or drop ([agent](agent.md#lessons-from-a-session)) | Claude Code and Codex run it from their hooks; `/handoff` is the same job done now, by hand, before a `/clear` whose next session carries on the task |
 | Copying | the macOS clipboard | nvim (`unnamedplus`), tmux (`pbcopy`, OSC 52 over ssh), fzf (`ctrl-y`), VS Code and Android Studio |
 | Reading what has scrolled by | tmux's copy mode | `C-a Enter` or the mouse wheel enters it, `C-a /` (`cmd+f`) searches it; vi keys, `v` selects and `y` copies to the macOS clipboard ([tmux](tmux.md#decisions)) |
 | Coding agents | the agent layer (`zsh/functions/agent.zsh`), running the tool `git config agent.tool` names (Claude Code by default) | `agent`, `agent_ci` from the GitHub inbox, nvim's review comments (`;n`), the tmux marks and `cmd+shift+j`; each tool plugs in through the interface in [agent](agent.md#one-layer-any-tool) |
@@ -282,12 +282,14 @@ in mail's or Slack's `todo` writes your note on it), `,g…` / `;g` act through 
 files, `,@` / `;@` write a message / list a mailbox (mail, [himalaya](himalaya.md)), `,#` / `;#` write a
 message / list a channel (Slack, [slack](slack.md)), in which mail's keys do the same: one verb each, `e` done
 (read), `U` not done (unread), `s` a task (starred or saved for later, and read), and opening marks nothing,
-so unread means not handled yet. `,e` shows the tree of the place you are in: the file tree in nvim, yazi in
-zsh and, in the tab of mail or Slack, the sidebar of views and unread conversations (`l` or Enter opens, `R`
-reads the counts again, `q` closes, as in the file tree). `?` lists the keys, searchable: `;?` in nvim (VS
-Code and Android Studio too), `C-a ?` in tmux, `g?` in fugitive's buffers, and `?` in normal mode in every
-picker; in zsh, where you type commands rather than press keys, `;?` lists the commands; `ctrl+/` shows /
-hides a picker's preview.
+so unread means not handled yet. The lessons reader (`:Lessons`, [agent](agent.md#lessons-from-a-session))
+has the same shape and vim's verbs: `a` adds a lesson, `cc` rewords it first, `dd` drops it as it deletes a
+message, `u` takes the last one back, `q` closes. `,e` shows the tree of the place you are in: the file tree
+in nvim, yazi in zsh and, in the tab of mail or Slack, the sidebar of views and unread conversations (`l`
+or Enter opens, `R` reads the counts again, `q` closes, as in the file tree). `?` lists the keys,
+searchable: `;?` in nvim (VS Code and Android Studio too), `C-a ?` in tmux, `g?` in fugitive's buffers, and
+`?` in normal mode in every picker; in zsh, where you type commands rather than press keys, `;?` lists the
+commands; `ctrl+/` shows / hides a picker's preview.
 
 Decisions
 ---

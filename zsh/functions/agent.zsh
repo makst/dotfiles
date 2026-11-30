@@ -284,26 +284,18 @@ function agent_resume() {
 }
 
 # agent_lessons: the lessons the lesson review proposed at the end of earlier sessions (review.sh in
-# config/agent/hooks, docs/agent.md, "Lessons from a session"), in a picker with the whole lesson in the preview.
-# Enter adds the lesson's text to the end of its target file and opens it there in $EDITOR, to move or reword
-# it; d sets it aside unused. The list comes back after each, until it's empty or you quit. Taken and dropped
-# lessons stay in review.sh's done.jsonl. Piped, it prints the list instead.
+# config/agent/hooks, docs/agent.md, "Lessons from a session") in nvim's lessons reader (:Lessons,
+# config/nvim/lua/user/lessons): the list on the left, the lesson under the cursor on the right; a adds it to
+# its file, cc rewords it first, dd drops it, u takes the last one back. Taken and dropped lessons stay in
+# review.sh's done.jsonl. Piped, it prints the list instead.
 function agent_lessons() {
-  local review=$real_script_dir/config/agent/hooks/review.sh key at
+  local review=$real_script_dir/config/agent/hooks/review.sh
   if [[ ! -t 1 ]]; then
     $review list | cut -f2-
     return
   fi
   [[ -n $($review list) ]] || { print "no lessons waiting"; return 0 }
-  source $_fzf_picker
-  while [[ -n $($review list) ]] && key=$($review list | picker lessons --keys d:alt-d --with-nth 2.. \
-      --header 'Enter adds it to its file and opens it · d drops it · q quits' \
-      --bind "alt-d:execute-silent(${(q)review} drop {1})+reload-sync(${(q)review} list)" \
-      --preview "${(q)review} show {1}" --preview-window "$picker_preview,wrap"); do
-    at=$($review take ${key%%$'\t'*}) || continue
-    ${=EDITOR:-nvim} +${at%% *} ${at#* }
-  done
-  return 0
+  nvim +Lessons
 }
 
 # agent_done [--force] [name]: finish an agent started with `agent`. Without a name, lists the repo's agent
