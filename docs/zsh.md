@@ -193,6 +193,8 @@ To look out for
 - `bindkey -v` resets the main keymap, so fzf's and atuin's widgets are loaded after it, and the history
   search is bound after atuin's. Put new key bindings after it too.
 - A command typed with a leading space isn't saved to history.
+- The terminal's settings are frozen (`ttyctl -f`): a program that exits with the terminal still raw can't
+  leave the shell typing `^C` for `C-c`. `stty` on its own changes nothing past its command; `ttyctl -u` first.
 - A script completes from its usage lines only when they follow the header shape (`# Usage: name …`, further
   forms on indented `#` lines, a description after two spaces); a form's first word is offered as a
   subcommand, `<…>` completes files. The `claude` wrapper's own `--read-only` isn't among carapace's flags.

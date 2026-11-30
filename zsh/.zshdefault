@@ -10,6 +10,10 @@ setopt auto_cd                 # a directory name alone cds into it
 setopt auto_pushd pushd_ignore_dups pushd_minus  # cd keeps a stack: `cd -<Tab>` picks from it
 setopt interactive_comments    # `# ...` on the command line is a comment
 setopt long_list_jobs
+# the terminal's settings are frozen: zsh puts them back after every command. Otherwise a program that exits
+# with the terminal still raw (a TUI that crashed) leaves the shell that way, and C-c types ^C instead of
+# cancelling the line. To change them on purpose with stty: `ttyctl -u` first.
+ttyctl -f
 # Claude Code's sandbox can't lower a process's priority, so zsh would print "nice(5) failed" for every job
 # started with & (atuin's, at start-up)
 [[ -n $CLAUDECODE ]] && unsetopt bg_nice
