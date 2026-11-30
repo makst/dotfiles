@@ -116,3 +116,5 @@ edit reaches the next session, not this one. Keep the config valid at every step
   `check_dotfiles` or `checks/…` on its own line, not after `cd …;` or piped, so it runs outside the sandbox
   (inside, the tmux checks are skipped).
 - `~/.Trash` can't be read from Claude Code's shell (macOS privacy), so moves there can't be checked.
+- `$TMPDIR` differs inside the sandbox and outside it (`dangerouslyDisableSandbox`): for a file both need, use
+  the scratchpad's absolute path.
