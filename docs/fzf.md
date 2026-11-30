@@ -26,10 +26,14 @@ What it is
 
 Completing with Tab (fzf-tab)
 ---
-Every `Tab` completion opens in fzf instead of zsh's menu, looking like every other fzf: type to filter,
-`Enter` to accept.
+Every `Tab` completion opens in fzf instead of zsh's menu, with the [picker's](tmux.md#picker-keys) two modes.
+It opens in normal mode, where `j`/`k` go through what fits there: after `git ` its subcommands, after
+`git checkout ` the branches, after `-` the flags, each with its description. What you typed before `Tab`
+already narrows the list. `/` filters further, `jj` goes back to `j`/`k`, and `Enter` puts the pick on the
+command line. The prompt names the command being completed (`git: `).
 
 - Completions are grouped (commands, aliases, files, …); `[` and `]` switch to the previous / next group.
+- `C-l` on a directory puts it on the command line and completes inside it straight away.
 - `cd <Tab>` previews each directory's contents.
 - Files are coloured like `ls`.
 - `git checkout <Tab>` keeps git's own order (recent branches first) instead of sorting.
@@ -77,6 +81,18 @@ Keys
 | `C-y` | copy the marked entries to the clipboard |
 | `C-n` / `C-p`, `C-j` / `C-k` or arrows | move, while typing too (`C-n` / `C-p` as in nvim's completion) |
 
+### In the Tab completion list
+
+The [picker's keys](tmux.md#picker-keys) (`j`/`k`, `g`/`G`, `/`, `jj`, `q`, `?`, `Esc`), plus fzf-tab's own:
+
+| Key | Action |
+|---|---|
+| `Enter` | put the pick on the command line |
+| `C-l` | put the pick on the command line and complete again: into a directory, as `l` goes into one in the tree and yazi |
+| `[` / `]` | previous / next group (commands, aliases, files, …) |
+| `Tab` / `Shift+Tab` | down / up, not mark (fzf-tab's own) |
+| `C-Space` | mark, to complete several at once |
+
 Config
 ---
 | File | Contains |
@@ -88,8 +104,11 @@ Config
 To look out for
 ---
 - `config/fzf/fzf.zsh` is loaded by zsh after `bindkey -v`, which would otherwise reset its key bindings.
-- `C-t`, `Alt+C` and fzf-tab are plain fzf, not the [picker](tmux.md#picker-keys): no normal mode, so `jj` and
+- `C-t` and `Alt+C` are plain fzf, not the [picker](tmux.md#picker-keys): no normal mode, so `jj` and
   `j`/`k` don't work there (type to filter, the arrow keys move); why is in [Decisions](#decisions).
+- In the `Tab` list, a letter with no key of its own in normal mode (`a`, `x`, …) starts the filter, as in the
+  pickers; and `?` on a short list can push the list out of sight, as fzf-tab sizes fzf to the completions:
+  `?` again hides the keys.
 - In `mdv`, code blocks are plain: glow's highlighter only takes fixed colours.
 
 Decisions
@@ -103,4 +122,9 @@ Decisions
 - **`C-t`, `Alt+C` and fzf-tab stay plain fzf, not the picker**: `C-t` and `Alt+C` pick several paths with
   `Tab` and put them on the command line, and fzf-tab completes inside it, which the picker (one line, its own
   window) can't do. Every other list goes through the picker (`docs/design.md`, "One tool per job").
+- **fzf-tab gets the picker's modes all the same** (`picker_modes`, through fzf-tab's `fzf-flags`), opening in
+  normal mode: a completion list is something to go through with `j`/`k`, and what was typed before `Tab`
+  already filtered it. Its `/` (accept a directory and complete inside it) moved to `C-l`, as `/` filters in
+  normal mode. Not `l` in normal mode: fzf-tab reads that key with `--expect`, which fzf obeys before any
+  `--bind`, so `l` would accept while typing a filter too.
 - **glow's own style in 16 colours**, so `mdv` follows the theme like everything else.

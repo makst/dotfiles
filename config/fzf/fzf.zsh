@@ -133,3 +133,12 @@ zstyle ':fzf-tab:*' use-fzf-default-opts yes
 zstyle ':fzf-tab:*' fzf-pad 5
 # [ and ] switch to the previous / next group, as [x / ]x do in nvim; not , and ., which are in filenames
 zstyle ':fzf-tab:*' switch-group '[' ']'
+# the pickers' two modes (picker_modes, config/tmux/picker.zsh): Tab opens in normal mode, j/k go through what
+# the command line already narrowed down, / filters, jj goes back; the prompt names the command being completed.
+# fzf-tab's "accept and complete again" (a directory, then its contents) moves from / to ctrl-l, l as in
+# going into a directory in the tree and yazi. Not l itself: fzf-tab reads it with --expect, which beats any
+# --bind, so l would accept while typing a filter too. -e works the flags out at each Tab, so picker.zsh is
+# sourced on the first one, not at start-up.
+zstyle ':fzf-tab:*' continuous-trigger ctrl-l
+zstyle -e ':fzf-tab:*' fzf-flags '(( $+functions[picker_modes] )) || source $_fzf_picker
+  picker_modes ${words[1]:-complete} normal'

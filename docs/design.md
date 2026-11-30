@@ -245,7 +245,7 @@ Every tool owns its own modifier, so the layers don't fight over keys:
 | `Caps Lock` | remapped to Ctrl | |
 | `,` | nvim leader, and zsh's normal mode for the same tools | `,e` file tree (zsh: yazi; mail and Slack: the sidebar), `,gs` git status |
 | `;` | nvim pickers (fzf-lua, harpoon), and zsh's normal mode for the same lists | `;f` files, `;r` grep, `;b` open files |
-| `jj` | leave insert mode, in nvim, zsh, Claude Code, VS Code, Android Studio, readline REPLs (bash, psql) and every picker (the top of `config/tmux/picker.zsh` lists them) | |
+| `jj` | leave insert mode, in nvim, zsh, Claude Code, VS Code, Android Studio, readline REPLs (bash, psql) and every picker (the top of `config/tmux/picker.zsh` lists them), zsh's `Tab` list among them | |
 | `C-r` / `C-t` | history (atuin's, in fzf), files, in zsh | |
 
 ### Same key, every layer
