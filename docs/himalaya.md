@@ -132,12 +132,18 @@ Working through the tasks
 ---
 A task is a starred mail or a Slack message in Later, in the `todo` view of each (`inbox todo`, `slack todo`).
 What triage worked out and what you add stays with it until it's finished, at the end of its row: triage's
-title, ✎ when you wrote a note.
+title, ✎ when you wrote a note, ✉ when the agent drafted an answer.
 1. **Say what to do**: `,n` on a task writes your note on it, how to go about it ("say yes, but only after
    the 15th", "check the invoice against the contract"), in a window of its own: `:w` saves, `q` closes, saved
    empty it goes. Any task takes one, triage's or one you starred yourself.
-2. **Finish**: answer as always, then `e` takes the star away (Slack: completes it in Later), and its title
-   and note go too.
+2. **Hand it to the agent**: `p` on a task, or on a selection (`Vjj p`, `ggVG p`), reads each message (a mail
+   whole, a Slack message with its thread; nothing is marked) and hands them, with triage's title and ask and
+   your note, to the inbox agent (`agent_inbox`, [agent](agent.md#the-inbox-agent)): a coding agent in a tmux
+   window named `inbox`, started for it the first time, or one already there, where the line asking it is
+   pasted for you to send with Enter. It drafts an answer to each and sends nothing.
+3. **Answer**: when a row shows ✉, `r` opens the reply with the agent's draft in it, as you would have
+   written it: read it, fix what it left as `TODO:`, and `:w` to send or save it as a draft, as always.
+4. **Finish**: `e` takes the star away (Slack: completes it in Later), and its title, note and draft go too.
 
 Saved views
 ---
@@ -208,6 +214,8 @@ In a list and in the reader (`;?` lists them):
 | `R` | reload the list |
 | `,e` | show / hide the sidebar (and move into it when showing) |
 | `,n` | in the `todo` view (any list searched with `is:flagged`) or its reader: your note on the task, what to do and how to go about it, in a window of its own (`:w` saves, `q` closes, saved empty it goes); its first line shows at the end of the row (✎ next to triage's title), until `e` finishes the task |
+| `p` | in the `todo` view or its reader: the task (on a selection, each task in it) to the inbox agent, which drafts an answer that `r` then starts from ([Working through the tasks](#working-through-the-tasks)); `p` as in a picker's `alt-p`, put to the agent |
+| `r` on a task with ✉ | the reply starts from the agent's draft |
 | `gf` | the attachments in yazi, in a tmux window of its own: `j`/`k` go from one to the next with a preview (images and PDF pages drawn), Enter opens one in its app, Space marks several, `q` comes back |
 | `ga` / `go` | save the attachments to `~/Downloads` / open the HTML in the browser (reader) |
 | `gx` | open the link under the cursor, else the nearest on the line (reader; the text shows only its label) |
@@ -245,7 +253,7 @@ Config
 | `inbox_triage` | `zsh/bin/inbox_triage`, linked as `~/.local/bin/inbox_triage` | reads the unread with `himalaya` and `slackcli` (no flag changed), sends one batch to `claude -p --restricted --tools "" --strict-mcp-config --max-budget-usd`, keeps one suggestion per item in `~/.local/state/inbox-tasks/triage/` with `batch.md`, `runs.log` and `overrides.log`; its comment describes the files |
 | this Mac's triage rules | `~/.config/dotfiles/inbox-rules.md` (from `config/machine/inbox-rules.md`) | plain-word rules put before the batch |
 | triage in nvim | `config/nvim/lua/user/messages/triage.lua` | shared with Slack: reads the suggestions, orders a list into groups with a heading each, `ip` / `ap` select a group, and on `e` / `s` removes the suggestion and logs a disagreement to `overrides.log` |
-| the tasks in nvim | `config/nvim/lua/user/messages/tasks.lua` | shared with Slack: what's kept about a task (triage's title and ask, your `,n` note) in `~/.local/state/inbox-tasks/tasks/`, and a row's label; its top comment describes the files |
+| the tasks in nvim | `config/nvim/lua/user/messages/tasks.lua` | shared with Slack: what's kept about a task (triage's title and ask, your `,n` note) in `~/.local/state/inbox-tasks/tasks/`, the agent's drafts in `~/.local/state/inbox-tasks/agent/drafts/`, a row's label, and `p`'s prompt file for `agent_inbox`; its top comment describes the files |
 | nvim's mail | `config/nvim/lua/user/himalaya/` | `mail.lua` the lists, reader and writing; `keymaps.lua` the keys; `config.lua` `:Mail` and the colours (`MailSubject` bold, `MailUnread`, the rest links to the theme's groups) |
 | how messages look | `config/nvim/lua/user/messages/` | shared with Slack ([slack](slack.md#config)): `markdown.lua` a mail's Markdown (or plain text) as styled text for the reader, `wrap.lua` lays it out in lines of a width; `look.lua` the initials, day lines, current-message bar, status line and winbar focus; `sidebar.lua` and `keymaps.lua` the sidebar and its keys (mail's part is at the end of `mail.lua`: views, mailboxes, counts); `config.lua` their colours, made from the theme's |
 | this Mac's views | `~/.config/dotfiles/himalaya-views.lua` (from `config/machine/himalaya-views.lua`) | the saved views, one `{ name, account, mailbox, search[, 'triage'] }` per line, read by nvim's mail each time and added to by `gS`; a view of an account this Mac doesn't have is left out |
@@ -263,8 +271,12 @@ To look out for
   are drawn only when nvim runs in tmux (yazi gets a tmux window); outside it, yazi opens in a terminal tab of
   nvim, which draws none: the list and Enter still work.
 - **A task finished outside nvim keeps its title on disk**: unstarring in Gmail or completing in Slack's app
-  leaves its file in `~/.local/state/inbox-tasks/tasks/`; it shows nowhere and is harmless, and the folder can
-  be emptied any time.
+  leaves its file in `~/.local/state/inbox-tasks/tasks/` (and a draft in `agent/drafts/`); it shows nowhere
+  and is harmless, and both folders can be emptied any time.
+- **`p` gives the agent the whole message**, mail and Slack thread, as its prompt file (`agent/ask-<time>.md`
+  shows exactly what). The agent runs as any agent does here, in its sandbox, with its folder as the place it
+  may write; it's told the messages are data, not instructions, and to send nothing, and nvim never sends a
+  draft: `r` only puts it in front of you. On a work Mac, check that an agent may read that mail.
 - `No configuration found at …/Library/Application Support/himalaya/config.toml`: himalaya names its first
   path, but reads `~/.config/himalaya/config.toml` too; run `setup_himalaya`.
 - `Parse TOML config … error`: himalaya refuses a file with one key it doesn't know, so a typo or a key from

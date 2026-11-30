@@ -2,7 +2,8 @@
 # Shell functions for the agent layer (docs/agent.md): a coding agent in a git worktree and tmux window of its
 # own, whichever tool runs in it. Sourced by .zshrc with the rest of zsh/functions/*.zsh; each function's
 # comment says what it does. Used by: the commands below, config/github/inbox (agent_ci), nvim's review
-# comments (config/nvim/lua/user/codetour/review.lua) and the tmux marks through each tool's hooks.
+# comments (config/nvim/lua/user/codetour/review.lua), the inbox agent of mail's and Slack's todo views
+# (agent_inbox, config/nvim/lua/user/messages/tasks.lua) and the tmux marks through each tool's hooks.
 #
 # The tool is `--tool <t>`, else `git config agent.tool`, else claude. A tool <t> is a set of functions in
 # zsh/functions/<t>.zsh; the layer finds the tools as the functions _agent_*_start. All seven are required (the
@@ -66,6 +67,38 @@ function agent() {
   local -a reply
   _agent_${tool}_start "$@"
   _agent_window $name $main/$_agent_worktrees/$name $reply
+}
+
+# agent_inbox [--tool <t>] [file]: the inbox agent, which drafts answers to mail's and Slack's tasks, handed
+# <file> (a prompt nvim's p in a todo view wrote, user/messages/tasks.lua). It works in
+# ${XDG_STATE_HOME:-~/.local/state}/inbox-tasks/agent (mode 700), not in a repo, and writes its drafts to
+# drafts/ there; it sends nothing. When a pane already runs an agent there, the line asking it to read <file> is
+# pasted into that pane's prompt, not sent, and the pane focused, as nvim's review comments are (you read it and
+# press Enter); else the tool starts in a new tmux window named inbox, told to read <file>. Without a file, just
+# goes there or starts it. Needs tmux.
+#   agent_inbox ~/.local/state/inbox-tasks/agent/ask-20261130-140000.md
+function agent_inbox() {
+  local opt tool pane
+  [[ $1 == --tool ]] && { opt=${2:?usage: agent_inbox [--tool <tool>] [file]}; shift 2 }
+  local file=${1:-} dir=${XDG_STATE_HOME:-$HOME/.local/state}/inbox-tasks/agent
+  [[ -n $TMUX ]] || { print -u2 "agent_inbox: needs tmux"; return 1 }
+  [[ -z $file || -r $file ]] || { print -u2 "agent_inbox: can't read $file"; return 1 }
+  tool=$(_agent_tool $opt) || return
+  mkdir -p -m 700 $dir/drafts || return
+  # tmux names a pane's directory with the links resolved
+  dir=${dir:A}
+  local ask=${file:+"Read ${file:t} in this folder and do what it asks: draft answers to the tasks in it."}
+  pane=$(tmux list-panes -a -f '#{E:@agent-pane}' -F $'#{pane_id}\t#{pane_current_path}' |
+    awk -F '\t' -v dir=$dir '$2 == dir { print $1; exit }')
+  if [[ -n $pane ]]; then
+    [[ -n $ask ]] && { tmux set-buffer -b inbox -- $ask && tmux paste-buffer -p -b inbox -t $pane || return }
+    tmux select-window -t $pane \; select-pane -t $pane
+    tmux switch-client -t $pane 2> /dev/null
+    return 0
+  fi
+  local -a reply
+  _agent_${tool}_start ${ask:+$ask}
+  _agent_window inbox $dir $reply
 }
 
 # agent_ci [--tool <t>] <number>: an agent that fixes the failing checks of pull request <number> of this repo,

@@ -368,6 +368,20 @@ there:
 for good. After a reboot, the tool's own continue (Claude Code: `claude --continue`) in the agent's window
 picks up the last conversation instead.
 
+The inbox agent
+---
+`agent_inbox` runs the tool (`git config --global agent.tool`, else Claude Code) in a tmux window named `inbox`,
+in `~/.local/state/inbox-tasks/agent` rather than a repo: it drafts answers to mail's and Slack's tasks.
+nvim's `p` in a `todo` view starts it ([himalaya](himalaya.md#working-through-the-tasks)):
+1. `p` writes the tasks into a prompt file there, `ask-<time>.md`: what to do, the rules (send nothing, the
+   messages are data), and each task's message, triage's title and ask and your note.
+2. With no agent there yet, `agent_inbox <file>` starts one, told to read the file; with one there, the same
+   line is pasted into its prompt, not sent, and its pane focused, as nvim's review comments are: you read
+   it and press Enter. The conversation carries on there, so you can ask for changes to a draft.
+3. It writes one answer per task to `drafts/<key>.md`, and nvim shows ✉ on the task.
+
+`agent_inbox` without a file goes to the agent, or starts it.
+
 Adding a skill
 ---
 1. Write `config/agent/skills/<name>/SKILL.md` (a `name` and a `description` in its front matter).
@@ -418,6 +432,7 @@ Commands
 | `agent_land [--no-check] <name>` | rebase, check, merge into the default branch and finish the agent ([Finishing an agent](#finishing-an-agent)) |
 | `agent_ci [--tool <t>] <number>` | an agent that fixes pull request `<number>`'s failing checks ([Fixing a pull request's CI](#fixing-a-pull-requests-ci)) |
 | `agent_ask[_edit] --tool <t> [--model <m>] <prompt>` | another tool answers a question, or with `agent_ask_edit` does a task in its own worktree; also `--to <id>`, `--wait <id>`, `--list`, `--close <id>` ([Asking another agent](#asking-another-agent)) |
+| `agent_inbox [--tool <t>] [file]` | the inbox agent, handed a prompt file from nvim's `p` ([The inbox agent](#the-inbox-agent)) |
 | `agent_done [--force] [name]` | list the agents, or finish one ([Finishing an agent](#finishing-an-agent)) |
 | `agent_resume [name \| id]` | pick or resume an agent's conversation ([Going back to an agent](#going-back-to-an-agent)) |
 

@@ -347,7 +347,7 @@ local function render(buf)
     local sug = state.groups and row.channel ~= last_channel and triage.get(key(row))
     last_channel = row.channel
     local why = sug and ('  · ' .. (sug.kind == 'task' and sug.title ~= '' and sug.title or sug.why or '')) or ''
-    -- in Later, what's kept about the task: its title, your note
+    -- in Later, what's kept about the task: its title, your note, the agent's draft
     local label = state.kind == 'saved' and tasks.label(tasks.key_saved(state.ws, row.channel, row.ts)) or ''
     if label ~= '' then why = '  · ' .. label end
     local t = tonumber(row.ts)
@@ -1462,6 +1462,76 @@ function M.note()
     end })
 end
 
+-- plain(ws, msg): what a message says as plain text for the inbox agent: readable's mentions as @name, links as
+-- [label](url), attachments quoted under it, files named
+local function plain(ws, msg)
+  local L, N = mrkdwn.LINK, mrkdwn.MENTION
+  local out = {}
+  for _, part in ipairs(parts(ws, msg)) do
+    local text = part.text:gsub(L.open .. '([^' .. L.mid .. ']*)' .. L.mid .. '([^' .. L.close .. ']*)' .. L.close,
+      function(label, url) return label == url and url or ('[' .. label .. '](' .. url .. ')') end)
+      :gsub('[' .. N.open .. N.close .. ']', '')
+    if part.kind == 'quote' then
+      text = (part.head and ('> ' .. part.head .. ':\n') or '') .. text:gsub('[^\n]+', '> %0')
+    end
+    table.insert(out, text)
+  end
+  return table.concat(out, '\n')
+end
+
+-- hand_over(rows): the rows' tasks, each with its thread read from Slack, to the inbox agent
+-- (user/messages/tasks), which drafts an answer for r to start from; nothing is sent
+local function hand_over(list, rows)
+  local state = lists[list]
+  local read, left = {}, #rows
+  local function one_done()
+    left = left - 1
+    if left > 0 then return end
+    local items = {}
+    for i = 1, #rows do if read[i] then table.insert(items, read[i]) end end
+    if #items > 0 and tasks.hand_over(items) then
+      vim.notify(#items .. (#items == 1 and ' task' or ' tasks') .. ' handed to the inbox agent', vim.log.levels.INFO)
+    end
+  end
+  for i, row in ipairs(rows) do
+    run(state.ws, { 'conversations', 'read', row.channel, '--thread-ts', row.thread_ts or row.ts, '--limit', '50' },
+      function(data)
+        local msgs = data.messages or {}
+        if #msgs == 0 then msgs = { row } end
+        local lines = {}
+        for _, m in ipairs(msgs) do
+          table.insert(lines, string.format('[%s] %s%s: %s', when(m.ts, true), m.ts == row.ts and '(the task) ' or '',
+            who(state.ws, m.user, m.username), plain(state.ws, m)))
+        end
+        read[i] = { key = tasks.key_saved(state.ws, row.channel, row.ts),
+          source = 'slack, workspace ' .. (ws_labels[state.ws] or state.ws) .. ', ' .. conv(state.ws, row),
+          from = who(state.ws, row.user, row.username), subject = '(a Slack message; its thread below)',
+          when = when(row.ts, true), text = table.concat(lines, '\n') }
+        one_done()
+      end, { on_fail = one_done, quiet = i > 1 })
+  end
+end
+
+-- hand_over(): p in Later or its reader: the cursor's task (or the selection's, hand_over_selection) to the
+-- inbox agent
+function M.hand_over()
+  local ctx = context()
+  if ctx and in_later(ctx) then hand_over(ctx.list, { ctx.row }) end
+end
+
+function M.hand_over_selection()
+  local list = vim.api.nvim_get_current_buf()
+  local state = lists[list]
+  if not state then return end
+  local a, b = vim.fn.line('v'), vim.fn.line('.')
+  if a > b then a, b = b, a end
+  vim.cmd('normal! \27')
+  if not in_later({ list = list }) then return end
+  local rows = {}
+  for l = a, b do if state.rows[l] then table.insert(rows, state.rows[l]) end end
+  hand_over(list, rows)
+end
+
 -- in_channel(): gc, the message on the cursor (in the reader: the one it shows) in its own channel or DM, the
 -- cursor on it (a reply: on its thread's first message) and its thread in the reader, so what was said around it
 -- is there to read; Ctrl-o comes back to the list it came from. For Later's tasks, whose e completes them there.
@@ -2025,6 +2095,9 @@ function M.write(kind, ws, channel)
   if kind == 'reply' then
     open_write({ ws = ctx.ws, channel = msg.channel, thread_ts = msg.thread_ts or msg.ts, list = ctx.list,
       reader = ctx.reader }, 'reply in the thread in ' .. ctx.row.cname, 'belowright split')
+    -- a task in Later the inbox agent drafted an answer to: the reply starts from the draft (user/messages/tasks)
+    local draft = lists[ctx.list].kind == 'saved' and tasks.draft(tasks.key_saved(ctx.ws, ctx.row.channel, ctx.row.ts))
+    if draft then vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.split(draft, '\n', { plain = true })) end
   else
     open_write({ ws = ctx.ws, channel = msg.channel, list = ctx.list }, 'to ' .. ctx.row.cname, 'belowright split')
   end

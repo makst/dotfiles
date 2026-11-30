@@ -242,7 +242,7 @@ local function render(buf)
       name_col = name_col, name_end = #head })
     local line = head .. '  ' .. (env.subject or ''):gsub('[\r\n]', ' ')
     local s = state.triage and triage.get(key(env))
-    -- in a task list (is:flagged), what's kept about the task: its title, your note
+    -- in a task list (is:flagged), what's kept about the task: its title, your note, the agent's draft
     local label = not s and todo and env.messageId and tasks.label(key(env)) or ''
     rows[#rows].why = (s or label ~= '') and #line or nil
     if s then line = line .. '  · ' .. (s.kind == 'task' and s.title ~= '' and s.title or s.why or '') end
@@ -946,6 +946,33 @@ function M.note()
     end })
 end
 
+-- hand_over(): p in a task list (the selection's tasks, or the cursor's) or its reader: each message read
+-- (without --seen) and handed with its kept title and your note to the inbox agent (user/messages/tasks), which
+-- drafts an answer for r to start from; nothing is sent
+function M.hand_over()
+  local ctx = context()
+  if not ctx or not in_todo(ctx) then return end
+  local read, left = {}, #ctx.envelopes
+  -- once every message is read (or failed to be), the ones read go over, in the list's order
+  local function one_done()
+    left = left - 1
+    if left > 0 then return end
+    local items = {}
+    for i = 1, #ctx.envelopes do if read[i] then table.insert(items, read[i]) end end
+    if #items > 0 and tasks.hand_over(items) then
+      vim.notify(#items .. (#items == 1 and ' task' or ' tasks') .. ' handed to the inbox agent', vim.log.levels.INFO)
+    end
+  end
+  for i, env in ipairs(ctx.envelopes) do
+    run(ctx.account, { 'message', 'read', '-m', box(ctx.account, ctx.mailbox), env.id }, function(msg)
+      read[i] = { key = triage.key_mail(ctx.account, env.messageId or msg.messageId), source = 'mail, account '
+        .. ctx.account, from = sender(env), subject = env.subject, when = env.date,
+        text = msg.html and (html_text(msg.html)) or msg.text or '' }
+      one_done()
+    end, { on_fail = one_done })
+  end
+end
+
 -- page(delta): the next (1) or previous (-1) page of the list
 function M.page(delta)
   local ctx = context()
@@ -1111,8 +1138,16 @@ function M.write(kind, all, account)
       'Subject: ' .. (t.subject or ''), 'Attach: ', '',
     }
     local body = vim.split(((t.body or ''):gsub('\n+$', '')), '\n', { plain = true })
-    -- a reply or forward: a line to write on, then one between it and the quote
-    if kind ~= 'compose' then vim.list_extend(lines, { '', '' }) end
+    -- a reply or forward: a line to write on, then one between it and the quote; a reply to a task the inbox
+    -- agent drafted an answer to starts from the draft (user/messages/tasks)
+    local env = ctx and ctx.envelopes[1]
+    local draft = kind == 'reply' and env and env.messageId and tasks.draft(triage.key_mail(account, env.messageId))
+    if draft then
+      vim.list_extend(lines, vim.split(draft, '\n', { plain = true }))
+      table.insert(lines, '')
+    elseif kind ~= 'compose' then
+      vim.list_extend(lines, { '', '' })
+    end
     vim.list_extend(lines, body)
     open_write(lines, { kind = kind, account = account, mailbox = ctx and ctx.mailbox, id = ctx and ctx.ids[1],
       list = ctx and ctx.list }, ctx and 'belowright split' or 'tabnew', kind == 'reply' and { 7, 0 } or { 1, #lines[1] })

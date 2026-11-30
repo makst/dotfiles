@@ -26,6 +26,7 @@ local function shared(buf)
   -- gc is nvim's comment operator, which a message list and reader have no use for
   map('gc', function() chat().in_channel() end, 'the message in its channel, with what was said around it (Ctrl-o: back)')
   map('<leader>n', function() chat().note() end, 'a note on the task: what to do, how (in the todo view)')
+  map('p', function() chat().hand_over() end, 'the task to the inbox agent, which drafts an answer for r (in the todo view)')
   map('gf', function() chat().files() end, "the thread's files in yazi (j/k with a preview, Enter opens one)")
   map('R', function() chat().reload() end, 'reload the list (in the reader: the thread, from Slack)')
   map('g/', function() chat().search() end, 'search (from:@alice in:#channel has:link after:2026-11-01 …)')
@@ -41,6 +42,7 @@ function M.list_keys(buf)
   -- on a selection (vip in ★ triage: a group), once for each conversation in it, as mail's e and s work on one
   vim.keymap.set('x', 'e', function() chat().done_selection() end, { buffer = buf, desc = 'Slack: done, each conversation in the selection' })
   vim.keymap.set('x', 's', function() chat().save_selection() end, { buffer = buf, desc = 'Slack: a task, each conversation in the selection' })
+  vim.keymap.set('x', 'p', function() chat().hand_over_selection() end, { buffer = buf, desc = 'Slack: the selected tasks to the inbox agent (in the todo view)' })
   vim.keymap.set('n', ']]', function() chat().page(1) end, { buffer = buf, desc = 'Slack: next page (a channel: older)' })
   vim.keymap.set('n', '[[', function() chat().page(-1) end, { buffer = buf, desc = 'Slack: previous page (a channel: newer)' })
 end
