@@ -102,6 +102,7 @@ hand the job to it instead of doing it their own way.
 | Projects | a tmux session per directory, from zoxide's list | `cmd+k` in tmux, `tm` in the shell |
 | Directories you visit | zoxide | `z`, the project picker (`cmd+k`, and `;p` in zsh's normal mode) |
 | Shell history | atuin | `C-r` in zsh, in the picker |
+| Completing a command line | zsh's completion system, shown in fzf (fzf-tab, the pickers' keys) | a command's own completion first; for one without, `_usage` reads a script's usage lines or hands a CLI carapace knows to carapace ([zsh](zsh.md#decisions)) |
 | Git: staging, committing, history, reviewing | git, with fugitive in nvim on top; delta and difftastic for diffs; gh for GitHub | `gs` and `,gs` (status), `;g` and `greview` (the branch's changes), nvim's `,go` / `,gp` / `,gn` through gh; git's pager and the pickers' previews are delta |
 | Handing work to another agent tool | `agent_ask`, in the agent layer (`zsh/bin/agent_ask`) | Claude Code's `/ask`, Codex's `$ask` and your shell call it; the other tool runs in a tmux window of the caller's session, under its own sandbox ([agent](agent.md#asking-another-agent)) |
 | Keeping what a session learned | `review.sh` proposes at the session's end, `agent_lessons` takes or drops ([agent](agent.md#lessons-from-a-session)) | Claude Code and Codex run it from their hooks; `/handoff` is the same job done now, by hand, before a `/clear` whose next session carries on the task |

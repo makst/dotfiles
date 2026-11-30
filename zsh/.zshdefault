@@ -46,6 +46,9 @@ zstyle ':completion:*' special-dirs true
 zstyle ':completion:*' use-cache yes
 zstyle ':completion:*' cache-path $ZSH_CACHE_DIR/compcache
 setopt complete_in_word always_to_end
+# a command with no completion of its own: a script's subcommands and flags from its usage lines (_usage in
+# zsh/functions/zsh.zsh), files otherwise
+compdef _usage -default-
 # gcloud, bq and gsutil (gcloud-cli cask): a bash-style completion script, ~1 ms
 [[ -r $HOMEBREW_PREFIX/share/google-cloud-sdk/completion.zsh.inc ]] &&
   source $HOMEBREW_PREFIX/share/google-cloud-sdk/completion.zsh.inc

@@ -17,6 +17,7 @@ brew "uv"                          # python versions, venvs, tools; setup_python
 brew "zsh"                         # the login shell, prepare-zsh-install.sh
 brew "zsh-completions"             # extra completions, zsh/.zshdefault
 brew "fzf-tab"                     # zsh plugins, sourced in zsh/.zshdefault
+brew "carapace"                    # completions for CLIs that ship none (claude, …), _usage in zsh/functions/zsh.zsh
 brew "zsh-autosuggestions"         # zsh plugin, zsh/.zshdefault
 brew "zsh-fast-syntax-highlighting" # zsh plugin, zsh/.zshdefault
 brew "atuin"                       # TUI: C-r history search, config/atuin

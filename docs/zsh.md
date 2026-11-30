@@ -17,6 +17,11 @@ What it is
   security-checked once a day.
 - **Completion** goes through fzf (fzf-tab), matches case-insensitively and inside words, and `cd -<Tab>`
   picks from the directories visited in this shell. Typing a directory name alone `cd`s into it.
+- **Commands with no completion of their own still complete**: a script's subcommands and flags come from the
+  usage lines at its top (`review.sh <Tab>` lists `notice`, `list`, `show`, `take`, `drop` and `--dry`, each
+  with its line's description), and a CLI [carapace](https://carapace.sh) knows (`claude <Tab>` its
+  subcommands, `claude --<Tab>` its flags, `claude --model <Tab>` the models) gets carapace's. Anything else
+  completes files, as before. As everywhere in zsh, flags show once you type `-`.
 - **Vi mode** is zsh's own (`bindkey -v`) with a few additions in `zsh/.zshdefault`. The command line starts
   in insert mode, `jj` switches to normal mode, where the usual vim motions and operators work. The cursor is
   a bar in insert mode and a block in normal mode. In normal mode, `;` and `,` are nvim's keys (its pickers
@@ -179,6 +184,7 @@ The plugins are three Homebrew formulae, sourced from `$HOMEBREW_PREFIX/share` i
 | starship | `config/starship/starship.toml`, found through `STARSHIP_CONFIG` |
 | atuin | `config/atuin/config.toml` (linked to `~/.atuin/config.toml`); its list in fzf is `config/atuin/fzf-history`, the widget `fzf-history-widget` in `config/fzf/fzf.zsh` |
 | cached tool output, completion dump | `~/.cache/zsh` |
+| completion for commands without their own (usage lines, then carapace, then files) | `_usage` in `zsh/functions/zsh.zsh`, set as `-default-` in `zsh/.zshdefault` |
 
 To look out for
 ---
@@ -187,6 +193,9 @@ To look out for
 - `bindkey -v` resets the main keymap, so fzf's and atuin's widgets are loaded after it, and the history
   search is bound after atuin's. Put new key bindings after it too.
 - A command typed with a leading space isn't saved to history.
+- A script completes from its usage lines only when they follow the header shape (`# Usage: name …`, further
+  forms on indented `#` lines, a description after two spaces); a form's first word is offered as a
+  subcommand, `<…>` completes files. The `claude` wrapper's own `--read-only` isn't among carapace's flags.
 - If zsh says *insecure directories*, run `fix_completion_dirs`: it removes group and other write access from
   what `compaudit` lists under `/opt/homebrew` (an install can leave `/opt/homebrew/share` group-writable) and
   lists anything else to fix by hand. `setup_brew` runs it after every `brew bundle`.
@@ -204,6 +213,11 @@ Decisions
 - **zsh's own vi mode, not zsh-vi-mode**: zsh-vi-mode was part of the 220 ms; `bindkey -v` with the
   additions in `zsh/.zshdefault` gives the same keys.
 - **Plugins from Homebrew**, so `brew upgrade` updates them with everything else.
+- **Usage lines and carapace only where nothing else completes** (`-default-`), not carapace for every
+  command: zsh's own completions (git's, with its recent-branch order) stay, and carapace starts only for a
+  command it knows. **Not `--help` parsing** (`_gnu_generic`): it runs the command, and a script that doesn't
+  know `--help` would do its job (`review.sh --help` starts a review). The usage lines are already there,
+  which every script and function here has (`checks/style.zsh` checks the functions').
 - **Grey suggestions from zsh's history, not atuin's**: atuin would start itself on every key press.
 - **atuin's history in fzf, not atuin's own list**: one picker for every list
   (`docs/design.md`, "One tool per job").
