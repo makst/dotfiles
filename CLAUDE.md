@@ -118,3 +118,11 @@ edit reaches the next session, not this one. Keep the config valid at every step
 - `~/.Trash` can't be read from Claude Code's shell (macOS privacy), so moves there can't be checked.
 - `$TMPDIR` differs inside the sandbox and outside it (`dangerouslyDisableSandbox`): for a file both need, use
   the scratchpad's absolute path.
+- The probe tmux shells share `~/.zsh_history` with the user's shells: start the probe with
+  `HISTFILE=/dev/null zsh -i` (or start each typed command with a space), so test commands don't show up as the
+  user's suggestions.
+- A zsh counter bumped with `i+=1` must be declared `local -i`: a plain string `local` appends and gives "01".
+  macOS `head -c 0` is an error, so guard a zero length.
+- Claude Code keeps one memory folder per repository, named for the main checkout
+  (`~/.claude/projects/<proj-id>/memory/`); worktrees share it. Work out a memory path from
+  `git rev-parse --git-common-dir`, never from the working directory.
