@@ -510,7 +510,7 @@ function _agent_rebase_check() {
 
 # agent_land [--no-check] <name>: lands a finished agent on the default branch and finishes it, in one go
 # instead of rebase, checks, merge and agent_done by hand. Stops at the first step that fails and says why:
-# 1. the agent's work is committed (/ship in its window does that) and the local default branch isn't behind
+# 1. the agent's work is committed (ask it to, in its window) and the local default branch isn't behind
 #    origin's, since you push it afterwards
 # 2. the agent's branch is rebased onto the default branch, in its worktree; a conflict undoes the rebase and
 #    leaves it to the agent, who knows the change
@@ -529,7 +529,7 @@ function agent_land() {
   local branch=$(git -C $wt branch --show-current)
   [[ -n $branch ]] || { print -u2 "$name's worktree isn't on a branch (a rebase in progress?)"; return 1 }
   if [[ -n $(git -C $wt status --porcelain) ]]; then
-    print -u2 "$name has uncommitted changes; /ship in its window commits them:"
+    print -u2 "$name has uncommitted changes; ask it to commit them:"
     git -C $wt status --short >&2
     return 1
   fi
@@ -582,7 +582,7 @@ function agent_review() {
   local branch=$(git -C $wt branch --show-current)
   [[ -n $branch ]] || { print -u2 "$name's worktree isn't on a branch"; return 1 }
   [[ -n $(git -C $wt status --porcelain) ]] &&
-    print -u2 "$name has uncommitted changes; only its commits are reviewed (/ship commits them)"
+    print -u2 "$name has uncommitted changes; only its commits are reviewed (ask it to commit first)"
   local -a reply
   _agent_${tool}_review $name $branch $(_agent_default $main) "$@"
   _agent_window --pane $name $wt $reply

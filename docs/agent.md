@@ -210,11 +210,12 @@ agent_review fix-login --model sonnet   # the same on a cheaper model; arguments
 
 `agent_review [--tool <name>] <name>` starts a second agent in the agent's worktree, in a pane beside the
 agent's own (in a new window when the agent has none open), and goes there. It reviews the agent's branch
-(Claude Code: `/code-review`), so it reviews what's committed: `/ship` first. With uncommitted changes in the
-worktree, `agent_review` says so. It can't edit (Claude Code: the Edit and Write tools are taken away), so it
-reports and doesn't change code; tell the agent what's worth fixing, while it still has the change in its
-context. Its conversation isn't one of the agent's: `agent_resume` doesn't list it. It runs on the tool's default
-model and effort; pass the tool's own flags after the name (Claude Code: `--model` or `--effort`).
+(Claude Code: `/code-review`), so it reviews what's committed: ask the agent to commit first. With uncommitted
+changes in the worktree, `agent_review` says so. It can't edit (Claude Code: the Edit and Write tools are
+taken away), so it reports and doesn't change code; tell the agent what's worth fixing, while it still has the
+change in its context. Its conversation isn't one of the agent's: `agent_resume` doesn't list it. It runs on
+the tool's default model and effort; pass the tool's own flags after the name (Claude Code: `--model` or
+`--effort`).
 
 
 Fixing a pull request's CI
@@ -348,10 +349,9 @@ agent_done fix-login             # remove the worktree, delete the branch, close
 agent_done --force fix-login     # the same for a branch you don't want to merge
 ```
 
-1. `/ship` in the agent's window (Claude Code; see [claude](claude.md#skills)) commits its work in the
-   project's style.
-2. `agent_land fix-login` merges it and finishes the agent; for a PR instead, `/ship pr`, then `agent_done
-   fix-login` once it's merged.
+1. Ask the agent to commit its work, in its window.
+2. `agent_land fix-login` merges it and finishes the agent; for a PR instead, have it push and open
+   one (Claude Code: its built-in `/ship`), then `agent_done fix-login` once it's merged.
 3. `git push` when you're ready: `agent_land` never pushes. For your own branch the same steps are
    `gland` and `gpush` ([git](git.md#aliases-and-functions)).
 
@@ -360,7 +360,7 @@ the agent left as it was so you can ask it to fix things:
 
 | Step | Stops when |
 |---|---|
-| the worktree is clean and the local default branch isn't behind origin's | there are uncommitted changes (`/ship`), or you need to pull |
+| the worktree is clean and the local default branch isn't behind origin's | there are uncommitted changes (ask the agent to commit), or you need to pull |
 | the branch is rebased onto the default branch, in the agent's worktree | it conflicts: the rebase is undone, the files are listed; ask the agent to rebase |
 | the project's checks run in the worktree, on the rebased branch | they fail, or none are set (below) |
 | the default branch is fast-forwarded to the branch, then `agent_done` | the main checkout's own changes are in the way |

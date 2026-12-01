@@ -107,7 +107,6 @@ is added as in [agent](agent.md#adding-a-skill):
 
 | Command | Does |
 |---|---|
-| `/ship [pr] [about]` | finishes the work in this checkout: moves to a branch if on the default one, checks the diff against the project's `CLAUDE.md` (docs, lock files, tests that should come with it), runs the project's checks, commits in the project's style. With `pr` it also pushes and opens a pull request. Only you can start it; Claude doesn't run it by itself |
 | `/handoff [focus]` | gets a conversation ready for `/clear`: saves what only it knows (open items, the next step, ideas not taken, options you declined, gotchas, the state of the branch) into Claude's memory, updating the file that already covers a topic, lists each item with the file it went into so you can check it, and ends with one line to paste after `/clear` to carry on. It writes memory only, never commits. Only you can start it |
 | `/ask` | hands a question or task to another agent tool (Codex, or any tool of the layer) through `agent_ask` and brings back its answer ([agent](agent.md#asking-another-agent)); also `$ask` in Codex |
 
@@ -321,6 +320,8 @@ Decisions
 - **settings.json merged, not linked**: linked, every `/model` or plugin install left the repo with an
   uncommitted change. The repo wins over the local file, rather than only where it changed since the last
   merge, so the Macs can't drift apart without it showing.
+- **No `/ship` skill of our own**: Claude Code has a built-in `/ship` (commit, push, open a PR and watch it),
+  which ours shadowed; committing is a plain request to the agent.
 - **Conversations kept a year, not 30 days**, so `agent_resume` and `claude -r` can still find old ones.
 - **`git commit` isn't blocked in auto mode**: a commit on a branch is easy to undo (`git reset HEAD~`).
 - **Hooks for the agents' state**: inside tmux, Claude Code keeps its terminal title still (`✳`, no spinner)

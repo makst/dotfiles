@@ -70,7 +70,7 @@ Commands
 | `/hooks` | in Codex: list the hooks and trust them |
 | `/vim` | in Codex: turn the prompt's vim mode on or off |
 | `agent_ask --tool codex <prompt>` | from Claude Code or your shell: Codex answers in a tmux window, read-only for the project's files (`-s read-only`) ([agent](agent.md#asking-another-agent)) |
-| `$ship`, `$handoff`, `$ask` | in Codex: the shared skills, which Claude Code calls `/ship`, `/handoff` and `/ask` ([claude](claude.md#skills)); `$ask` runs `agent_ask` |
+| `$handoff`, `$ask` | in Codex: the shared skills, which Claude Code calls `/handoff` and `/ask` ([claude](claude.md#skills)); `$ask` runs `agent_ask` |
 
 Config
 ---
@@ -131,7 +131,7 @@ To look out for
 - **No prompt watcher**: Claude Code's hook watches its screen to see whether you approved a permission, Codex's
   doesn't, so the mark stays *waiting* until the tool finishes or your next prompt.
 - **No format hook**: `format.sh` reads Claude Code's Edit and Write events, so Codex's edits aren't formatted.
-- **Skills are `$ship`, `$handoff` and `$ask`**, not `/ship`: in Codex `/` starts its own commands.
+- **Skills are `$handoff` and `$ask`**, not `/handoff`: in Codex `/` starts its own commands.
 - **Hooks need trust**: after `setup_codex` or a change to `config/codex/hooks.json`, Codex runs no hook until
   `/hooks` has trusted it; the marks and the `rm` guard are off until then.
 - **The conversation list reads Codex's rollout files**, in the format of Codex 0.170.0; a release that
