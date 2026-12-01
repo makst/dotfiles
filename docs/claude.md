@@ -249,7 +249,7 @@ sequenceDiagram
   participant H as config/agent/hooks
   participant T as tmux
   You->>C: a prompt
-  C->>H: UserPromptSubmit: tmux-state.sh working, gate.sh start
+  C->>H: UserPromptSubmit: tmux-state.sh working, gate.sh start, runs.sh start
   H->>T: marks the window working
   C->>H: PreToolUse on Bash: policy.sh
   H-->>C: blocks a recursive rm or a command the policy denies
@@ -257,7 +257,7 @@ sequenceDiagram
   C->>H: PermissionRequest: tmux-state.sh waiting, notify.sh
   H->>T: marks the window waiting
   You->>C: allow
-  C->>H: Stop: gate.sh stop, tmux-state.sh done, answer.sh, bell.sh
+  C->>H: Stop: gate.sh stop, tmux-state.sh done, answer.sh, bell.sh, runs.sh stop
   H-->>C: the checks failed: carry on with their output
   H->>T: marks the window done
 ```
@@ -271,6 +271,7 @@ Every hook, by event:
 | SessionStart, UserPromptSubmit, PostToolUse, PermissionRequest, Notification, Stop, SessionEnd | `tmux-state.sh working`, `waiting`, `done`, `idle` or `off`, as the event says |
 | Stop (Claude Code runs an event's hooks in parallel, in no order) | `answer.sh`: hands the answer back to the agent that asked, when `agent_ask` started this session; nothing otherwise |
 | UserPromptSubmit, Stop | `gate.sh start` / `gate.sh stop`: the [check gate](agent.md#the-check-gate); at Stop it runs `agent.check` after a turn that changed the repo and keeps Claude going while they fail (timeout 600 s) |
+| UserPromptSubmit, Stop, SessionEnd | `runs.sh start` / `stop` / `end`: the [run log](agent.md#looking-back-at-runs) that `agent_resume --runs` lists |
 | SessionEnd, PreCompact; SessionStart | `review.sh`: the [lesson review](agent.md#lessons-from-a-session), detached; `review.sh notice` at SessionStart says how many lessons wait |
 | PermissionRequest, Notification (a question), Stop | `bell.sh` (Notification and Stop), `notify.sh` (PermissionRequest and the question) |
 

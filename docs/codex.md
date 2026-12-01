@@ -55,7 +55,7 @@ Once per Mac
    of `setup_dotfiles`. Until then the `codex` wrapper passes the same file with `-c`, so the settings hold, but
    Codex runs without its shared background server (`-c` forces that); `check_mac` reports the missing link.
 5. In Codex, `/hooks`: trust the hooks. Codex runs hooks only once they're trusted; it asks again when
-   `config/codex/hooks.json` changes, as it did when `answer.sh` and `gate.sh` came in (without it, an
+   `config/codex/hooks.json` changes, as it did when `answer.sh`, `gate.sh` and `runs.sh` came in (without it, an
    `agent_ask` of Codex gets no answer and the check gate is off).
 6. `exec zsh`, and in tmux `source-file ~/.config/tmux/tmux.conf`, to load the `codex` wrapper and `@agent-pane`.
 
@@ -84,11 +84,11 @@ Config
   | Codex event | Script |
   |---|---|
   | PreToolUse on Bash | `policy.sh` (the [policy](agent.md#policy)'s denied commands and recursive deletes) |
-  | SessionStart, Interrupt | `tmux-state.sh idle`; on SessionStart also `review.sh notice` |
-  | UserPromptSubmit, PostToolUse | `tmux-state.sh working`; on UserPromptSubmit also `gate.sh start` |
+  | SessionStart, Interrupt | `tmux-state.sh idle`; on SessionStart also `review.sh notice`, on Interrupt also `runs.sh stop codex` (the [run log](agent.md#looking-back-at-runs)) |
+  | UserPromptSubmit, PostToolUse | `tmux-state.sh working`; on UserPromptSubmit also `gate.sh start` and `runs.sh start codex` |
   | PermissionRequest | `tmux-state.sh waiting codex` (no approval watcher), `notify.sh Codex` |
-  | Stop | `answer.sh` (first), `bell.sh`, `tmux-state.sh done`, `gate.sh stop` (the [check gate](agent.md#the-check-gate), timeout 600 s: Codex's Stop hook keeps the turn going on `{"decision":"block"}`, with the reason as the next prompt) |
-  | SessionEnd | `tmux-state.sh off`, `review.sh` (the [lesson review](agent.md#lessons-from-a-session)) |
+  | Stop | `answer.sh` (first), `bell.sh`, `tmux-state.sh done`, `gate.sh stop` (the [check gate](agent.md#the-check-gate), timeout 600 s: Codex's Stop hook keeps the turn going on `{"decision":"block"}`, with the reason as the next prompt), `runs.sh stop codex` |
+  | SessionEnd | `tmux-state.sh off`, `runs.sh end codex`, `review.sh` (the [lesson review](agent.md#lessons-from-a-session)) |
   | PreCompact | `review.sh` |
 
 - **`config/codex/rules/agent.rules`** → `~/.codex/rules/agent.rules`, a **copy**, not a link: Codex's command

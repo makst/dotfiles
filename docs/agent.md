@@ -19,8 +19,9 @@ What it is
 - **Conversations stay**: each tool keeps its conversations as files of its own (Claude Code: one per session
   in `~/.claude/projects/`, a folder per directory, here for a year). An agent's stays in its worktree's
   folder (an agent started with the old `claude -w` moved to the main checkout's when Claude removed the
-  worktree itself on exit; both are found). `agent_resume` lists every tool's, and `agent_resume --search`
-  searches them by what was said.
+  worktree itself on exit; both are found). `agent_resume` lists every tool's, `agent_resume --search`
+  searches them by what was said, and `agent_resume --runs` lists every session with its model, time, checks
+  and commits ([Looking back at runs](#looking-back-at-runs)).
 
 ### One layer, any tool
 
@@ -473,6 +474,33 @@ It is `agent_resume`'s option, not a command of its own: the list, the preview a
 finds the text in its own transcripts and prints the rows in one shape, so adding a tool adds its search too
 ([Adding a tool](#adding-a-tool)).
 
+Looking back at runs
+---
+```sh
+agent_resume --runs          # this repo's sessions and its agents', every tool's, newest first
+agent_resume --runs --all    # every project's
+agent_resume --runs | head   # piped: the lines
+```
+
+Every agent session is logged as it goes, so you can see what ran where, with which model, for how long and
+how it ended, and go back to it. Each line shows when it was last active, the tool, the model, the time spent
+in turns (not the time the window stayed open), the number of turns, the check gate's last result (`✓` passed,
+`✗` failed, `·` not run), the commits made, the project (`repo/agent` for an agent's worktree) and the task: its
+first prompt, `[ask]` in front for a child of `agent_ask`. The preview and `Enter` are those of the other lists:
+the conversation, and resuming it with its tool where it ran.
+
+The hook `runs.sh` writes one record per session, in every tool: when a prompt comes in, when a turn ends and
+when the session ends. A session closed without its end (a killed pane) is still listed, as of its last turn.
+The records are JSON, one file per session in `~/.local/state/agent/runs/`, and never removed; they are also
+the data for comparing runs later, by model or tool.
+
+| | |
+|---|---|
+| Time in turns | from the prompt to the turn's end; a turn the check gate kept going counts on from where it stopped. An interrupted turn: Codex counts it (its Interrupt hook), Claude Code has no hook for it, so its time is left out |
+| Model | the one the transcript names last; a session that switched models shows the last |
+| Commits | made on the session's checkout since its first prompt |
+| Not logged | the lesson reviewer's own sessions; a session without a prompt |
+
 The inbox agent
 ---
 `agent_inbox` runs the tool (`git config --global agent.tool`, else Claude Code) in a tmux window named `inbox`,
@@ -507,7 +535,8 @@ Adding a tool
 2. Wire its hooks in a file in `config/<tool>/` that runs the scripts of `config/agent/hooks`, as
    `config/codex/hooks.json` does: `policy.sh` before a shell command, `tmux-state.sh` with
    `idle`, `working`, `waiting`, `done` and `off`, `gate.sh start` when a prompt comes in and `gate.sh stop`
-   on Stop (a tool whose Stop hook can't block the turn's end says so in its doc), and `answer.sh` on Stop
+   on Stop (a tool whose Stop hook can't block the turn's end says so in its doc), `runs.sh start`, `stop`
+   and `end <tool>` when a prompt comes in, on Stop and at the session's end, and `answer.sh` on Stop
    (first, for a tool that runs an event's hooks in order; Claude Code runs them in parallel).
    `_agent_<tool>_hooks` prints that file. A tool that has no hooks
    (a plain CLI, an open model's) can't use `answer.sh`. `_agent_<tool>_ask` must start `read` so the tool
@@ -522,8 +551,8 @@ Adding a tool
 4. Write `docs/<tool>.md` and add the tool to the table above, [README](../README.md) and
    [vim keys](vim-keys.md) if it has a full-screen interface.
 5. `checks/check_dotfiles`: it fails for a missing function or hooks file and a hooks file without the `rm`
-   guard or `answer.sh`, and warns for a missing mark, a missing `gate.sh` or an `@agent-pane` that doesn't name
-   the tool.
+   guard or `answer.sh`, and warns for a missing mark, a missing `gate.sh` or `runs.sh` or an `@agent-pane`
+   that doesn't name the tool.
 
 Keys
 ---
@@ -546,6 +575,7 @@ Commands
 | `agent_done [--force] [name]` | list the agents, or finish one ([Finishing an agent](#finishing-an-agent)) |
 | `agent_resume [name \| id]` | pick or resume an agent's conversation ([Going back to an agent](#going-back-to-an-agent)) |
 | `agent_resume --search [text]` | find a conversation by what was said in it ([Finding a conversation by what was said](#finding-a-conversation-by-what-was-said)) |
+| `agent_resume --runs [--all]` | the run log: each session with its model, time, checks and commits ([Looking back at runs](#looking-back-at-runs)) |
 | `agent_lessons` | the lessons proposed at the end of earlier sessions, in nvim's `:Lessons`, to add, reword or drop ([Lessons from a session](#lessons-from-a-session)) |
 | `agent_lessons backfill [n]` | reviews the project's n (default 10) newest sessions that were never reviewed, then shows their lessons ([Lessons from a session](#lessons-from-a-session)) |
 | `agent_policy [check]` | writes each tool's settings from `config/agent/policy.json`; `check` lists the files that differ ([Policy](#policy)) |
@@ -575,6 +605,7 @@ Config
   | `answer.sh` | on Stop: for a child started by `agent_ask` (it has `AGENT_ASK_DIR`), writes the turn's last message, the hook's `last_assistant_message`, to the child's state directory for `agent_ask` to print (each file written whole and moved into place); does nothing in any other session or for a state directory that is a symlink or outside `~/.local/state/agent-ask`. `bell.sh` and `tmux-state.sh` are quiet at Stop for such a child, so a child that has only answered doesn't ring the bell or turn green: nobody is waiting for it but the agent that asked |
   | `gate.sh start\|stop` | the [check gate](#the-check-gate): `start` when a prompt comes in notes the tree's fingerprint; `stop` at Stop runs `agent.check` if the turn changed the tree and that state isn't checked yet, and blocks the turn's end on a failure (`{"decision":"block"}`, at most 3 times in a row). State per session in `~/.local/state/agent-gate/<session>` |
   | `review.sh` | at SessionEnd and PreCompact: the [lesson review](#lessons-from-a-session), detached; `review.sh notice` at SessionStart says how many lessons wait; `json`, `take`, `drop`, `undo` serve nvim's `:Lessons` (`config/nvim/lua/user/lessons/`), `list` serves `agent_lessons \| cat`, `backfill` serves `agent_lessons backfill`. State in `~/.local/state/agent/lessons`: `pending/` (waiting), `done.jsonl` (every take, drop and undo, kept), `reviewed/<session>` (lines reviewed), `log` |
+  | `runs.sh start\|stop\|end [tool]` | the [run log](#looking-back-at-runs): `start` when a prompt comes in (the first one also notes the task, directory and HEAD), `stop` at Stop (and Codex's Interrupt) adds the turn's time, the model and the commits, `end` at SessionEnd marks it ended. One JSON record per session in `~/.local/state/agent/runs/<session>.json`, rewritten whole, never removed; `agent_resume --runs` reads them with `agent-gate/<session>/checked` |
   | `tmux-state.sh <state>` | records the agent's state (working, waiting, done) in its tmux pane for the marks in [Noticing an agent that waits](#noticing-an-agent-that-waits); for Claude Code it also watches the screen to see whether you approved a permission prompt (other tools stay waiting until their next hook) |
 - **`config/agent/skills/`**: the skills every tool gets, one folder with a `SKILL.md` each. `link_agent_skills
   <dir>` links them into a tool's skills directory (`setup_claude` and the `claude` wrapper do it for

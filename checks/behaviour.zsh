@@ -1099,6 +1099,39 @@ run_agent_gate() {
   [[ -z $got ]] || print "gate.sh: ran for an agent_ask child"
 }
 
+# config/agent/hooks/runs.sh in a throwaway repo, and agent_resume --runs reading what it wrote: two turns with
+# a commit between give one record with the first prompt as the task, 2 turns, 1 commit, the transcript's model
+# and ended after SessionEnd; a SessionEnd without a prompt and the lesson reviewer leave no record; an agent_ask
+# child is kind ask; agent_resume --runs lists the repo's run with the gate's result and the model
+run_agent_runs() {
+  local t=$tmp/runs hook=$PWD/config/agent/hooks/runs.sh got
+  mkdir -p $t && git init -q $t/r &&
+    git -C $t/r -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m init || return
+  print -r -- '{"type":"assistant","message":{"model":"claude-test-1","content":[]}}' > $t/tr.jsonl
+  runs() {
+    jq -nc --arg s $2 --arg p "$3" --arg c $t/r --arg tr $t/tr.jsonl \
+      '{session_id: $s, prompt: $p, cwd: $c, transcript_path: $tr}' |
+      XDG_STATE_HOME=$t/state PATH=$minimal_path $hook $1 2>&1
+  }
+  runs start s1 'fix   the
+thing'; runs stop s1
+  git -C $t/r -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m two
+  runs start s1 'and more'; runs stop s1; runs end s1
+  got=$(jq -c '[.task, .turns, .commits, .model, .ended, .kind]' $t/state/agent/runs/s1.json 2>&1)
+  [[ $got == '["fix the thing",2,1,"claude-test-1",true,"agent"]' ]] ||
+    print "runs.sh: two turns and a commit gave $got"
+  runs end s2
+  [[ ! -e $t/state/agent/runs/s2.json ]] || print "runs.sh: a SessionEnd without a prompt left a record"
+  AGENT_REVIEW=1 runs start s3 x
+  [[ ! -e $t/state/agent/runs/s3.json ]] || print "runs.sh: logged the lesson reviewer"
+  AGENT_ASK_DIR=$t/x runs start s4 x
+  [[ $(jq -r .kind $t/state/agent/runs/s4.json 2> /dev/null) == ask ]] || print "runs.sh: an agent_ask child isn't kind ask"
+  mkdir -p $t/state/agent-gate/s1 && print -r -- 'abc pass' > $t/state/agent-gate/s1/checked
+  got=$(cd $t/r && XDG_STATE_HOME=$t/state T=$t real_script_dir=$repo zsh -fc 'source $1; agent_resume --runs' _ \
+    $tmp/agent-helpers.zsh 2>&1 | grep 'fix the thing')
+  [[ $got == *claude*test-1*✓*+1*'fix the thing' ]] || print "agent_resume --runs: the run reads '$got'"
+}
+
 # config/agent/hooks/review.sh with a stand-in claude that always proposes one lesson: a session of 2 prompts
 # isn't reviewed; one of 6 is, once, its lesson waits and SessionStart's notice counts it; the same session
 # again reviews nothing new; take adds the text to its target and refuses a target in a missing directory; drop
@@ -1195,6 +1228,7 @@ check_agent_ask() { early_result agent_ask "ask, follow-up, refusals, exits, lim
 check_agent_answer_hook() { early_result agent_answer "2 turns, 2 refusals"; }
 check_agent_gate_hook() { early_result agent_gate "7 cases"; }
 check_agent_review_hook() { early_result agent_review_hook "11 cases"; }
+check_agent_runs_hook() { early_result agent_runs_hook "6 cases"; }
 
 agent_helpers
 early agent_done run_agent_done
@@ -1210,6 +1244,7 @@ early agent_ask run_agent_ask
 early agent_answer run_agent_answer
 early agent_gate run_agent_gate
 early agent_review_hook run_agent_review
+early agent_runs_hook run_agent_runs
 
 group "Behaviour: the scripts that run on their own do what they should"
 check "zsh starts without errors" check_zsh_start
@@ -1236,3 +1271,4 @@ check "agent_ask hands a task to another tool and brings the answer back" check_
 check "answer.sh writes a child's answers only into agent_ask's state" check_agent_answer_hook
 check "gate.sh blocks a turn's end while its change fails the checks, 3 times at most" check_agent_gate_hook
 check "review.sh proposes lessons once per session and takes or drops them on request" check_agent_review_hook
+check "runs.sh logs each session once, with its turns, commits and model, and agent_resume --runs lists it" check_agent_runs_hook

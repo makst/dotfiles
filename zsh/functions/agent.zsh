@@ -250,15 +250,19 @@ function _agent_preview_cmd() {
   print -r -- "case {1} in $preview esac"
 }
 
-# agent_resume [name | session id | --search [text]]: go back to an agent's conversation, also after agent_done
-# removed its worktree. Without an argument, an fzf list of the repo's agent conversations, newest first, with
-# the end of each in the preview; keys as in the cmd+shift+j agents popup (j/k, g/G, ctrl+d/u, / filters, jj,
-# q quits). With a name, that agent's newest conversation; with a session id, that one. It resumes it with the
-# tool that had it (_agent_<t>_resume) in the agent's worktree, re-created first if agent_done removed it
-# (_agent_worktree), in a new window like `agent`. Piped, it prints the list instead.
+# agent_resume [name | session id | --search [text] | --runs [--all]]: go back to an agent's conversation,
+# also after agent_done removed its worktree. Without an argument, an fzf list of the repo's agent
+# conversations, newest first, with the end of each in the preview; keys as in the cmd+shift+j agents popup
+# (j/k, g/G, ctrl+d/u, / filters, jj, q quits). With a name, that agent's newest conversation; with a session
+# id, that one. It resumes it with the tool that had it (_agent_<t>_resume) in the agent's worktree,
+# re-created first if agent_done removed it (_agent_worktree), in a new window like `agent`. Piped, it
+# prints the list instead.
 # --search [text] finds a conversation by what was said in it instead (_agent_resume_search).
+# --runs [--all] lists the run log instead: each session with its model, time, checks and commits
+# (_agent_resume_runs).
 function agent_resume() {
   [[ $1 == --search ]] && { _agent_resume_search "${(@)argv[2,-1]}"; return }
+  [[ $1 == --runs ]] && { _agent_resume_runs "${(@)argv[2,-1]}"; return }
   local main
   main=$(_agent_main) || return
   local -a rows=(${(f)"$(_agent_sessions $main)"})
@@ -351,16 +355,61 @@ function _agent_resume_search() {
     --header 'type to search · jj then j/k move · Enter resumes · Esc clears, then quits' \
     --preview "$(_agent_preview_cmd)" --preview-window "$picker_preview,wrap,follow") || return 0
   local -a cols=("${(@ps:\t:)row}")
-  local cwd=$cols[3]
+  _agent_resume_at $cols[1] $cols[3] $cols[4]
+}
+
+# _agent_resume_at <transcript> <cwd> <tool>: resumes that conversation with its tool, in a new window in the
+# directory it ran in; an agent's worktree that agent_done removed is made again first. For a list of
+# conversations of any project (agent_resume --search and --runs).
+function _agent_resume_at() {
+  local transcript=$1 cwd=$2 tool=$3
   if [[ ! -d $cwd ]]; then
-    # an agent's worktree that agent_done removed
     [[ $cwd == */$_agent_worktrees/* ]] &&
       _agent_worktree ${cwd%%/$_agent_worktrees/*} ${${cwd#*/$_agent_worktrees/}%%/*}
     [[ -d $cwd ]] || { print -u2 "$cwd isn't there any more"; return 1 }
   fi
   local -a reply
-  _agent_${cols[4]}_resume $cols[1]
+  _agent_${tool}_resume $transcript
   _agent_window ${cwd:t} $cwd $reply
+}
+
+# _agent_resume_runs [--all]: agent_resume --runs, the run log (runs.sh in config/agent/hooks, docs/agent.md,
+# "Looking back at runs"): the sessions of this repo and its agents' worktrees, every tool's, newest first
+# (--all: of every project), one line each: when it was last active, the tool, the model, the time spent in
+# turns, the turns, the check gate's last result (✓ passed, ✗ failed, · not run), the commits made, the
+# project (repo/agent for an agent's worktree) and the task. A picker with the conversation in the preview;
+# Enter resumes it (_agent_resume_at). Piped, it prints the lines. Reads runs.sh's records and gate.sh's
+# state; changes nothing.
+function _agent_resume_runs() {
+  setopt local_options bare_glob_qual
+  local state=${XDG_STATE_HOME:-$HOME/.local/state} repo= row g
+  [[ $1 == --all ]] || { repo=$(_agent_main) || return }
+  local -a files=($state/agent/runs/*.json(N))
+  (( $#files )) || { print -u2 "no runs logged yet (runs.sh logs each agent session from its first prompt)"; return 1 }
+  # the gate's last result per session: the second word of agent-gate/<session>/checked
+  local gates=$(for g in $state/agent-gate/*/checked(N); do print -r -- "${g:h:t} ${"$(<$g)"##* }"; done |
+    jq -Rn '[inputs | split(" ") | {(.[0]): .[1]}] | add // {}')
+  local rows=$(jq -rs --arg repo "$repo" --arg wt "/$_agent_worktrees/" --argjson gates $gates '
+    def pad($n): tostring | if length >= $n then .[0:$n] else . + " " * ($n - length) end;
+    def took: if . >= 3600 then "\(. / 3600 | floor)h\(. % 3600 / 60 | floor)m"
+      elif . >= 60 then "\(. / 60 | floor)m" else "\(.)s" end;
+    map(select(.transcript != "" and ($repo == "" or .repo == $repo))) | sort_by(-.updated) | .[]
+    | (.repo | if . == "" then null else split("/")[-1] end) as $proj
+    | ((.cwd | index($wt)) as $i | if $i then .cwd[$i + ($wt | length):] | split("/")[0] else null end) as $agent
+    | [.transcript,
+       "\(.updated | strflocaltime("%Y-%m-%d %H:%M")) \(.tool | pad(6)) \(.model | ltrimstr("claude-") | pad(12)) \(.active | took | pad(6)) \(.turns | pad(3)) \({pass: "✓", fail: "✗"}[$gates[.session] // ""] // "·") \(if .commits > 0 then "+\(.commits)" else "" end | pad(4)) \([$proj // (.cwd | split("/")[-1]), $agent] | map(select(.)) | join("/") | pad(20)) \(if .kind == "ask" then "[ask] " else "" end)\(.task)",
+       .cwd, .tool] | @tsv' $files)
+  [[ -n $rows ]] || { print -u2 "no runs logged for $repo yet (agent_resume --runs --all lists every project's)"; return 1 }
+  if [[ ! -t 1 ]]; then
+    print -r -- $rows | cut -f2
+    return
+  fi
+  source $_fzf_picker
+  row=$(print -r -- $rows | picker runs \
+    --header 'when · tool · model · time in turns · turns · checks · commits · project · task — Enter resumes · / filters · q quits' \
+    --preview "$(_agent_preview_cmd)" --preview-window "$picker_preview,wrap,follow") || return 0
+  local -a cols=("${(@ps:\t:)row}")
+  _agent_resume_at $cols[1] $cols[3] $cols[4]
 }
 
 # agent_lessons: the lessons the lesson review proposed at the end of earlier sessions (review.sh in

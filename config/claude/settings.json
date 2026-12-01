@@ -129,6 +129,10 @@
             "type": "command",
             "command": "~/.claude/hooks/gate.sh stop",
             "timeout": 600
+          },
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/runs.sh stop"
           }
         ]
       }
@@ -143,6 +147,10 @@
           {
             "type": "command",
             "command": "~/.claude/hooks/gate.sh start"
+          },
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/runs.sh start"
           }
         ]
       }
@@ -153,6 +161,10 @@
           {
             "type": "command",
             "command": "~/.claude/hooks/tmux-state.sh off"
+          },
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/runs.sh end"
           },
           {
             "type": "command",

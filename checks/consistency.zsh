@@ -277,6 +277,23 @@ check_agent_gate() {
   note=$(count $n tool)
 }
 
+# the run log in every tool's hooks: the file _agent_<t>_hooks names runs runs.sh start at UserPromptSubmit,
+# runs.sh stop at Stop and runs.sh end at SessionEnd (docs/agent.md, "Looking back at runs"). This one warns:
+# without it that tool's sessions are missing from agent_resume --runs
+check_agent_runs() {
+  local tool file pair
+  local -i n=0
+  while read -r tool file; do
+    n+=1
+    for pair in UserPromptSubmit:start Stop:stop SessionEnd:end; do
+      jq -e --arg e ${pair%%:*} --arg m ${pair#*:} \
+        '.hooks[$e][]?.hooks[]? | select(.command | test("runs\\.sh " + $m + "\\b"))' $file > /dev/null 2>&1 ||
+        print -r -- "$file: the hooks of $tool never run runs.sh ${pair#*:} at ${pair%%:*}, so agent_resume --runs misses its sessions"
+    done
+  done < <(agent_hook_files)
+  note=$(count $n tool)
+}
+
 # the lesson review in every tool's hooks: the file _agent_<t>_hooks names runs review.sh at SessionEnd and
 # PreCompact, and review.sh notice at SessionStart (docs/agent.md, "Lessons from a session"). This one warns:
 # without it that tool's sessions end without a review, as they did before
@@ -556,6 +573,7 @@ check "every agent tool's settings are what config/agent/policy.json gives" chec
 check "every agent tool's hooks hand back agent_ask's answer" check_agent_answer
 check -w "every agent tool's hooks run the check gate" check_agent_gate
 check -w "every agent tool's hooks run the lesson review" check_agent_review
+check -w "every agent tool's hooks log their runs" check_agent_runs
 check "agent_ask is outside the sandbox, and agent_ask_edit asks first" check_agent_ask_rules
 check -w "every agent tool's hooks set every mark, and tmux knows its pane" check_agent_states
 check -w "Codex knows every item of its status line" check_codex_status_line
