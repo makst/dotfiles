@@ -6,7 +6,9 @@
 # codex [args…]: Codex CLI as this setup runs it. Its settings come from config/codex/config.toml, which
 # Codex reads as /etc/codex/config.toml (setup_codex_system), not from -c: Codex started with -c runs without
 # its shared background server. Until that link is there (check_mac reports it), the same file is passed with
-# -c, one for each of _codex_settings' lines, so the sandbox and the rest hold on every Mac. In a git
+# -c, one for each of _codex_settings' lines, so the sandbox and the rest hold on every Mac; only the permission
+# profiles' quoted path and host keys can't go through -c (Codex 0.172 splits a -c key at every dot), so until
+# the link is there Codex runs without the policy's denied paths and with no network. In a git
 # worktree (every agent's), commits write to the main checkout's .git, outside the workspace, so that
 # directory is added with --add-dir. Before it starts, link_agent_skills links any skill added to
 # config/agent/skills since the last start into ~/.agents/skills, where Codex reads user skills.
@@ -63,11 +65,13 @@ function _agent_codex_review() {
 }
 
 # _agent_codex_ask read|edit [model]: Codex for agent_ask (zsh/bin/agent_ask), with the word {prompt} where the
-# prompt goes. read: its read-only sandbox, so it can't change files; it can still ask you, in its window, for a
-# command that needs more. edit: as set up (workspace-write), in the worktree agent_ask made.
+# prompt goes. read: the permission profile agent-read (config/codex/config.toml, written by agent_policy), so it
+# can't change files; it can still ask you, in its window, for a command that needs more. Not -s read-only: any
+# --sandbox makes Codex drop the profiles, and with them the policy's file and network rules. edit: as set up
+# (the profile agent), in the worktree agent_ask made.
 function _agent_codex_ask() {
   reply=(codex)
-  [[ $1 == read ]] && reply+=(-s read-only)
+  [[ $1 == read ]] && reply+=(-c default_permissions='"agent-read"')
   [[ -n $2 ]] && reply+=(--model $2)
   reply+=('{prompt}')
 }

@@ -200,8 +200,8 @@ about them.
 
 `checks/lib.zsh` builds what the groups share; the groups then run at the same time. A zsh error inside a
 check stops the rest of its group: that fails as "stopped in" the check, with the error, and the checks after
-it in the group don't run. The recursive `rm`
-cases are in `checks/rm-hook.cases`, one per line: `block` or `allow`, then the command.
+it in the group don't run. The policy hook's cases, recursive `rm` and the [policy](agent.md#policy)'s denied
+commands, are in `checks/policy-hook.cases`, one per line: `block` or `allow`, then the command.
 
 ### Testing the checks
 ```sh

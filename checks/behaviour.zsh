@@ -34,22 +34,23 @@ check_zsh_exports() {
   return 0
 }
 
-# no-recursive-rm: every case in checks/rm-hook.cases, run in parallel through the hook as Claude Code calls it
-check_rm_hook() {
+# policy.sh: every case in checks/policy-hook.cases, run in parallel through the hook as Claude Code calls it,
+# with the real config/agent/policy.json
+check_policy_hook() {
   local line i
   local -a want commands
   while IFS= read -r line; do
     [[ $line == (\#*|) ]] && continue
     want+=${line%% *}
     commands+=${${line#* }//\\n/$'\n'}
-  done < checks/rm-hook.cases
+  done < checks/policy-hook.cases
   # each case's input as Claude Code sends it, all made by one jq
   i=0
   jq -nc '$ARGS.positional[] | {tool_input: {command: .}}' --args -- $commands | while IFS= read -r line; do
     print -r -- $line > $tmp/rm.in.$(( ++i ))
   done
   for i in {1..$#commands}; do
-    PATH=$minimal_path config/agent/hooks/no-recursive-rm.sh < $tmp/rm.in.$i > $tmp/rm.$i 2>&1 &
+    PATH=$minimal_path config/agent/hooks/policy.sh < $tmp/rm.in.$i > $tmp/rm.$i 2>&1 &
   done
   wait
   local got out decision=
@@ -73,6 +74,15 @@ check_rm_hook() {
     jq -e '.hookSpecificOutput | .hookEventName == "PreToolUse" and .permissionDecision == "deny" and
       (.permissionDecisionReason | length > 0)' <<< $decision > /dev/null ||
     print -r -- "the hook's decision isn't what Claude Code expects: $decision"
+  # a broken policy refuses everything; with no policy file only the deletes are refused
+  local recursive=-r
+  print -r -- '{"commands": {' > $tmp/policy.broken.json
+  [[ -n $(AGENT_POLICY=$tmp/policy.broken.json PATH=$minimal_path config/agent/hooks/policy.sh --test ls) ]] ||
+    print -r -- "a broken policy file lets commands through"
+  [[ -z $(AGENT_POLICY=$tmp/no-such-policy.json PATH=$minimal_path config/agent/hooks/policy.sh --test 'git push -f') ]] ||
+    print -r -- "with no policy file the hook still refuses a policy command"
+  [[ -n $(AGENT_POLICY=$tmp/no-such-policy.json PATH=$minimal_path config/agent/hooks/policy.sh --test "rm $recursive x") ]] ||
+    print -r -- "with no policy file the hook lets a recursive rm through"
   note="blocks $blocked, allows $(( $#commands - blocked ))"
 }
 
@@ -1204,7 +1214,7 @@ early agent_review_hook run_agent_review
 group "Behaviour: the scripts that run on their own do what they should"
 check "zsh starts without errors" check_zsh_start
 check "zsh's functions find the repo in Claude Code's shell" check_zsh_exports
-check "no-recursive-rm blocks every recursive rm and nothing else" check_rm_hook
+check "the policy hook blocks every recursive rm and denied command, and nothing else" check_policy_hook
 check "the format hook formats only where the project asks for it" check_format_hook
 check "the bell hook keeps quiet outside tmux" check_bell_hook
 check "the notify hook notifies a permission or a question, never a finished turn" check_notify_hook

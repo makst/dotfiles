@@ -19,12 +19,12 @@ What it is
 
 ### What Claude Code can do
 
-Claude's `Read` tool can't open `~/.aws/credentials` or the two caches, and `aws` commands that change things
-are denied, on every Mac (`config/claude/settings.json`):
+Claude Code and Codex can't read `~/.aws/credentials` or the two caches, and `aws` commands that change things
+are refused, on every Mac, by the agent layer's [policy](agent.md#policy) (`config/agent/policy.json`):
 
 | Denied | Why |
 |---|---|
-| `aws … create-* / delete-* / put-* / update-* / modify-* / terminate-* / run-* / start-* / stop-* / …` | changes resources (the full list is in `settings.json`) |
+| `aws … create-* / delete-* / put-* / update-* / modify-* / terminate-* / run-* / start-* / stop-* / …` | changes resources (the full list is in `policy.json`) |
 | `aws … attach-* / detach-* / authorize-* / revoke-* / add-* / remove-* / set-* / tag-*` | changes access and settings |
 | `aws … invoke / publish / deploy / send-*` | runs code or sends something |
 | `aws s3 rm / rb / mb / mv / cp / sync` | changes buckets |
@@ -98,18 +98,18 @@ Config
 |---|---|---|
 | `awscli` formula | `Brewfile` | `aws` and its zsh completion |
 | Profiles | `~/.aws/config`, outside the repo | one `sso-session` and `profile` block per account, from `aws configure sso` |
-| Claude Code | `config/claude/settings.json` | `deny` rules for the credentials, the caches and commands that change things ([What Claude Code can do](#what-claude-code-can-do)) |
+| Claude Code and Codex | `config/agent/policy.json` | the [policy](agent.md#policy): the credentials, the caches and commands that change things ([What Claude Code can do](#what-claude-code-can-do)) |
 
 To look out for
 ---
 - Keep account names out of the repo: put a private project's name in `~/.config/dotfiles/forbidden`, and
   `check_dotfiles` fails if it turns up in a file or an unpushed commit.
-- The deny rules match words anywhere after `aws`, so a read whose arguments contain ` delete-` is denied
+- The policy's deny rules match words anywhere after `aws`, so a read whose arguments contain ` delete-` is denied
   too; run that one yourself with `!`.
 - `aws` runs outside Claude Code's sandbox (`excludedCommands` in `settings.json`), because the sandbox
-  takes the `Read` deny rules on the caches as its own and would stop `aws` from using your login. The deny
-  rules on commands still apply there. `cdk` isn't excluded, so a `cdk diff` or `cdk synth` that looks
-  something up in the account fails inside the sandbox; run it yourself with `!`.
+  takes the `Read` deny rules on the caches as its own and would stop `aws` from using your login. The policy
+  hook still refuses the commands that change things there. `cdk` isn't excluded, so a `cdk diff` or `cdk
+  synth` that looks something up in the account fails inside the sandbox; run it yourself with `!`.
 - The user and permission set sit in the organization's management account. That's fine for one personal
   account; with more, put workloads in member accounts and keep the management account for Identity Center
   and billing.

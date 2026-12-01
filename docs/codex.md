@@ -12,11 +12,13 @@ What it is
   `agent_resume` run and read Codex without the layer knowing more about it. `git config agent.tool codex`
   makes it the default ([agent](agent.md#using-another-tool)).
 - **Shared with Claude Code**, from `config/agent`: the hook scripts (state marks, bell, notifications and the
-  guard against `rm -r`), the skills and the global instructions (`AGENTS.md`). Only the wiring is Codex's:
-  `config/codex/hooks.json` names which script runs on which event ([Config](#config)).
-- **A sandbox and approvals on request**: Codex runs commands in a sandbox that can write the project
-  (`workspace-write`) and asks before one that needs more. `config/codex/config.toml` sets both
-  ([Config](#config)).
+  policy hook, which refuses `rm -r` and the commands the [policy](agent.md#policy) denies), the skills and the
+  global instructions (`AGENTS.md`). Only the wiring is Codex's: `config/codex/hooks.json` names which script
+  runs on which event ([Config](#config)).
+- **The agent layer's policy, in a permission profile, and approvals on request**: Codex runs commands in the
+  sandbox of the profile `agent`, which can write the project, `~/.cache` and `~/.local/state`, can't read SSH
+  keys or AWS credentials, and reaches only the hosts the [policy](agent.md#policy) lists; it asks before a
+  command that needs more. `agent_policy` writes the profile into `config/codex/config.toml` ([Config](#config)).
 - **A native binary**, installed as a Homebrew cask, so tmux sees `codex` as the pane's command, which is how
   `@agent-pane` knows a pane before its first hook has fired.
 
@@ -61,7 +63,7 @@ Commands
 ---
 | Command | Does |
 |---|---|
-| `codex [args]` | Codex with this setup's settings (`workspace-write` sandbox, approvals on request, the prompt in vim mode, the [status line](#status-line), from [Config](#config)), and in a git worktree the main checkout's `.git` writable (commits go there); passes the settings with `-c` while `/etc/codex/config.toml` isn't linked |
+| `codex [args]` | Codex with this setup's settings (the policy's permission profile, approvals on request, the prompt in vim mode, the [status line](#status-line), from [Config](#config)), and in a git worktree the main checkout's `.git` writable (commits go there); passes the settings with `-c` while `/etc/codex/config.toml` isn't linked |
 | `agent --tool codex <name> [prompt]` | Codex in a worktree and window of its own ([agent](agent.md#starting-an-agent)) |
 | `agent_review --tool codex <name>` | `codex review --base <default branch>` in a pane beside the agent: prints the review and exits, edits nothing |
 | `agent_resume` | lists Codex's conversations with Claude Code's; resumes with `codex resume <id>`; `--search` finds them by what was said (`_agent_codex_search` reads the rollouts) |
@@ -69,7 +71,7 @@ Commands
 | `setup_codex_system` | links `/etc/codex/config.toml` to `config/codex/config.toml`, with `sudo` |
 | `/hooks` | in Codex: list the hooks and trust them |
 | `/vim` | in Codex: turn the prompt's vim mode on or off |
-| `agent_ask --tool codex <prompt>` | from Claude Code or your shell: Codex answers in a tmux window, read-only for the project's files (`-s read-only`) ([agent](agent.md#asking-another-agent)) |
+| `agent_ask --tool codex <prompt>` | from Claude Code or your shell: Codex answers in a tmux window, read-only for the project's files (the profile `agent-read`) ([agent](agent.md#asking-another-agent)) |
 | `$handoff`, `$ask` | in Codex: the shared skills, which Claude Code calls `/handoff` and `/ask` ([claude](claude.md#skills)); `$ask` runs `agent_ask` |
 
 Config
@@ -81,7 +83,7 @@ Config
 
   | Codex event | Script |
   |---|---|
-  | PreToolUse on Bash | `no-recursive-rm.sh` |
+  | PreToolUse on Bash | `policy.sh` (the [policy](agent.md#policy)'s denied commands and recursive deletes) |
   | SessionStart, Interrupt | `tmux-state.sh idle`; on SessionStart also `review.sh notice` |
   | UserPromptSubmit, PostToolUse | `tmux-state.sh working`; on UserPromptSubmit also `gate.sh start` |
   | PermissionRequest | `tmux-state.sh waiting codex` (no approval watcher), `notify.sh Codex` |
@@ -90,22 +92,26 @@ Config
   | PreCompact | `review.sh` |
 
 - **`config/codex/rules/agent.rules`** → `~/.codex/rules/agent.rules`, a **copy**, not a link: Codex's command
-  rules for the agent layer. Codex skips a rules file that is a symlink (Codex 0.170.0: with the link, `agent_ask`
-  asked for approval; with a copy it didn't). `setup_codex` and the `codex` wrapper copy it when it is missing or
-  differs (`_codex_rules`), so an edit in the repo reaches the next start of Codex, which reads rules when it
-  starts. Codex reads every `*.rules` file there and keeps the approvals you save in `default.rules`; the
-  strictest matching rule wins. `agent_ask` is allowed without a prompt, and `agent_ask_edit` prompts. They
-  start another tool in a tmux window, which has to reach the tmux server from outside Codex's sandbox, so
-  without a rule every ask would stop for approval. An allowed rule only skips the approval: to run outside
-  its sandbox Codex must also call `agent_ask` with the escalation option (sandbox_permissions
-  "require_escalated") and a justification (the `ask` skill says so); without it `agent_ask` fails with
-  "can't reach the tmux server".
+  rules for the agent layer, written by `agent_policy` from the [policy](agent.md#policy)'s `commands.allow` and
+  `commands.ask`; edit the policy, not this file. Codex skips a rules file that is a symlink (Codex 0.170.0:
+  with the link, `agent_ask` asked for approval; with a copy it didn't). `setup_codex` and the `codex` wrapper
+  copy it when it is missing or differs (`_codex_rules`), so an edit in the repo reaches the next start of
+  Codex, which reads rules when it starts. Codex reads every `*.rules` file there and keeps the approvals you
+  save in `default.rules`; the strictest matching rule wins. `agent_ask` is allowed without a prompt, and
+  `agent_ask_edit` prompts. They start another tool in a tmux window, which has to reach the tmux server from
+  outside Codex's sandbox, so without a rule every ask would stop for approval. An allowed rule only skips the
+  approval: to run outside its sandbox Codex must also call `agent_ask` with the escalation option
+  (sandbox_permissions "require_escalated") and a justification (the `ask` skill says so); without it
+  `agent_ask` fails with "can't reach the tmux server".
 - **`config/agent/hooks/`** → `~/.codex/hooks`, and **`config/agent/AGENTS.md`** → `~/.codex/AGENTS.md`: the
   scripts the table runs, and the instructions every tool shares.
 - **`config/agent/skills/<name>/`** → `~/.agents/skills/<name>/`, where Codex reads user skills; the `codex`
   wrapper links a new one when it starts. `~/.agents/skills` itself stays a real directory.
 - **`config/codex/config.toml`** → `/etc/codex/config.toml`, linked by `setup_codex_system`: the settings.
-  `sandbox_mode = "workspace-write"` and `approval_policy = "on-request"`; under `[tui]`, `vim_mode_default =
+  `approval_policy = "on-request"`; between the `agent_policy` lines, written from the [policy](agent.md#policy),
+  `default_permissions = "agent"`, the network proxy, and the profiles `agent` (extends `:workspace`) and
+  `agent-read` (extends `:read-only`, for `agent_ask`'s child) with the policy's denied paths, writable folders
+  and hosts; under `[tui]`, `vim_mode_default =
   true` and `status_line` ([Status line](#status-line)). Codex reads `/etc/codex/config.toml` first and
   `~/.codex/config.toml` on top of it, so a setting in your own file (one `/statusline` saves, say) wins;
   `/debug-config` in Codex lists the layers.
@@ -118,7 +124,7 @@ To look out for
 ---
 - **Asking Codex works (read-only, tried live)**: it needs `/hooks` to have trusted the changed
   `config/codex/hooks.json` first (the Stop hook `answer.sh` returns the answer). `agent_ask` starts it with
-  `-s read-only`, and a command that needs more asks you in its window `ask-<id>`.
+  `-c default_permissions="agent-read"`, and a command that needs more asks you in its window `ask-<id>`.
 - **A Codex child of `agent_ask_edit` isn't verified live**: in its worktree the `codex` wrapper adds the main
   checkout's `.git` with `--add-dir`, so commits should work; nobody has tried it end to end.
 - **Codex asking Claude Code works too (read-only, tried live)**, with the escalated call above.
@@ -128,6 +134,12 @@ To look out for
   each Codex in tmux starts its own server. The `/etc/codex/config.toml` link still holds the settings.
 - **`~/.codex/rules/default.rules` is Codex's own**: approvals you save go there; `agent.rules` is the repo's and
   is copied beside it, so `~/.codex/rules` stays a real directory.
+- **Commands reach the network now, only the policy's hosts**: before the profile, Codex's sandbox had no
+  network at all; now GitHub, Homebrew, npm and PyPI work and any other host is refused by Codex's proxy. A
+  host the policy doesn't list still needs Codex to ask and rerun the command outside the sandbox.
+- **Without the `/etc/codex/config.toml` link** the `codex` wrapper passes the settings with `-c`, which can't
+  carry the profiles' paths and hosts (Codex splits a `-c` key at every dot, quoted or not): Codex then runs
+  without the denied paths and with no network. `setup_codex_system` makes the link; `check_mac` reports it.
 - **No prompt watcher**: Claude Code's hook watches its screen to see whether you approved a permission, Codex's
   doesn't, so the mark stays *waiting* until the tool finishes or your next prompt.
 - **No format hook**: `format.sh` reads Claude Code's Edit and Write events, so Codex's edits aren't formatted.
@@ -175,6 +187,11 @@ Decisions
   job"); only the wiring differs.
 - **`agent_review` runs `codex review`, which doesn't edit**: it prints the review and exits, so the reviewer
   needs no tool taken away, as Claude Code's does.
+- **Permission profiles, not `sandbox_mode`**: only a profile can deny reading a path and hold commands to a
+  list of hosts, which the policy needs. `sandbox_mode` is gone from the config, and `agent_ask` doesn't pass `-s`:
+  with either, Codex uses the old sandbox and ignores the profiles. Profiles are beta in Codex 0.172; the checks
+  confirm the generated files match the policy, not that Codex still reads them that way (tried live with
+  `codex sandbox -P agent`: keys unreadable, `agent-ask` read-only, only the listed hosts).
 - **Command rules in a file of their own, `rules/agent.rules`**: Codex writes the approvals you save into
   `rules/default.rules`, so the repo's rules go beside it and a saved approval never ends up in the repo.
 - **The rules file is copied, not linked** (the "Exceptions say why" entry for a file Codex reads): Codex skips

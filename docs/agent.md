@@ -153,6 +153,33 @@ what they proposed. Run it again for the next n; a reviewed session is never rev
 shell: inside Claude Code's sandbox the reviewer can't start. Codex's sessions aren't backfilled: its
 transcripts aren't kept per project.
 
+### Policy
+
+What an agent may do is written once, in `config/agent/policy.json`, and holds the same in every tool: Claude
+Code and Codex both refuse a force push, a command that changes AWS or Google Cloud, a read of your SSH keys or
+AWS credentials, and network access beyond the hosts listed there. Each rule says why, and an agent that hits
+one is told that reason, so it can ask you instead.
+
+| Part of the policy | What it says | How each tool keeps it |
+|---|---|---|
+| `commands.deny` | commands that are refused: force push, AWS and Google Cloud commands that change something, `cdk deploy` / `destroy` / … | the hook `policy.sh`, the same in both tools: it finds the command anywhere in a command line (after `;` or `\|`, behind `sudo` or `env`, inside `$(…)` or `sh -c`), as it finds `rm -r` |
+| `commands.ask` / `allow` | asks first (`agent_ask_edit`) / runs without asking (read-only `git` and `gh`, `agent_ask`) | Claude Code's `permissions`; Codex's command rules (`rules/agent.rules`) |
+| `files` | paths that can't be read (`~/.ssh/id_*`, AWS credentials and caches), and the folders outside the project that can be written (`~/.cache`, `~/.local/state`, not `agent-ask`) | Claude Code's sandbox and `Read` denies; Codex's permission profile |
+| `network` | the hosts commands may reach: GitHub, Homebrew, npm, PyPI | Claude Code's sandbox; Codex's permission profile and its network proxy |
+| `unsandboxed` | commands Claude Code runs outside its sandbox (`gh`, `brew`, `tmux`, cloud CLIs, …) | Claude Code only: Codex asks before it reruns a command outside its sandbox |
+
+To change a rule:
+1. Edit `config/agent/policy.json`.
+2. Run `agent_policy`: it writes the parts of `config/claude/settings.json`, `config/codex/config.toml` (the
+   block between its `agent_policy` lines) and `config/codex/rules/agent.rules` that come from the policy.
+   The deny rules aren't written anywhere: the hook reads them each time it runs.
+3. Commit the policy and the files together; `check_dotfiles` fails while they differ.
+4. A new rule reaches the next `claude` or `codex` start (Claude Code merges its settings then; Codex reads
+   `/etc/codex/config.toml`); the deny rules hold from the next command.
+
+Try the hook on its own: `~/.claude/hooks/policy.sh --test '<command line>'` prints why it refuses it, or
+nothing.
+
 Once per project
 ---
 Tell `agent_land` and [the check gate](#the-check-gate) which checks to run, in the project's main
@@ -478,7 +505,7 @@ Adding a tool
    each with a usage comment, and a wrapper for the tool's settings and a `setup_<tool>` if it has config
    (`codex.zsh` is the shortest model; `setup_<tool>` goes into `setup_dotfiles` and [setup](setup.md)).
 2. Wire its hooks in a file in `config/<tool>/` that runs the scripts of `config/agent/hooks`, as
-   `config/codex/hooks.json` does: `no-recursive-rm.sh` before a shell command, `tmux-state.sh` with
+   `config/codex/hooks.json` does: `policy.sh` before a shell command, `tmux-state.sh` with
    `idle`, `working`, `waiting`, `done` and `off`, `gate.sh start` when a prompt comes in and `gate.sh stop`
    on Stop (a tool whose Stop hook can't block the turn's end says so in its doc), and `answer.sh` on Stop
    (first, for a tool that runs an event's hooks in order; Claude Code runs them in parallel).
@@ -521,6 +548,7 @@ Commands
 | `agent_resume --search [text]` | find a conversation by what was said in it ([Finding a conversation by what was said](#finding-a-conversation-by-what-was-said)) |
 | `agent_lessons` | the lessons proposed at the end of earlier sessions, in nvim's `:Lessons`, to add, reword or drop ([Lessons from a session](#lessons-from-a-session)) |
 | `agent_lessons backfill [n]` | reviews the project's n (default 10) newest sessions that were never reviewed, then shows their lessons ([Lessons from a session](#lessons-from-a-session)) |
+| `agent_policy [check]` | writes each tool's settings from `config/agent/policy.json`; `check` lists the files that differ ([Policy](#policy)) |
 
 Config
 ---
@@ -540,7 +568,7 @@ Config
 
   | Script | Does |
   |---|---|
-  | `no-recursive-rm.sh` | before a shell command: refuses deletes that can't be undone (`rm -r` / `rm -rf`, `find … -delete`, `git clean -f`) and tells the agent to move things to the trash instead (`git stash -u` for untracked files) |
+  | `policy.sh` | before a shell command: refuses what the [policy](#policy) denies (force push, commands that change AWS or Google Cloud) with the policy's reason, and deletes that can't be undone (`rm -r` / `rm -rf`, `find … -delete`, `git clean -f`) and tells the agent to move things to the trash instead (`git stash -u` for untracked files) |
   | `format.sh` | after the agent edits or writes a file: formats it with the language's formatter, if installed and the project uses it: prettier, stylua and ruff only where the project has their config, `shfmt` where it has an `.editorconfig`, `goimports`/`gofmt` always (Go has one style). It reads Claude Code's Edit/Write input, so it is wired there only |
   | `bell.sh` | the agent needs input or has finished: rings the bell in its tmux pane, so the window turns yellow and Ghostty bounces in the Dock; does nothing outside tmux |
   | `notify.sh [tool name]` | the agent asks for permission or a question: a macOS notification titled with the tool's name (default Claude Code) unless you're looking at the agent's tmux window; clicking it jumps there ([Noticing an agent that waits](#noticing-an-agent-that-waits)); does nothing outside tmux or off macOS |

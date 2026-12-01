@@ -90,7 +90,7 @@ check_arm64() {
 # rm hook names them to refuse them, its cases list them; checks/mutate cleans its own throwaway worktree.
 # Comments are skipped.
 check_deletes() {
-  local -a code=(${${text_files:#*.md}:#(config/agent/hooks/no-recursive-rm.sh|checks/(rm-hook.cases|mutate|safety.zsh))})
+  local -a code=(${${text_files:#*.md}:#(config/agent/hooks/policy.sh|checks/(policy-hook.cases|mutate|safety.zsh))})
   local flags='([[:space:]]+-[A-Za-z-]+)*[[:space:]]+'
   grep -nE "(^|[^A-Za-z_-])rm$flags(-[A-Za-z]*[rR]|--recursive)|[[:space:]]-delete([[:space:]]|\$)|git[[:space:]]+clean$flags(-[A-Za-z]*f|--force)" \
     -- $code | awk -F: '$3 !~ /^[[:space:]]*(#|--|\/\/)/ { print $1 ":" $2 ": deletes for good; move it to the Trash" }'

@@ -3,9 +3,68 @@
 # Codex writes each project's trust, a path of this Mac, into that one. Not passed with -c either: Codex
 # started with -c or -p runs without its shared background server.
 
-# commands run in a sandbox that can write the project; Codex asks before one that needs more
-sandbox_mode = "workspace-write"
+# commands run in the sandbox of the permission profile below; Codex asks before one that needs more. No
+# sandbox_mode: with it in any config file, Codex ignores the profiles (docs/codex.md, "Config").
 approval_policy = "on-request"
+
+# >>> agent_policy: written from config/agent/policy.json; edit that file and run agent_policy
+default_permissions = "agent"
+
+# the proxy that holds commands to the hosts under network.domains
+[features]
+network_proxy = true
+
+# what Codex runs as: writes in the project and the folders below, no reads of keys, only these hosts
+[permissions.agent]
+extends = ":workspace"
+
+[permissions.agent.filesystem]
+"~/.ssh/id_*" = "deny"
+"~/.aws/credentials" = "deny"
+"~/.aws/sso/cache" = "deny"
+"~/.aws/cli/cache" = "deny"
+"~/.cache" = "write"
+"~/.local/state" = "write"
+"~/.local/state/agent-ask" = "read"
+
+[permissions.agent.network]
+enabled = true
+allow_local_binding = true
+
+[permissions.agent.network.domains]
+"github.com" = "allow"
+"*.github.com" = "allow"
+"*.githubusercontent.com" = "allow"
+"ghcr.io" = "allow"
+"formulae.brew.sh" = "allow"
+"registry.npmjs.org" = "allow"
+"pypi.org" = "allow"
+"files.pythonhosted.org" = "allow"
+
+# agent_ask's read-only child (codex.zsh, _agent_codex_ask): the same, without writes
+[permissions.agent-read]
+extends = ":read-only"
+
+[permissions.agent-read.filesystem]
+"~/.ssh/id_*" = "deny"
+"~/.aws/credentials" = "deny"
+"~/.aws/sso/cache" = "deny"
+"~/.aws/cli/cache" = "deny"
+
+[permissions.agent-read.network]
+enabled = true
+allow_local_binding = true
+
+[permissions.agent-read.network.domains]
+"github.com" = "allow"
+"*.github.com" = "allow"
+"*.githubusercontent.com" = "allow"
+"ghcr.io" = "allow"
+"formulae.brew.sh" = "allow"
+"registry.npmjs.org" = "allow"
+"pypi.org" = "allow"
+"files.pythonhosted.org" = "allow"
+# <<< agent_policy
 
 [tui]
 # the prompt starts in vim mode (docs/vim-keys.md); /vim toggles it

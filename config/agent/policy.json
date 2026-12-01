@@ -1,0 +1,99 @@
+{
+  "about": [
+    "What an agent may do, in every agent tool (docs/agent.md, 'Policy'). Edit this file, then run agent_policy:",
+    "it writes the parts of config/claude/settings.json, config/codex/config.toml and config/codex/rules/agent.rules",
+    "that come from here, and a check fails while they differ. The commands under deny are refused by the hook",
+    "config/agent/hooks/policy.sh in every tool; the rest is compiled into each tool's own settings."
+  ],
+
+  "commands": {
+    "about": [
+      "Each match is a command as words: * stands for any text, and a match also covers the command with more",
+      "words after it ('gcloud * create' covers 'gcloud compute instances create vm-1'). The hook finds the command",
+      "anywhere in a command line: after ;, &&, |, behind sudo, env, xargs, inside $(…) and sh -c."
+    ],
+    "deny": [
+      {
+        "why": "a force push rewrites history others may have; push without --force, or ask the user",
+        "match": ["git push --force", "git push -f", "git push * --force", "git push * -f"]
+      },
+      {
+        "why": "AWS is read-only for agents; ask the user to run commands that change it",
+        "match": [
+          "aws * create-*", "aws * delete-*", "aws * put-*", "aws * update-*", "aws * modify-*",
+          "aws * terminate-*", "aws * run-*", "aws * start-*", "aws * stop-*", "aws * reboot-*",
+          "aws * restore-*", "aws * attach-*", "aws * detach-*", "aws * associate-*", "aws * disassociate-*",
+          "aws * add-*", "aws * remove-*", "aws * register-*", "aws * deregister-*", "aws * enable-*",
+          "aws * disable-*", "aws * import-*", "aws * execute-*", "aws * send-*", "aws * set-*",
+          "aws * reset-*", "aws * authorize-*", "aws * revoke-*", "aws * tag-*", "aws * untag-*",
+          "aws * upload-*", "aws * copy-*", "aws * cancel-*", "aws * rotate-*", "aws * invoke*",
+          "aws * publish*", "aws * deploy*",
+          "aws s3 rm", "aws s3 rb", "aws s3 mb", "aws s3 mv", "aws s3 cp", "aws s3 sync",
+          "aws configure set", "aws configure sso*",
+          "*cdk deploy", "*cdk destroy", "*cdk bootstrap", "*cdk import", "*cdk watch", "*cdk rollback"
+        ]
+      },
+      {
+        "why": "Google Cloud is read-only for agents; ask the user to run commands that change it",
+        "match": [
+          "gcloud * create", "gcloud * delete", "gcloud * deploy", "gcloud * update", "gcloud * patch",
+          "gcloud * import", "gcloud * enable", "gcloud * disable", "gcloud * start", "gcloud * stop",
+          "gcloud * reset", "gcloud * resize", "gcloud * rollback", "gcloud * publish", "gcloud * execute",
+          "gcloud * set-iam-policy", "gcloud * add-iam-policy-binding", "gcloud * remove-iam-policy-binding",
+          "gcloud config set", "gcloud storage rm", "gcloud storage mv", "gcloud storage cp", "gcloud storage rsync",
+          "bq rm", "bq mk", "bq load", "bq cp", "bq update", "bq insert", "bq truncate",
+          "gsutil rm", "gsutil * rm", "gsutil mv", "gsutil * mv", "gsutil cp", "gsutil * cp",
+          "gsutil rsync", "gsutil * rsync", "gsutil setmeta", "gsutil * setmeta",
+          "gsutil acl", "gsutil * acl", "gsutil iam", "gsutil * iam"
+        ]
+      }
+    ],
+    "ask": [
+      {
+        "why": "another agent tool will change files, in a worktree of its own",
+        "match": ["agent_ask_edit"]
+      }
+    ],
+    "allow": [
+      {
+        "why": "reads the repository and its pull requests, changes nothing",
+        "match": [
+          "git status", "git diff", "git log", "git show", "git blame", "git worktree list",
+          "gh pr view", "gh pr list", "gh pr diff", "gh pr checks", "gh issue view", "gh issue list",
+          "gh run view", "gh run list"
+        ]
+      },
+      {
+        "why": "hands a read-only question to another agent tool in a tmux window",
+        "match": ["agent_ask"]
+      }
+    ]
+  },
+
+  "unsandboxed": {
+    "about": [
+      "Commands Claude Code runs outside its sandbox: they need the network, a socket or the Trash. Claude Code only;",
+      "Codex asks before it reruns a command outside its sandbox."
+    ],
+    "commands": [
+      "trash", "gio trash", "git push", "git pull", "git fetch", "gh", "brew", "tmux",
+      "gcloud", "bq", "gsutil", "kubectl", "aws", "agent_ask", "agent_ask_edit"
+    ]
+  },
+
+  "files": {
+    "about": "Paths outside the project. A path ending in /** is the folder and everything in it.",
+    "read_deny": ["~/.ssh/id_*", "~/.aws/credentials", "~/.aws/sso/cache/**", "~/.aws/cli/cache/**"],
+    "write": ["~/.cache", "~/.local/state"],
+    "write_deny": ["~/.local/state/agent-ask"]
+  },
+
+  "network": {
+    "about": "The hosts commands may reach; local ports may be opened (a dev server).",
+    "domains": [
+      "github.com", "*.github.com", "*.githubusercontent.com", "ghcr.io", "formulae.brew.sh",
+      "registry.npmjs.org", "pypi.org", "files.pythonhosted.org"
+    ],
+    "local_binding": true
+  }
+}

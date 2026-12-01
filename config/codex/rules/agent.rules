@@ -1,23 +1,117 @@
-# Codex's command rules for the agent layer, linked as ~/.codex/rules/agent.rules by setup_codex (docs/codex.md,
-# "Config"); Codex reads every *.rules file there and its own approvals go into default.rules. The strictest rule
-# that matches wins.
-#
-# agent_ask (zsh/bin/agent_ask, docs/agent.md, "Asking another agent") starts another agent tool in a tmux
-# window, so it has to reach the tmux server, outside Codex's sandbox. Asking runs without a prompt: the child
-# is read-only and runs under its own sandbox and approvals. agent_ask_edit, the same script under a name of its
-# own, asks you first: that child changes files, in a worktree of its own.
+# Codex's command rules for the agent layer, written by agent_policy (zsh/bin/agent_policy) from
+# config/agent/policy.json: edit that file, not this one. setup_codex copies it to ~/.codex/rules/agent.rules
+# (docs/codex.md, "Config"); Codex reads every *.rules file there and keeps the approvals you save in
+# default.rules. allow runs a command without asking, outside Codex's sandbox (agent_ask has to reach the tmux
+# server); prompt asks first. The strictest rule that matches wins.
+
+prefix_rule(
+    pattern = ["git", "status"],
+    decision = "allow",
+    justification = "reads the repository and its pull requests, changes nothing",
+    match = [["git", "status", "x"]],
+)
+
+prefix_rule(
+    pattern = ["git", "diff"],
+    decision = "allow",
+    justification = "reads the repository and its pull requests, changes nothing",
+    match = [["git", "diff", "x"]],
+)
+
+prefix_rule(
+    pattern = ["git", "log"],
+    decision = "allow",
+    justification = "reads the repository and its pull requests, changes nothing",
+    match = [["git", "log", "x"]],
+)
+
+prefix_rule(
+    pattern = ["git", "show"],
+    decision = "allow",
+    justification = "reads the repository and its pull requests, changes nothing",
+    match = [["git", "show", "x"]],
+)
+
+prefix_rule(
+    pattern = ["git", "blame"],
+    decision = "allow",
+    justification = "reads the repository and its pull requests, changes nothing",
+    match = [["git", "blame", "x"]],
+)
+
+prefix_rule(
+    pattern = ["git", "worktree", "list"],
+    decision = "allow",
+    justification = "reads the repository and its pull requests, changes nothing",
+    match = [["git", "worktree", "list", "x"]],
+)
+
+prefix_rule(
+    pattern = ["gh", "pr", "view"],
+    decision = "allow",
+    justification = "reads the repository and its pull requests, changes nothing",
+    match = [["gh", "pr", "view", "x"]],
+)
+
+prefix_rule(
+    pattern = ["gh", "pr", "list"],
+    decision = "allow",
+    justification = "reads the repository and its pull requests, changes nothing",
+    match = [["gh", "pr", "list", "x"]],
+)
+
+prefix_rule(
+    pattern = ["gh", "pr", "diff"],
+    decision = "allow",
+    justification = "reads the repository and its pull requests, changes nothing",
+    match = [["gh", "pr", "diff", "x"]],
+)
+
+prefix_rule(
+    pattern = ["gh", "pr", "checks"],
+    decision = "allow",
+    justification = "reads the repository and its pull requests, changes nothing",
+    match = [["gh", "pr", "checks", "x"]],
+)
+
+prefix_rule(
+    pattern = ["gh", "issue", "view"],
+    decision = "allow",
+    justification = "reads the repository and its pull requests, changes nothing",
+    match = [["gh", "issue", "view", "x"]],
+)
+
+prefix_rule(
+    pattern = ["gh", "issue", "list"],
+    decision = "allow",
+    justification = "reads the repository and its pull requests, changes nothing",
+    match = [["gh", "issue", "list", "x"]],
+)
+
+prefix_rule(
+    pattern = ["gh", "run", "view"],
+    decision = "allow",
+    justification = "reads the repository and its pull requests, changes nothing",
+    match = [["gh", "run", "view", "x"]],
+)
+
+prefix_rule(
+    pattern = ["gh", "run", "list"],
+    decision = "allow",
+    justification = "reads the repository and its pull requests, changes nothing",
+    match = [["gh", "run", "list", "x"]],
+)
 
 prefix_rule(
     pattern = ["agent_ask"],
     decision = "allow",
     justification = "hands a read-only question to another agent tool in a tmux window",
-    match = [["agent_ask", "--tool", "claude", "what does x do?"], ["agent_ask", "--to", "claude-1", "and y?"]],
-    not_match = [["agent_asks"], ["agent"]],
+    match = [["agent_ask", "x"]],
 )
 
 prefix_rule(
     pattern = ["agent_ask_edit"],
     decision = "prompt",
     justification = "another agent tool will change files, in a worktree of its own",
-    match = [["agent_ask_edit", "--tool", "claude", "fix x"], ["agent_ask_edit", "--to", "claude-1", "and y"]],
+    match = [["agent_ask_edit", "x"]],
 )

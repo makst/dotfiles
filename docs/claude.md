@@ -150,6 +150,11 @@ Mac has. `check_mac` reports a `settings.json` that is missing some of the repo'
 
 ### Permissions
 
+The rules below, and the sandbox's paths and hosts, come from the agent layer's [policy](agent.md#policy),
+`config/agent/policy.json`, which Codex keeps too: `agent_policy` writes them into `settings.json`
+(`permissions`, `sandbox`), so change them there, not here. The denied commands aren't in `settings.json`: the
+hook `policy.sh` refuses them and tells Claude why.
+
 - **Allowed without asking**: read-only `git` (`status`, `diff`, `log`, `show`, `blame`, `worktree list`),
   read-only `gh pr` / `gh issue` / `gh run`. Claude Code already lets plain reads like `ls`, `cat` or `rg`
   through by itself.
@@ -170,7 +175,7 @@ Mac has. `check_mac` reports a `settings.json` that is missing some of the repo'
 - Everything else asks as usual, including `git commit` and `git push`, outside auto mode.
 - **In auto mode** (`shift+tab`) Claude doesn't ask before a command its classifier judges safe for the task,
   and that includes `git commit`. The global `CLAUDE.md` still says to commit only when asked; push, force
-  push and the deny list above hold in auto mode too.
+  push and the deny list above hold in auto mode too: the hook refuses before any classifier or rule is asked.
 
 ### Sandbox
 
@@ -246,8 +251,8 @@ sequenceDiagram
   You->>C: a prompt
   C->>H: UserPromptSubmit: tmux-state.sh working, gate.sh start
   H->>T: marks the window working
-  C->>H: PreToolUse on Bash: no-recursive-rm.sh
-  H-->>C: blocks a recursive rm, allows the rest
+  C->>H: PreToolUse on Bash: policy.sh
+  H-->>C: blocks a recursive rm or a command the policy denies
   C->>H: PostToolUse on Edit, Write: format.sh
   C->>H: PermissionRequest: tmux-state.sh waiting, notify.sh
   H->>T: marks the window waiting
@@ -261,7 +266,7 @@ Every hook, by event:
 
 | Claude Code event | Script |
 |---|---|
-| PreToolUse on Bash | `no-recursive-rm.sh` |
+| PreToolUse on Bash | `policy.sh`: the [policy](agent.md#policy)'s denied commands and recursive deletes |
 | PostToolUse on Edit, Write | `format.sh` |
 | SessionStart, UserPromptSubmit, PostToolUse, PermissionRequest, Notification, Stop, SessionEnd | `tmux-state.sh working`, `waiting`, `done`, `idle` or `off`, as the event says |
 | Stop (Claude Code runs an event's hooks in parallel, in no order) | `answer.sh`: hands the answer back to the agent that asked, when `agent_ask` started this session; nothing otherwise |
@@ -276,7 +281,7 @@ the jump to the next agent `config/tmux/next-agent`.
 To look out for
 ---
 - Run `setup_claude` in a plain terminal with every Claude Code session closed, then start Claude. A running
-  session deletes a `~/.claude/hooks` that wasn't there when it started, so every hook fails (the `rm` guard
+  session deletes a `~/.claude/hooks` that wasn't there when it started, so every hook fails (the policy hook
   too) and the sandbox stops protecting `config/agent/hooks`. `setup_claude` refuses to run inside Claude Code;
   `check_mac` reports the missing link.
 - A change to `config/claude/settings.json` reaches the next `claude` start, not the sessions already

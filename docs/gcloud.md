@@ -14,7 +14,8 @@ What it is
 ### What Claude Code can do
 
 Claude Code runs `gcloud` with your login, so it sees what you see. It reads freely (`list`, `describe`,
-`logging read`, `bq show`, `bq query`) and these are denied, on every Mac (`config/claude/settings.json`):
+`logging read`, `bq show`, `bq query`) and these are refused, on every Mac and in Codex too, by the agent layer's
+[policy](agent.md#policy) (`config/agent/policy.json`):
 
 | Denied | Why |
 |---|---|
@@ -101,12 +102,12 @@ Config
 | PATH | `zsh/.exports` | adds `/opt/homebrew/share/google-cloud-sdk/bin`: components that `gcloud components install` adds, such as `gke-gcloud-auth-plugin`, live there |
 | Completion | `zsh/.zshdefault` | gcloud's own completion script, sourced after `compinit` when the cask is installed (~1 ms) |
 | Prompt | `config/starship/starship.toml`, `_prompt_gcloud` in `zsh/.zshdefault` | the active project inside git repos; zsh reads it from gcloud's config files before each prompt, without starting a process |
-| Claude Code | `config/claude/settings.json` | `deny` rules for commands that change things ([What Claude Code can do](#what-claude-code-can-do)) |
+| Claude Code and Codex | `config/agent/policy.json` | the [policy](agent.md#policy)'s deny rules for commands that change things ([What Claude Code can do](#what-claude-code-can-do)) |
 | Claude Code, this Mac | `~/.config/dotfiles/claude.json` | the Viewer service account, as `CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT` |
 
 To look out for
 ---
-- The deny rules match words anywhere after `gcloud`, so a read whose filter contains ` delete ` is denied
+- The policy's deny rules match words anywhere after `gcloud`, so a read whose filter contains ` delete ` is denied
   too; run that one yourself with `!`.
 - `bq query` isn't denied and could run SQL that changes data (`DELETE`, `UPDATE`); Claude asks before
   anything like that like any other command.

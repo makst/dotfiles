@@ -192,7 +192,7 @@ check_messages_cache() {
 # layer (zsh/functions/agent.zsh, docs/agent.md): start, ask, resume, review, sessions, search, preview and
 # hooks, and the file _agent_<t>_hooks prints is in the repo. This one fails: a tool missing a function breaks
 # `agent`, agent_resume or agent_review for it when it is chosen, and a hooks file that isn't there leaves the
-# layer without its marks and its rm guard ("Fits in one head": a part is used from its edge).
+# layer without its marks and its policy hook ("Fits in one head": a part is used from its edge).
 check_agent_tools() {
   local file tool fn hooks
   local -a tools
@@ -223,18 +223,27 @@ agent_hook_files() {
   done
 }
 
-# the rm guard in every tool's hooks: the file _agent_<t>_hooks names runs no-recursive-rm.sh. This one fails:
-# without it that tool deletes for good, which "Safe to try" rules out ("One tool per job": the guard is shared
-# in config/agent/hooks, each tool only has to wire it)
-check_agent_rm_guard() {
+# the policy hook in every tool's hooks: the file _agent_<t>_hooks names runs policy.sh. This one fails: without
+# it that tool deletes for good and runs the commands the policy denies, which "Safe to try" rules out ("One tool
+# per job": the hook is shared in config/agent/hooks, each tool only has to wire it)
+check_agent_policy_hook() {
   local tool file
   local -i n=0
   while read -r tool file; do
     n+=1
-    grep -q 'no-recursive-rm\.sh' -- $file 2> /dev/null ||
-      print -r -- "$file: the hooks of $tool don't run no-recursive-rm.sh, so it can delete for good"
+    grep -q 'policy\.sh' -- $file 2> /dev/null ||
+      print -r -- "$file: the hooks of $tool don't run policy.sh, so it can delete for good and run denied commands"
   done < <(agent_hook_files)
   note=$(count $n tool)
+}
+
+# the policy in every tool's settings: what zsh/bin/agent_policy writes from config/agent/policy.json is what's
+# committed in config/claude/settings.json, config/codex/config.toml and config/codex/rules/agent.rules. This one
+# fails: a rule edited in one tool's file holds in that tool only, and the next agent_policy run drops it; a
+# sandbox_mode in Codex's config makes it ignore the policy's profiles
+check_agent_policy() {
+  zsh/bin/agent_policy check 2>&1 && note="Claude Code and Codex"
+  return 0
 }
 
 # the answer in every tool's hooks: the file _agent_<t>_hooks names runs answer.sh at Stop, which hands an
@@ -542,7 +551,8 @@ check "mail stays unread until e, s or U, as Slack does" check_unread
 check "the messages cache keeps its directories private (700) and its files 600" check_messages_cache
 check -w "every TUI in the Brewfile has its vim keys in docs/vim-keys.md" check_tui_keys
 check "every agent tool has the whole interface" check_agent_tools
-check "every agent tool's hooks run the rm guard" check_agent_rm_guard
+check "every agent tool's hooks run the policy hook" check_agent_policy_hook
+check "every agent tool's settings are what config/agent/policy.json gives" check_agent_policy
 check "every agent tool's hooks hand back agent_ask's answer" check_agent_answer
 check -w "every agent tool's hooks run the check gate" check_agent_gate
 check -w "every agent tool's hooks run the lesson review" check_agent_review

@@ -1,0 +1,123 @@
+#!/bin/zsh
+# Usage: agent_policy           writes each tool's settings from config/agent/policy.json
+#        agent_policy check     lists the files that differ from what the policy gives, exits 1 if any do
+#
+# One policy for every agent tool (docs/agent.md, "Policy"): config/agent/policy.json says what an agent may
+# do, and this writes it into each tool's own settings, the parts named below and nothing else:
+#   config/claude/settings.json    permissions.allow / ask / deny, sandbox.network, sandbox.filesystem and
+#                                  sandbox.excludedCommands (the rest of the file is kept as it is)
+#   config/codex/config.toml       the block between its "agent_policy" lines: the permission profiles
+#                                  "agent" (what Codex runs as) and "agent-read" (agent_ask's read-only child)
+#   config/codex/rules/agent.rules the whole file: Codex's command rules for commands.allow and commands.ask
+# The commands under commands.deny aren't written anywhere: config/agent/hooks/policy.sh reads them in every
+# tool. The files are written in the repo and committed, so a change shows in the diff; the check
+# (checks/consistency.zsh) runs `agent_policy check`. Needs jq.
+
+setopt err_return extended_glob
+repo=${0:A:h:h:h}
+policy=$repo/config/agent/policy.json
+claude=config/claude/settings.json codex=config/codex/config.toml rules=config/codex/rules/agent.rules
+begin='# >>> agent_policy: written from config/agent/policy.json; edit that file and run agent_policy'
+end='# <<< agent_policy'
+
+# claude_settings: Claude Code's settings.json with the policy's parts replaced
+claude_settings() {
+  jq --slurpfile p $policy '$p[0] as $p
+    | def bash: "Bash(\(.))", "Bash(\(.) *)";
+    .permissions.allow = [$p.commands.allow[].match[] | bash]
+    | .permissions.ask = [$p.commands.ask[].match[] | bash]
+    | .permissions.deny = [$p.files.read_deny[] | "Read(\(.))"]
+    | .sandbox.network.allowedDomains = $p.network.domains
+    | .sandbox.network.allowLocalBinding = $p.network.local_binding
+    | .sandbox.filesystem.allowWrite = $p.files.write
+    | .sandbox.filesystem.denyWrite = $p.files.write_deny
+    | .sandbox.excludedCommands = [$p.unsandboxed.commands[] | "\(.) *"]' $repo/$claude
+}
+
+# codex_block: the permission profiles for config.toml, between the begin and end lines. A path ending in /**
+# is written as the folder: Codex denies a folder with everything in it.
+codex_block() {
+  print -r -- $begin
+  jq -r '
+    def path: sub("/\\*\\*$"; "") | tojson;
+    def files($write):
+      "[permissions.\(.name).filesystem]",
+      (.p.files.read_deny[] | "\(path) = \"deny\""),
+      (if $write then (.p.files.write[] | "\(path) = \"write\""), (.p.files.write_deny[] | "\(path) = \"read\"")
+       else empty end),
+      "";
+    def network:
+      "[permissions.\(.name).network]", "enabled = true", "allow_local_binding = \(.p.network.local_binding)", "",
+      "[permissions.\(.name).network.domains]", (.p.network.domains[] | "\(tojson) = \"allow\""), "";
+    . as $p
+    | "default_permissions = \"agent\"", "",
+      "# the proxy that holds commands to the hosts under network.domains", "[features]", "network_proxy = true", "",
+      "# what Codex runs as: writes in the project and the folders below, no reads of keys, only these hosts",
+      "[permissions.agent]", "extends = \":workspace\"", "",
+      ({name: "agent", p: $p} | files(true), network),
+      "# agent_ask'"'"'s read-only child (codex.zsh, _agent_codex_ask): the same, without writes",
+      "[permissions.agent-read]", "extends = \":read-only\"", "",
+      ({name: "agent-read", p: $p} | files(false), network)
+  ' $policy | sed '$d'
+  print -r -- $end
+}
+
+# codex_toml: config.toml with its agent_policy block replaced. Refuses a sandbox_mode anywhere in it: with one,
+# Codex ignores the permission profiles and the policy with them.
+codex_toml() {
+  local text=$(<$repo/$codex)
+  [[ $text == *$begin*$end* ]] || { print -u2 "$codex: has no agent_policy block"; return 1 }
+  [[ $'\n'$text == *$'\n'[[:space:]]#sandbox_mode[[:space:]]#=* ]] &&
+    { print -u2 "$codex: sets sandbox_mode, so Codex ignores the policy's permission profiles"; return 1 }
+  print -r -- "${text%%$begin*}$(codex_block)${text#*$end}"
+}
+
+# codex_rules: Codex's command rules for the policy's allow and ask commands
+codex_rules() {
+  print -r -- "# Codex's command rules for the agent layer, written by agent_policy (zsh/bin/agent_policy) from
+# config/agent/policy.json: edit that file, not this one. setup_codex copies it to ~/.codex/rules/agent.rules
+# (docs/codex.md, \"Config\"); Codex reads every *.rules file there and keeps the approvals you save in
+# default.rules. allow runs a command without asking, outside Codex's sandbox (agent_ask has to reach the tmux
+# server); prompt asks first. The strictest rule that matches wins."
+  jq -r '
+    def rule($decision): .why as $why | .match[] | split(" ") as $words |
+      "", "prefix_rule(",
+      "    pattern = \($words | tojson | gsub(","; ", ")),",
+      "    decision = \"\($decision)\",",
+      "    justification = \($why | tojson),",
+      "    match = [\($words + ["x"] | tojson | gsub(","; ", "))],",
+      ")";
+    (.commands.allow[] | rule("allow")), (.commands.ask[] | rule("prompt"))' $policy
+}
+
+# write <file> <function>: the function's output into the repo's file, when it differs; the function's error
+# goes to stderr as it is
+write() {
+  local new
+  new=$($2) || exit 1
+  [[ $new == "$(<$repo/$1)" ]] && return 0
+  print -r -- $new > $repo/$1
+  print -r -- "agent_policy: wrote $1"
+}
+
+# differs <file> <function>: prints a line, `<file>: <what's wrong>`, when the function fails or its output
+# differs from the file
+differs() {
+  local new
+  new=$($2 2>&1) || { print -r -- $new; return }
+  [[ $new == "$(<$repo/$1)" ]] || print -r -- "$1: differs from config/agent/policy.json; run agent_policy"
+}
+
+case $1 in
+  ('')
+    write $claude claude_settings
+    write $codex codex_toml
+    write $rules codex_rules
+    ;;
+  (check)
+    out=$(differs $claude claude_settings; differs $codex codex_toml; differs $rules codex_rules)
+    [[ -n $out ]] && { print -r -- $out; exit 1 }
+    exit 0
+    ;;
+  (*) print -u2 "usage: agent_policy [check]"; exit 2 ;;
+esac

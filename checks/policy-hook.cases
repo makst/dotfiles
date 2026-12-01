@@ -1,6 +1,6 @@
-# What config/agent/hooks/no-recursive-rm.sh must block or allow, one Bash command per line: "block" or
-# "allow", a space, then the command, where \n stands for a newline. checks/behaviour.zsh runs each through the
-# hook as Claude Code would.
+# What config/agent/hooks/policy.sh must block or allow, one Bash command per line: "block" or "allow", a space,
+# then the command, where \n stands for a newline. checks/behaviour.zsh runs each through the hook as Claude Code
+# would, with the real config/agent/policy.json: first the deletes that can't be undone, then the policy's denies.
 
 block rm -rf x
 block rm -r x
@@ -75,3 +75,44 @@ allow git clean
 allow git -C repo status
 allow git commit -m "git clean -fdx"
 allow echo find . -delete
+
+# commands.deny in config/agent/policy.json, found the same ways
+block git push --force
+block git push -f origin main
+block git push origin main --force
+block git push origin --force main
+block aws ec2 create-vpc --cidr-block 10.0.0.0/16
+block aws s3 rm s3://bucket/key
+block aws s3 sync . s3://bucket
+block aws lambda invoke --function-name f out.json
+block aws configure sso
+block AWS_PROFILE=dev aws iam delete-user --user-name x
+block ls && sudo aws s3 cp a s3://b/a
+block echo $(aws sts assume-role --role-arn x) | aws dynamodb put-item --table-name t
+block npx cdk deploy --all
+block cdk destroy
+block gcloud compute instances create vm-1
+block gcloud run deploy svc --image x
+block gcloud config set project p
+block gcloud storage rm gs://b/k
+block bq rm -t d.t
+block gsutil rm gs://b/k
+block gsutil -m cp -r a gs://b
+block sh -c 'gcloud projects add-iam-policy-binding p --member x'
+block env AWS_REGION=x xargs aws s3 mv a b
+allow git push
+allow git push origin main
+allow git push --force-with-lease
+allow aws s3 ls s3://bucket
+allow aws ec2 describe-instances
+allow aws sts get-caller-identity
+allow aws configure list
+allow npx cdk diff
+allow cdk synth
+allow gcloud compute instances list
+allow gcloud config get-value project
+allow bq ls
+allow bq query 'select 1'
+allow gsutil ls gs://b
+allow echo "aws s3 rm s3://b/k"
+allow grep -r 'gcloud * create' docs
