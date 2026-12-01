@@ -182,8 +182,10 @@ outside its sandbox (this repo's `.claude/settings.json`), since the tmux checks
 with anything else on it, such as `checks/check_dotfiles | tail`, stays in the sandbox, where the tmux checks
 are skipped. GitHub runs `checks/check_dotfiles -v` on every push and pull request on a macOS runner
 (`.github/workflows/check.yml`), so the run's log shows each check, and a red check there means the same as a
-red check here. Before the checks, CI runs `fix_completion_dirs` as `setup_brew` does on a Mac: the runner's
-Homebrew leaves group-writable directories, and zsh would stop to ask about them.
+red check here. It first installs what the checks run that the runner lacks (shellcheck, nvim, tmux, rg:
+`agent_resume --search` finds nothing without rg). Before the checks, CI runs `fix_completion_dirs` as
+`setup_brew` does on a Mac: the runner's Homebrew leaves group-writable directories, and zsh would stop to ask
+about them.
 
 | Group | File | What it checks |
 |---|---|---|
