@@ -26,11 +26,11 @@ What it is
   link shows only its label, underlined (`gx` opens it), `:wave:` shows as the emoji (a workspace's own emoji
   stay `:name:`), and a bot slackcli can't name is `bot`. A bullet's or an emoji's wrapped lines go on under
   the text after it; the window's bar names the channel and the thread, and which message of the list it is.
-  A list row starts with a gutter of four columns as in mail's list, so the two line up: `@` in the third when the
-  message has files (mail's `•` unread and `*` flagged have no counterpart: slackcli's messages say nothing of
-  being saved or of a channel's read position). Then the time, the channel (dim), the sender
-  (`Penelope C.`), the message on one line with its markup drawn and, when it has replies, `↳ 12` at the end.
-  Each sender's name is in a colour picked from the name, after two initials in the same colour (not in a
+  A list row starts with a gutter of four columns as in mail's list, so the two line up: `` (a paperclip)
+  in the third when the message has files (mail's `•` unread and `*` flagged have no counterpart: slackcli's
+  messages say nothing of being saved or of a channel's read position). Then the time, the channel (dim), the
+  sender (`Penelope C.`), the message on one line with its markup drawn and, when it has replies, `↳ 12` at the
+  end. Each sender's name is in a colour picked from the name, after two initials in the same colour (not in a
   channel's own list), and a bot's row is dim all through. Where most days have one message (a quiet
   channel), the day goes in the row in place of the gutter and is left out where the row above has it;
   elsewhere each day has a bold
@@ -95,9 +95,9 @@ Reading a channel and searching
 1. `;#` lists every workspace's channels, DMs and group DMs you're in, DMs as `@name` (yours with yourself as
    `@you`) and group DMs as `@` and the names, so typing `@` leaves only DMs. Archived ones are left out (a DM
    with someone who left is archived): they take no new message. Enter opens one, its newest messages at the
-   top; `]]` goes to older ones, `[[` back. In the shell, `slack '#deploys'` (quoted: zsh reads an unquoted `#` as a comment).
-   The first `;#` takes a few minutes (Slack hands out conversations a few dozen at a time); the list is then
-   kept and listed again in the background once a day old.
+   top; `]]` goes to older ones, `[[` back. In the shell, `slack '#deploys'` (quoted: zsh reads an unquoted
+   `#` as a comment). The first `;#` takes a few minutes (Slack hands out conversations a few dozen at a
+   time); the list is then kept and listed again in the background once a day old.
 2. `g/` searches the workspace in Slack's own language: `from:@ada in:#deploys has:link after:2026-11-01 "a
    phrase"`; from a channel it starts with `in:#channel`. The results are a list of their own, newest first.
    In the shell, `slack deploy failed` searches the default workspace, `slack <workspace> deploy failed`
@@ -308,6 +308,9 @@ Decisions
   together, a few seconds after start so nvim's start-up doesn't change; `prefetch` in `config.lua` turns it off.
 - **Act first, ask after**: `e` and `+` waiting a minute for Slack made the keys feel broken; they change the
   screen at once and undo it, with slackcli's error, when Slack says no.
+- **A paperclip for files, not `@`**: `@` marked a message with files in both lists, while everywhere else it
+  means a person or a mention (`@1` in the sidebar, `@sean`, `@` in `;#`). The paperclip is a Nerd Font
+  glyph, one column like the other marks, so the gutter stays as wide.
 - **Keys act at once**: `c` waited a second for vim-abolish's `cr` before the draft opened; every list and
   reader key is bound `nowait` (mail's too), and a check keeps it so.
 - **`u` from Slack's own answer**: one stray letter marked a whole conversation read with no way back but

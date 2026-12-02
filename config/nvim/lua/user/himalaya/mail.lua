@@ -208,13 +208,13 @@ local function automated(email)
 end
 
 -- render(buf): writes a list buffer's envelopes, one line each: a gutter of 4 columns with • unread (bold, the
--- normal colour), * flagged and @ attachment (quiet) in the first three, the time (ending at column 9 as in
+-- normal colour), * flagged and  attachment (a paperclip, Nerd Font; quiet) in the first three, the time (ending at column 9 as in
 -- Slack's list), the sender (short, 16 columns, with an avatar) and the subject. A sender that only sends
 -- (automated) has the whole row quiet, the • still bold. Where a mailbox's days mostly have one message
--- (look.dated) the day goes in the row after the marks, `•*@ Thu 27 Nov 14:02  ` (left out where the row above has
+-- (look.dated) the day goes in the row after the marks, `•* Thu 27 Nov 14:02  ` (left out where the row above has
 -- it; four columns wider than Slack's, which has no marks there), else each day has a line above its first message
 -- (user/messages/look). The recipient in the sent and drafts mailboxes isn't known here, so always the sender.
--- Columns are computed from the line, as • takes 3 bytes.
+-- Columns are computed from the line, as • and  take 3 bytes.
 local function render(buf)
   local state = lists[buf]
   local lines, rows, stamps = {}, {}, {}
@@ -229,7 +229,7 @@ local function render(buf)
     local from = env.from and env.from[1]
     local name = from and (from.name or from.email) or ''
     local unread = not has_flag(env, 'seen')
-    local bullet, flag, attach = unread and '•' or ' ', has_flag(env, 'flagged') and '*' or ' ', env.hasAttachment and '@' or ' '
+    local bullet, flag, attach = unread and '•' or ' ', has_flag(env, 'flagged') and '*' or ' ', env.hasAttachment and '' or ' '
     local t = stamps[i]
     local day = t and os.date('%Y-%m-%d', t)
     local date = (dated and t and day ~= last_day) and look.day(t) or ''

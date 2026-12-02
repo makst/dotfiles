@@ -14,8 +14,8 @@ What it is
   tab of its own (`;@` lists every account's mailboxes); Enter opens a message in the reader below it, and
   `r`, `a` or `f` open a buffer to write the reply in. `config/nvim/lua/user/himalaya` is a thin layer: every
   list, message and action is a `himalaya --json` command, so nvim shows whatever the CLI sees and keeps no
-  copy of its own. A row starts with a gutter of three marks (`•` for unread in bold, `*` flagged, `@` an
-  attachment,
+  copy of its own. A row starts with a gutter of three marks (`•` for unread in bold, `*` flagged, `` (a
+  paperclip) an attachment,
   the last two dim), then the time, the sender (`Penelope C.`, as in Slack's list) and the subject; unread rows
   are bold. Each sender has two initials in a colour picked from the name, the name in the same colour; a sender
   that only sends (`no-reply`, `notifications`, `calendar-notification`, `mailer-daemon`, also with a prefix or

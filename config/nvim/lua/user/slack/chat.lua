@@ -327,9 +327,9 @@ local function list_title(state)
     'matching ' .. (state.query or '') or state.name)
 end
 
--- render(buf): writes a list buffer's rows, one line each: a gutter of 4 columns with @ at column 2 when the
--- message has files (as mail's list has its marks; Slack's messages carry no saved flag, so no *), the time (ending
--- at column 9 as in mail's list), the channel (not in a channel's own list, quiet), the sender (short, 16 columns),
+-- render(buf): writes a list buffer's rows, one line each: a gutter of 4 columns with  (a paperclip, as in
+-- mail's list) at column 2 when the message has files (Slack's messages carry no saved flag, so no *), the time
+-- (ending at column 9 as in mail's list), the channel (not in a channel's own list, quiet), the sender (short, 16 columns),
 -- the message on one line with its markup drawn (preview) and, when it has replies, "↳ n" at the end. In a list
 -- whose days mostly have one message (look.dated) the day goes in the row in place of the gutter (left out where
 -- the row above has it), else a line above each day's first row (user/messages/look). Each sender has their
@@ -374,7 +374,7 @@ local function render(buf)
     local date = (dated and t and day ~= last_day) and look.day(t) or ''
     last_day = day
     local has_files = type(row.files) == 'table' and #row.files > 0
-    local head, c0 = look.head(when(row.ts), dated and date or nil, not dated and (has_files and '  @' or '   ') or nil)
+    local head, c0 = look.head(when(row.ts), dated and date or nil, not dated and (has_files and '  ' or '   ') or nil)
     local c1 = #head
     if wide then head = head .. fit(conv(state.ws, row), 16) .. '  ' end
     local c2 = #head
@@ -405,7 +405,7 @@ local function render(buf)
   for i, c in ipairs(cols) do
     local l = i - 1
     vim.api.nvim_buf_set_extmark(buf, ns, l, c[8], { end_col = c[1] - 2, hl_group = 'SlackDate' })
-    if c[9] then vim.api.nvim_buf_set_extmark(buf, ns, l, 2, { end_col = 3, hl_group = 'MessagesQuiet', priority = 200 }) end
+    if c[9] then vim.api.nvim_buf_set_extmark(buf, ns, l, 2, { end_col = 2 + #'', hl_group = 'MessagesQuiet', priority = 200 }) end
     if wide then vim.api.nvim_buf_set_extmark(buf, ns, l, c[1], { end_col = c[2] - 2, hl_group = 'SlackListChannel' }) end
     local bot = state.rows[i].bot
     if wide then look.avatar(buf, ns, l, c[2], c[4], c[3], bot) else look.name(buf, ns, l, c[2], c[4], c[3], bot) end
