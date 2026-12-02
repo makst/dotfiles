@@ -1,0 +1,15 @@
+# This Mac's saved tmux arrangements: windows, their panes and what each runs, opened in a project's folder
+# with a in the session picker (cmd+k). setup_machine copies this file to ~/.config/dotfiles/tmux-arrangements
+# once; n in that list saves a session as one. See docs/tmux.md, "Saved arrangements"; `arrangements --check
+# <file>` (config/tmux/arrangements) says what's wrong with a file, and check_dotfiles runs it.
+# A line for each pane:
+#   <name> <window> <layout> [command]
+# The panes of a window are the lines in a row with its name, in the order the layout reads them (left to
+# right, top to bottom). The layout goes on the window's first line, - on the others: - for one pane, one
+# of tmux's even-horizontal, even-vertical, main-horizontal, main-vertical or tiled, or a split: h(…) side by
+# side or v(…) stacked, each part's size in percent and, after it, a split of that part, e.g. h(70,30v(50,50)).
+# The command is typed into the pane's shell; none leaves the shell. claude and codex resume the folder's last
+# conversation (claude --continue, codex resume --last) when it has one.
+dev      edit       h(65,35)               nvim
+dev      edit       -                      claude
+dev      shell      -

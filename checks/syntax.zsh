@@ -228,6 +228,16 @@ check_arrangements() {
   for file in $files; do config/aerospace/windows --check $file; done
 }
 
+# tmux arrangements: the template config/machine/tmux-arrangements and this Mac's copy are as the session
+# picker's alt-a reads them (config/tmux/arrangements --check, which owns the format)
+check_tmux_arrangements() {
+  setopt local_options bare_glob_qual
+  local file
+  local -a files=(config/machine/tmux-arrangements ~/.config/dotfiles/tmux-arrangements(N))
+  note=$(count $#files file)
+  for file in $files; do config/tmux/arrangements --check $file; done
+}
+
 group "Syntax: each file parses in the tool that reads it"
 check "zsh files parse" check_zsh
 check "bash scripts pass shellcheck" check_bash
@@ -246,4 +256,5 @@ check "fzfrc has only options fzf knows" check_fzf
 check "neverest config has only known keys" check_neverest
 check "AeroSpace config is valid" check_aerospace
 check "AeroSpace arrangements are valid" check_arrangements
+check "tmux arrangements are valid" check_tmux_arrangements
 check "Mermaid diagrams have no ; in a line" check_mermaid

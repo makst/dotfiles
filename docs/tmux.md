@@ -21,6 +21,9 @@ What it is
   into tmux panes.
 - **Saved across reboots**: tmux-resurrect saves sessions, windows, panes, their directories and contents;
   tmux-continuum does it every 15 minutes and restores automatically when the tmux server starts.
+- **Saved arrangements**: windows, their splits and what each pane runs (nvim, an agent, a shell), saved
+  under a name and opened in any project's folder from the session picker. See
+  [Saved arrangements](#saved-arrangements).
 - **Copying** goes to the macOS clipboard, from copy mode and from mouse selections. Copies also travel over
   ssh: tmux sends them to Ghostty as OSC 52, so text copied in a remote tmux lands in the local clipboard.
 - **Terminal capabilities** are set up so nvim inside tmux looks the same as outside: true colour, undercurls
@@ -40,7 +43,52 @@ rounded frame, the theme's colours. A session says what its agent is doing in a 
 `working`); a directory shows its name, then the folder it's in, in grey. The preview, on the right of the
 list when `ctrl+/` shows it, as in every picker, shows a session's screen or a directory's files, and its
 label which one; the agents' states and the preview update while it's open. It opens ready to type; `jj`
-switches to moving with `j`/`k` ([picker keys](#picker-keys)).
+switches to moving with `j`/`k` ([picker keys](#picker-keys)). `alt-a` (`a` in normal mode) lists the
+[saved arrangements](#saved-arrangements) to open where the cursor is.
+
+### Saved arrangements
+
+`alt-a` in the session picker (`a` in normal mode) lists this Mac's arrangements, each with its windows and
+what their panes run; the preview shows them window by window. Enter opens the chosen one on the line the
+session picker was on: a folder without a session gets a new session there, named after it, with only the
+arrangement's windows; a running session, or a folder that has one, gets them after its own windows. Every pane
+starts in the session's folder, and the first new window has the focus.
+
+| Key | Action |
+|---|---|
+| Enter | open it (`arrangements --apply <name> <session or folder>`) |
+| `n` | save the session the picker was on (on a folder, the current session) under a name you type (`arrangements --save <name> [session]`); a name in use asks before replacing |
+| `r` | rename it (`arrangements --rename <name> <new name>`) |
+| `d` | delete it, after a `y` (`arrangements --delete <name>`) |
+| `q` | back to the session picker |
+
+`~/.config/dotfiles/tmux-arrangements` (this Mac's own, from `config/machine/tmux-arrangements`) has a line
+for each pane: the arrangement's name, the window's name, the layout on the window's first line (`-` on the
+others) and the command the pane types into its shell, none for a plain shell:
+
+```
+dev      edit       h(65,35)               nvim
+dev      edit       -                      claude
+dev      shell      -
+```
+
+A layout is `-` for one pane, one of tmux's own (`even-horizontal`, `even-vertical`, `main-horizontal`,
+`main-vertical`, `tiled`), or a split: `h(…)` side by side or `v(…)` stacked, each part's size in percent,
+and after a size a split of that part: `h(70,30v(50,50))` is a wide pane on the left and two stacked on the
+right. A window's lines follow its panes from left to right and top to bottom. Sizes are in percent, so an
+arrangement fits a window of any size.
+
+**Agents resume.** A `claude` pane runs `claude --continue` and a `codex` pane `codex resume --last`: the
+folder's last conversation. When that tool already runs in a pane in the folder, or has no conversation there,
+the pane starts a new one, so two agents never write to the same conversation; only the first pane of each
+tool resumes.
+
+**Saving** writes each window of the session with its name, its split in percent and what its panes run:
+`nvim`, `claude` or `codex`. Any other pane is saved as a plain shell, so opening an arrangement never
+re-runs a command, a deploy say, by itself; a command can still be written into the file by hand. Each change
+keeps the file as it was in `tmux-arrangements.prev` next to it. `check_dotfiles` checks the file
+(`~/.config/tmux/arrangements --check <file>` on its own); `TMUX_ARRANGEMENTS=<file>` points the script at
+another file, to try it without touching this Mac's.
 
 ### Tree
 
@@ -119,7 +167,7 @@ sends for you, see [ghostty](ghostty.md).
 | `C-a (` / `C-a )` | – | previous / next session, past `_scratch` (no Cmd key, see [Decisions](#decisions)) |
 | `C-a S` | `cmd+shift+0` | back to the last session (tmux's own key for it, `C-a L`, resizes panes here) |
 | `C-a z` | `cmd+shift+enter` | zoom pane |
-| `C-a f` | `cmd+k` | [session picker](#session-picker), ready to type ([picker keys](#picker-keys)) |
+| `C-a f` | `cmd+k` | [session picker](#session-picker), ready to type ([picker keys](#picker-keys)); `alt-a` there lists the [saved arrangements](#saved-arrangements) |
 | `C-a w` | `cmd+j` | [tree](#tree) of sessions and windows, with previews: the quickest way to switch to any of them; `d` kills, `r` renames |
 | `C-a a` | `cmd+shift+j` | the coding agents only (Claude Code, Codex), in a popup: most urgent first, each with its state and what it's working on, and a live preview of its screen. Opens in normal mode: `j`/`k` move, `/` filters ([picker keys](#picker-keys)) |
 | `C-a g` | `cmd+g` | your pull requests and GitHub notifications in a popup, most urgent first, with checks or the thread in the preview ([github](github.md#keys)) |
@@ -170,6 +218,7 @@ Config
 |---|---|
 | `config/tmux/tmux.conf` (linked to `~/.config/tmux/`) | everything; reload with `C-a r` |
 | `config/tmux/scratch` | the `,tt` / `,tm` shells and nvim's Gradle and logcat ones: shows, hides and finds each one by its name and directory; `--show` prints its pane for nvim to type into |
+| `config/tmux/arrangements` | the [saved arrangements](#saved-arrangements): the list (`alt-a` in the session picker), opening, saving, renaming, deleting and `--check` |
 | `config/tmux/popup` | opens a tmux picker in a popup as high as its list (`<picker> --list`, counted first), for the `C-a f`, `w`, `a`, `g` and `P` keys and alt+w's fallback |
 | `config/tmux/picker.zsh` | the shared part of every picker: `picker_modes`, which nvim's pickers ask for their modes too; it also keeps the list and the preview of the tmux pickers current, redrawing only what changed |
 | `~/.tmux/plugins` | the plugins, installed by tpm, outside the repo |
@@ -187,6 +236,9 @@ To look out for
 - resurrect brings back the layout, directories and pane contents, but running programs are not restarted
   (except a few like `vim`), so an agent or dev server shows up as a shell.
 - fzf has no timeout for the second `j`: `jj` in a filter always leaves typing.
+- An arrangement starts every pane in the session's folder: one that was in a subfolder when saved comes back
+  in the folder. A saved window keeps its name, even one tmux had named after its program (`zsh`); a name's
+  spaces are saved as `_`.
 - After a change to `tmux.conf`, reload it (`C-a r`): a running server keeps the old config. One started before
   `@listed` (which hides `_scratch`) lists every session in the pickers, `_scratch` too.
 - The tree can't collapse sessions, tag or run a command on the tagged ones as `choose-tree` does, and a
@@ -207,6 +259,11 @@ Decisions
 - **The current window in bold, not underlined** as tmux 3.8 does by default.
 - **The `,tt` / `,tm` shells in a pane, not a popup**: a popup that keeps its shell running while hidden needs
   a tmux client nested inside it, and that holds every `Esc` for half a second.
+- **Arrangements are a script of our own, not tmuxp or tmuxinator**: the same kind of file, list and keys as
+  AeroSpace's [arrangements](aerospace.md#saved-arrangements), opened from the session picker that already
+  makes sessions, and nothing to install.
+- **Splits saved in percent, not as tmux's layout string**: tmux 3.8 writes a layout as JSON in cells, with
+  pane ids, which can't be written by hand and fits one window size.
 - **Popups centred by the config**: tmux's own centring is a column and a row off.
 - **tmux 3.8's fixed shades mapped onto the ANSI colours**: it colours popups, menus and the prompt from a
   theme of fixed shades (a grey popup background, `skyblue3`, …), which wouldn't follow the theme.

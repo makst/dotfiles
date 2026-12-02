@@ -351,6 +351,7 @@ overwrites them:
 | `slack-views.lua` | nvim's Slack (`;#`, `:Slack`, `gS`) | the Slack views: what's unread, the DMs, a channel or a search, under a name, see [slack](slack.md#views) |
 | `inbox-rules.md` | `inbox_triage` | this Mac's rules for sorting the unread, in plain words: what to mark read, what's a task, see [himalaya](himalaya.md#triage) |
 | `arrangements` | `alt+w`'s `windows --apply` | which apps go on which workspace and display, in what shape, for each number of displays, see [aerospace](aerospace.md#saved-arrangements) |
+| `tmux-arrangements` | the session picker's `alt-a` (`config/tmux/arrangements`) | windows, their splits and what each pane runs, under a name, opened in a project's folder, see [tmux](tmux.md#saved-arrangements) |
 | `forbidden` | `check_dotfiles` | words that must never reach the repo from this Mac, one per line: the company, the work email's domain, work hosts. The checks fail on any of them, in any case, in the repo's files and in the messages of commits not yet pushed. The words stay on this Mac, so the list itself can't leak |
 
 Hosts only one Mac connects to go in `~/.ssh/config` itself, below the line that includes the shared

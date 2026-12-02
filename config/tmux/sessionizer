@@ -6,7 +6,9 @@
 # mark, as the tree does (config/tmux/tmux.conf, "agents (Claude Code or another tool)"; states from
 # config/agent/hooks/tmux-state.sh); the marks and the preview, a session's
 # screen or a directory's files, stay current while it's open. Keys as in every picker (config/tmux/picker.zsh),
-# but it opens ready to type: jj for j/k. `sessionizer --list` prints the lines alone, for fzf's reload.
+# but it opens ready to type: jj for j/k. alt-a (a in normal mode) lists the saved arrangements
+# (config/tmux/arrangements --pick) to open in the session or folder the cursor is on.
+# `sessionizer --list` prints the lines alone, for fzf's reload.
 source ${0:A:h}/picker.zsh
 
 # each line is "key<tab>what fzf shows": a session's id (exact, unlike its name: tmux matches names by prefix)
@@ -25,8 +27,9 @@ if [[ $1 == --list ]]; then
 fi
 
 self=${0:A}
-choice=$("$self" --list | picker session --insert --live "$self --list" --reverse \
-  --header 'Enter switches · sessions, then folders · jj for j/k' \
+choice=$("$self" --list | picker session --insert --live "$self --list" --keys a:alt-a --reverse \
+  --header 'Enter switches · alt-a arrangements · sessions, then folders · jj for j/k' \
+  --bind "alt-a:become('${self:h}/arrangements' --pick {1} ${(q)@})" \
   --preview "$picker_screen || eza -1 --color=always --icons=always --group-directories-first {1}" \
   --preview-window $picker_preview \
   --bind 'focus:transform-preview-label:case {1} in "\$"*) tmux display -p -t {1} " #S:#I #W " ;; *) printf " %s " {1} ;; esac' "$@")

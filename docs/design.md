@@ -100,6 +100,7 @@ hand the job to it instead of doing it their own way.
 | Reading long output | `less`, for anything a renderer has coloured; nvim for man pages | git's pager (delta) and `mdv` (glow) colour their output and hand it to `less`; `man` opens in nvim (`MANPAGER`); bat only colours files in the pickers' previews ([zsh](zsh.md#decisions)) |
 | Choosing from a list | fzf, through `picker` (`config/tmux/picker.zsh`) | tmux popups, AeroSpace's `alt+w` (a Ghostty window of its own), zsh widgets, nvim's fzf-lua; every fzf reads `config/fzf/fzfrc` |
 | Projects | a tmux session per directory, from zoxide's list | `cmd+k` in tmux, `tm` in the shell |
+| Saved layouts | arrangements: AeroSpace's for apps on workspaces and displays (`config/aerospace/windows`), tmux's for a session's windows and panes (`config/tmux/arrangements`) | `a` in `alt+w` and in `cmd+k`, the same list and keys; resurrect brings back what was open after a reboot, an arrangement opens a template, so neither does the other's job |
 | Directories you visit | zoxide | `z`, the project picker (`cmd+k`, and `;p` in zsh's normal mode) |
 | Shell history | atuin | `C-r` in zsh, in the picker |
 | Completing a command line | zsh's completion system, shown in fzf (fzf-tab, the pickers' keys) | a command's own completion first; for one without, `_usage` reads a script's usage lines or a function's comment, or hands a CLI carapace knows to carapace ([zsh](zsh.md#decisions)) |
@@ -269,6 +270,7 @@ from nvim splits up to AeroSpace workspaces. A new key joins one of these famili
 | `Shift+Ctrl+h/j/k/l`: move it that way | `C-w H/J/K/L` (nvim's own) | – (not bound; tmux's own `C-a {` / `}` swap panes) | – (not bound) | `alt+ctrl+shift+h/j/k/l` (the window, through the layout) |
 | split | `,sv` / `,ss` | `cmd+d` / `cmd+shift+d` (`C-a \|` / `C-a -`) | `cmd+t` (a new window) | `alt+e` (side by side / stacked; new windows tile themselves) |
 | list them, pick one | `;b` (open files) | `cmd+j`, in the tree | `cmd+j` (the tree: sessions, windows, panes) | `alt+w` (the tree: displays, workspaces, windows; `alt+j` is focus down) |
+| `a`: saved arrangements, in the list of them | – | – | `a` in `cmd+k` (a session's windows and panes) | `a` in `alt+w` (apps on workspaces and displays) |
 | close | `,q` (the window, without saving) | `cmd+w` (`C-a x`) | `C-a &` (tmux's own); any window or session: `d` in the tree (`cmd+j`) | – (the app closes it: `cmd+w`) |
 
 `Space`, `Backspace` and `,z` in nvim do the same in VS Code and Android Studio, `,=` in VS Code ([vim

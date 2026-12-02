@@ -94,6 +94,8 @@ made for it) is applied by itself within about 7 seconds, and a notification say
 being plugged in or out; it only reads the number of displays, and its errors go to
 `~/.local/state/aerospace-displays.log`. With no arrangement for that number nothing moves.
 
+tmux has the same for a session's windows and panes: [tmux](tmux.md#saved-arrangements).
+
 Saving writes, for each workspace with windows, its display, its shape and its apps in their order; an app on
 two workspaces goes with the first. Each change keeps the file as it was in `arrangements.prev` next to it.
 
