@@ -8,7 +8,7 @@
 --layout=reverse
 --height=60%
 # One frame around the whole picker, its name on the top border (picker sets --border-label), nothing boxed
-# inside it: the query with the count right after it, the list, the preview below a line when shown, and the
+# inside it: the query with the count right after it, the list, the preview on the right behind a line, and the
 # keys in grey at the bottom (picker turns a picker's --header into its footer). Boxes for each part took a
 # quarter of the rows and squeezed the list to a line or two.
 --border=rounded
@@ -20,7 +20,9 @@
 # fzf draws its gutter as ▌ in the text colour on every line; only the current line gets a bar.
 --gutter=' '
 --pointer='▌'
---preview-window=:hidden:border-top:noinfo
+# hidden in a plain fzf (ctrl+/ shows it); the pickers show it from the start (picker_preview in
+# config/tmux/picker.zsh)
+--preview-window=:hidden:right:55%:border-left:noinfo
 # Colours are the terminal's 16 ANSI ones, so they follow the Ghostty theme.
 # The current line: bright text on bright-black behind a blue bar. The count and the keys at the bottom are in
 # the text colour, as bright-black is too close to the background to read text in.

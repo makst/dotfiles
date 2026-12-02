@@ -91,14 +91,14 @@ fzf.setup {
   -- picker_modes' (clear the filter, then quit), and ;; starts the last picker again with its query
   'border-fused',
   -- the prompt and the list in fzf's one frame (fzfrc, which fzf-lua's border-fused turns off: fzf_opts below
-  -- turns it on again), the preview under it
+  -- turns it on again), the preview beside it on the right, as in the tmux pickers
   winopts = {
     height = 0.9,
     width = 0.85,
     border = 'none',
     preview = {
-      layout = 'vertical',
-      vertical = 'down:60%',
+      layout = 'horizontal',
+      horizontal = 'right:55%',
       border = 'rounded',
     },
   },

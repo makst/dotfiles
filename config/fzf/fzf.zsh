@@ -106,13 +106,14 @@ zle -N scratch-tm-widget
 
 # fzf-history-widget (ctrl+r, and / in normal mode; bound in zsh/.zshdefault after atuin's own): atuin's history
 # in fzf, so it looks and works like every other fzf. Newest first, each command once, the commands alone;
-# ctrl+/ shows the selected one whole, with how long it ran (red when it failed), how long ago, its directory
-# and exit code. Keys as in every picker (config/tmux/picker.zsh): it opens ready to type, jj for j/k. Inside
-# a git repo it opens on the repo's commands (atuin's workspace mode), elsewhere on all of them. ctrl+r again
-# cycles atuin's filter modes, named after the count: this repo (workspace), everywhere (global), this Mac
-# (host), this shell (session), this folder (directory); so from the repo's, one ctrl+r shows everything. The
-# mode is kept in the list's label, which has no border to show it. Enter puts the command on the command line
-# to edit, as atuin's enter_accept = false. atuin still records every command; config/atuin/fzf-history lists them.
+# the preview beside them shows the selected one whole, with how long it ran (red when it failed), how long
+# ago, its directory and exit code (ctrl+/ hides it). Keys as in every picker (config/tmux/picker.zsh): it
+# opens ready to type, jj for j/k. Inside a git repo it opens on the repo's commands (atuin's workspace
+# mode), elsewhere on all of them. ctrl+r again cycles atuin's filter modes, named after the count: this repo
+# (workspace), everywhere (global), this Mac (host), this shell (session), this folder (directory); so from
+# the repo's, one ctrl+r shows everything. The mode is kept in the list's label, which has no border to show
+# it. Enter puts the command on the command line to edit, as atuin's enter_accept = false. atuin still
+# records every command; config/atuin/fzf-history lists them.
 typeset -g _fzf_history=${_fzf_dir:h}/atuin/fzf-history
 fzf-history-widget() {
   source $_fzf_picker
