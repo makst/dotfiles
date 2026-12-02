@@ -370,6 +370,27 @@ local function render(buf)
   local win = vim.fn.win_findbuf(buf)[1]
   -- the sign column takes 2, the initials 3
   local width = (win and vim.api.nvim_win_get_width(win) or vim.o.columns) - 2 - (wide and 3 or 0)
+  -- the channel column: 16 columns, 24 in a window of about 155 or more; a name too long for it loses the words it
+  -- shares with another channel in the list (#alert-swe-operations-backend next to #alert-swe-ride-…:
+  -- #…operations-backend), the part that tells them apart, before the end is cut
+  local cwidth = width >= 150 and 24 or 16
+  local channels = {}
+  if wide then for _, row in ipairs(state.rows) do channels[conv(state.ws, row)] = true end end
+  local function cut_channel(name)
+    if vim.fn.strdisplaywidth(name) <= cwidth or not name:match('^[#@]') then return name end
+    local mine = vim.split(name:sub(2), '-', { plain = true })
+    local shared = 0
+    for other in pairs(channels) do
+      if other ~= name and other:sub(1, 1) == name:sub(1, 1) then
+        local theirs = vim.split(other:sub(2), '-', { plain = true })
+        local n = 0
+        while n < #mine - 1 and mine[n + 1] == theirs[n + 1] do n = n + 1 end
+        shared = math.max(shared, n)
+      end
+    end
+    if shared == 0 then return name end
+    return name:sub(1, 1) .. '…' .. table.concat(mine, '-', shared + 1)
+  end
   local last_day, last_channel
   for _, row in ipairs(state.rows) do
     -- a triage list's reason, at the end of each conversation's first row (the text makes room for it)
@@ -386,7 +407,7 @@ local function render(buf)
     local has_files = type(row.files) == 'table' and #row.files > 0
     local head, c0 = look.head(when(row.ts), dated and date or nil, not dated and (has_files and '  ' or '   ') or nil)
     local c1 = #head
-    if wide then head = head .. fit(conv(state.ws, row), 16) .. '  ' end
+    if wide then head = head .. fit(cut_channel(conv(state.ws, row)), cwidth) .. '  ' end
     local c2 = #head
     local name = who(state.ws, row.user, row.username)
     head = head .. fit(look.short(name), 16)
@@ -1156,15 +1177,39 @@ function sidebar.sections()
     for _, c in pairs(s and s.convs or {}) do table.insert(lists_of[c.dm and 'dms' or 'channels'], c) end
     local note
     if not (s and (s.at or s.saved)) then note = (s and s.failed) and 'not loaded: R tries again' or 'loading…' end
-    for _, part in ipairs({ { 'channels', 'Channels' }, { 'dms', 'DMs' } }) do
-      local cs = lists_of[part[1]]
+    -- channels whose names start with the same word, three or more (#alert-…, #ext-…), get a section of their
+    -- own, named for the word, their entries without it, so the part that tells them apart fits the 30 columns
+    local by_word, parts = {}, {}
+    for _, c in ipairs(lists_of.channels) do
+      local word = c.name:match('^(#[^-]+%-)[^-]')
+      if word then by_word[word] = (by_word[word] or 0) + 1 end
+    end
+    local grouped = {}
+    for _, c in ipairs(lists_of.channels) do
+      local word = c.name:match('^(#[^-]+%-)[^-]')
+      if word and by_word[word] >= 3 then
+        grouped[word] = grouped[word] or {}
+        table.insert(grouped[word], c)
+      end
+    end
+    local words = vim.tbl_keys(grouped)
+    table.sort(words)
+    for _, word in ipairs(words) do table.insert(parts, { grouped[word], word, word }) end
+    table.insert(parts, { vim.tbl_filter(function(c)
+      local word = c.name:match('^(#[^-]+%-)[^-]')
+      return not (word and grouped[word])
+    end, lists_of.channels), 'Channels' })
+    table.insert(parts, { lists_of.dms, 'DMs' })
+    for _, part in ipairs(parts) do
+      local cs, prefix = part[1], part[3]
       table.sort(cs, function(a, b)
         if (a.mentions > 0) ~= (b.mentions > 0) then return a.mentions > 0 end
         return a.name:lower() < b.name:lower()
       end)
       local section = { name = name(part[2]), note = note or (#cs == 0 and 'nothing unread' or nil), entries = {} }
       for _, c in ipairs(cs) do
-        table.insert(section.entries, { id = 'conv\0' .. ws .. '\0' .. c.id, text = c.name, badge = badge(c),
+        local text = prefix and c.name:sub(#prefix + 1) or c.name
+        table.insert(section.entries, { id = 'conv\0' .. ws .. '\0' .. c.id, text = text, badge = badge(c),
           mentions = c.mentions > 0, unread = true,
           open = function() M.open(ws, 'channel', { id = c.id, name = c.name }) end,
           current = cur ~= nil and cur.ws == ws and cur.kind == 'channel' and cur.key == c.id })

@@ -26,25 +26,28 @@ What it is
   link shows only its label, underlined (`gx` opens it), `:wave:` shows as the emoji (a workspace's own emoji
   stay `:name:`), and an app slackcli can't name is `App`. A bullet's or an emoji's wrapped lines go on under
   the text after it; the window's bar names the channel and the thread, and which message of the list it is.
-  A list row starts with a gutter of four columns as in mail's list, so the two line up: `` (a paperclip)
-  in the third when the message has files (mail's `•` unread and `*` flagged have no counterpart: slackcli's
-  messages say nothing of being saved or of a channel's read position). Then the time, the channel (dim), the
-  sender (`Penelope C.`, a handle as a name: `Justyna K.`; an app slackcli can't name: a gear and `App`), the
-  message on one line with its markup drawn and its line breaks as `·` (a bot's message, or one that is only a
-  link, starts with its card: Rootly's alert, a link's title) and, when it has replies, `↳ 12` at the end.
-  Each sender's name is in a colour picked from the name, after two initials in the same colour (not in a
-  channel's own list), and a bot's row is dim all through. Where most days have one message (a quiet
-  channel), the day goes in the row in place of the gutter and is left out where the row above has it;
-  elsewhere each day has a bold
-  line with a dim rule above its first message, and a blank line above that (`Today`, `Yesterday`, then
-  `Thu 27 Nov`; in a thread only when it spans days). Reactions are chips, yours underlined in the accent; the
-  list leaves them out. The message under the cursor has a green bar in the sign column (all its lines, in the
-  reader), the status line shows the mode, the list's name and `● ok`, `refreshing…` or the last error, and
-  the focused window's bar is in the accent, the other one dim.
+  A list row starts with a gutter of four columns as in mail's list, so the two line up: `` (a paperclip) in
+  the third when the message has files (mail's `•` unread and `*` flagged have no counterpart: slackcli's
+  messages say nothing of being saved or of a channel's read position). Then the time, the channel (dim; 16
+  columns, 24 in a wide window; a name too long for it drops the words it shares with another channel in the
+  list, `#…operations-backend`), the sender (`Penelope C.`, a handle as a name: `Justyna K.`; an app slackcli
+  can't name: a gear and `App`), the message on one line with its markup drawn and its line breaks as `·` (a
+  bot's message, or one that is only a link, starts with its card: Rootly's alert, a link's title) and, when
+  it has replies, `↳ 12` at the end. Each sender's name is in a colour picked from the name, after two
+  initials in the same colour (not in a channel's own list), and a bot's row is dim all through. Where most
+  days have one message (a quiet channel), the day goes in the row in place of the gutter and is left out
+  where the row above has it; elsewhere each day has a bold line with a dim rule above its first message, and
+  a blank line above that (`Today`, `Yesterday`, then `Thu 27 Nov`; in a thread only when it spans days).
+  Reactions are chips, yours underlined in the accent; the list leaves them out. The message under the cursor
+  has a green bar in the sign column (all its lines, in the reader), the status line shows the mode, the
+  list's name and `● ok`, `refreshing…` or the last error, and the focused window's bar is in the accent, the
+  other one dim.
   A sidebar on the left of the tab lists this Mac's views and the channels and DMs that have unread messages,
   each with a count in bold on the right (the number of unread messages, `3+` when more are unread than were
   read, `•` when Slack only says there are some, `@1` in orange for mentions of you; a DM with mentions shows
-  only the `@1`). The header names the workspace; a section folds with `za`, and the entry of the list on the
+  only the `@1`). Three or more unread channels whose names start with the same word (`#alert-…`, `#ext-…`) have
+  a section of their own, named for the word, their entries without it. The header names the workspace; a
+  section folds with `za`, and the entry of the list on the
   right has the green bar. `,e` shows and hides it. Only the focused bar is a filled block: counts and
   initials are coloured text, so the one colour that stands out is a mention.
   `config/nvim/lua/user/slack` is a thin layer: every list and action is a `slackcli --json` command, so nvim
