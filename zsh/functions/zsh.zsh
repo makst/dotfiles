@@ -188,7 +188,7 @@ function zi() {
   local dir
   source $_fzf_picker
   dir=$({ for dir in ${(f)"$(zoxide query --list -- "$@")"}; print -r -- "$dir"$'\t'"${dir/#$HOME/~}" } |
-    picker directories --insert --header 'type to filter, jj for j/k · Enter goes there · Esc quits' \
+    picker directories --insert --header 'Enter goes there · jj for j/k' \
       --preview 'eza --tree --level=2 --color=always --icons=always {1}' --preview-window $picker_preview) || return
   __zoxide_cd "${dir%%$'\t'*}"
 }

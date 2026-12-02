@@ -7,20 +7,26 @@
 --multi
 --layout=reverse
 --height=60%
-# The input, the list and the preview each in a box of their own: one border around all of them leaves the
-# input and the list a column short of the edge when the preview is below.
---input-border=rounded
---list-border=rounded
-# the header (each picker's line of keys) in the list's box, above a line: on its own it floats unboxed
-# between the input and the list, and at the very top in normal mode, where the input is hidden
---header-border=inline
---info=inline-right
+# One frame around the whole picker, its name on the top border (picker sets --border-label), nothing boxed
+# inside it: the query with the count right after it, the list, the preview below a line when shown, and the
+# keys in grey at the bottom (picker turns a picker's --header into its footer). Boxes for each part took a
+# quarter of the rows and squeezed the list to a line or two.
+--border=rounded
+--border-label-pos=3
+--no-separator
+--info=inline:'  '
+# the count without fzf's flags after it ("2/269", not "2/269 +T")
+--info-command='echo "${FZF_INFO%% +*}"'
 # fzf draws its gutter as ▌ in the text colour on every line; only the current line gets a bar.
 --gutter=' '
---preview-window=:hidden
+--pointer='▌'
+--preview-window=:hidden:border-top:noinfo
 # Colours are the terminal's 16 ANSI ones, so they follow the Ghostty theme.
---color='fg:-1,bg:-1,hl:green,fg+:bright-white,bg+:bright-black,hl+:bright-green'
---color='info:yellow,prompt:blue,pointer:magenta,marker:green,spinner:cyan,header:cyan,border:bright-black,gutter:-1'
+# The current line is bright and bold behind a blue bar, with no background: the only grey there is
+# (bright-black) is the dim text's, too light behind text.
+--color='fg:-1,bg:-1,hl:green,fg+:bright-white:bold,bg+:-1,hl+:bright-green'
+--color='info:bright-black,prompt:blue,pointer:blue,marker:green,spinner:cyan,header:bright-black,footer:bright-black'
+--color='border:bright-black,label:white,preview-border:bright-black,gutter:-1'
 --preview '([[ -f {} ]] && (bat --style=numbers --color=always {} || cat {})) || ([[ -d {} ]] && eza --tree --level=2 --color=always --icons=always {}) || echo {} 2> /dev/null | head -200'
 # ctrl-/ for the preview, with ctrl-alt-n/p that scroll it half a page: ? is a character to type here, and in
 # the pickers' normal mode it lists the keys, as ? does everywhere else (picker_modes, config/tmux/picker.zsh)

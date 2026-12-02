@@ -10,22 +10,26 @@
 source ${0:A:h}/picker.zsh
 
 # each line is "key<tab>what fzf shows": a session's id (exact, unlike its name: tmux matches names by prefix)
-# with its name and agent's mark in ANSI colours, or a directory's path, shown as ~/… when under $HOME
+# with its name and what its agent is doing in a word (waiting, done, working) in the tmux marks' colours, or
+# a directory's path with its name first and the folder it's in after it, in grey, as ~/… when under $HOME
+typeset -A words=(waiting $'\e[33mwaiting\e[0m' done $'\e[32mdone\e[0m' working $'\e[36mworking\e[0m')
 if [[ $1 == --list ]]; then
   for line in ${(f)"$(tmux list-sessions -f '#{?@listed,#{E:@listed},1}' -F '#{session_id}'$'\t''#S'$'\t''#{E:@agent-session-state}' 2> /dev/null)"}; do
     fields=("${(@ps:\t:)line}")
-    print -r -- "$fields[1]"$'\t'"$fields[2]${fields[3]:+ $picker_marks[$fields[3]]}"
+    print -r -- "$fields[1]"$'\t'"${(r:24:)fields[2]} $words[$fields[3]]"
   done
-  for dir in ${(f)"$(zoxide query --list)"}; print -r -- "$dir"$'\t'"${dir/#$HOME/~}"
+  for dir in ${(f)"$(zoxide query --list)"}; do
+    print -r -- "$dir"$'\t'"${(r:24:)${dir:t}:-/} "$'\e[90m'"${${dir:h}/#$HOME/~}"$'\e[0m'
+  done
   exit 0
 fi
 
 self=${0:A}
 choice=$("$self" --list | picker session --insert --live "$self --list" --reverse \
-  --header 'type to filter, jj for j/k · Enter switches · Esc quits · sessions, then directories' \
+  --header 'Enter switches · sessions, then folders · jj for j/k' \
   --preview "$picker_screen || eza -1 --color=always --icons=always --group-directories-first {1}" \
   --preview-window $picker_preview \
-  --bind 'focus:transform-preview-label:case {1} in "\$"*) tmux display -p -t {1} " #S:#I #W " ;; *) printf " %s " {2} ;; esac' "$@")
+  --bind 'focus:transform-preview-label:case {1} in "\$"*) tmux display -p -t {1} " #S:#I #W " ;; *) printf " %s " {1} ;; esac' "$@")
 [[ -z $choice ]] && exit 0
 choice=${choice%%$'\t'*}
 

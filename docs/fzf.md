@@ -18,10 +18,11 @@ What it is
 
 - **One look everywhere**: every fzf, in the shell, in tmux popups and in nvim (fzf-lua,
   [nvim](nvim.md#finding-things)), reads the same `config/fzf/fzfrc`. fzf takes 60 % of the screen below
-  the command line instead of going full screen, with its prompt and best matches at the top. The prompt, the
-  list and the preview each sit in a rounded box of their own, all the same width; a picker's header (its line
-  of keys) sits at the top of the list's box, above a line. A bar marks the current line only. Previews show
-  files with bat and directories as an eza tree. Colours are ANSI ones and follow the [theme](theme.md).
+  the command line instead of going full screen, with its prompt and best matches at the top. One rounded frame
+  holds it all, the picker's name on its top edge: the prompt with the count right after it (`2/269`), the
+  list, the preview below a line when you show it, and a picker's keys in grey at the bottom. A blue bar and
+  bright, bold text mark the current line only. Previews show files with bat and directories as an eza tree.
+  Colours are ANSI ones and follow the [theme](theme.md).
 - **Search syntax** worth remembering: `'exact`, `^prefix`, `suffix$`, `!exclude`, and `a | b` for either.
 
 Completing with Tab (fzf-tab)
@@ -77,7 +78,7 @@ Keys
 |---|---|
 | `Tab` / `Shift+Tab` | mark / unmark (not in the [pickers](tmux.md#pickers): they take one line) |
 | `Alt+a` | mark all (`C-a` is the tmux prefix) |
-| `C-/` | show / hide the preview (hidden by default, shown from the start in the pickers); `?` is a character to type, in the pickers' normal mode it lists the keys |
+| `C-/` | show / hide the preview (hidden until you ask, in the pickers too; nvim's show it from the start); `?` is a character to type, in the pickers' normal mode it lists the keys |
 | `C-Alt+n` / `C-Alt+p` | scroll the preview half a page |
 | `C-y` | copy the marked entries to the clipboard |
 | `C-n` / `C-p`, `C-j` / `C-k` or arrows | move, while typing too (`C-n` / `C-p` as in nvim's completion) |

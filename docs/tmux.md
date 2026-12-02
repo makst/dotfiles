@@ -35,20 +35,22 @@ zoxide knows, most used first, those in your home as `~/…`. Choosing a directo
 after it, or switches to it if it exists. Outside tmux, `tm` attaches. So the directories you `z` into in the
 shell are the projects you can jump to ([zsh](zsh.md#jumping-to-a-directory)).
 
-It opens in a popup that looks like fzf in the shell: the terminal's background, rounded boxes, the theme's
-colours. The preview, below the list as in the tree and the agents picker, shows a session's screen or a
-directory's files, and its label which one; the sessions' agent marks and the preview update while it's
-open. It opens ready to type; `jj` switches to moving with `j`/`k` ([picker keys](#picker-keys)).
+It opens in a popup that looks like fzf in the shell, 64 % of the window wide and 60 % high: one rounded
+frame, the theme's colours. A session says what its agent is doing in a word (`waiting`, `done`, `working`);
+a directory shows its name, then the folder it's in, in grey. The preview, hidden until `ctrl+/` as in every
+picker, shows a session's screen or a directory's files, and its label which one; the agents' states and the
+preview update while it's open. It opens ready to type; `jj` switches to moving with `j`/`k`
+([picker keys](#picker-keys)).
 
 ### Tree
 
 `cmd+j` shows every session and window, drawn as tmux's own tree (`choose-tree`): `├─>` / `└─>` lines, a
-session's window count and whether it's attached, window flags (`*` current, `-` last), and the panes of
-windows that have more than one. Each line carries the mark of its most urgent agent and what its agents work
-on. It's fzf in a popup, so it has the [picker keys](#picker-keys); it opens on the current window, list and
-preview update while it's open, and the preview's label says which window it shows. `Enter` switches to the
-session, window or pane. Two keys act on the line, in normal mode as in nvim's pickers (`alt-` the same letter
-while filtering):
+session's window count and whether it's attached, each window's number and name as in the status bar, and
+the panes of windows that have more than one. Each line carries the mark of its most urgent agent and what its
+agents work on. It's fzf in a popup, so it has the [picker keys](#picker-keys); it opens on the current
+window, list and preview update while it's open, and the preview's label says which window it shows.
+`Enter` switches to the session, window or pane. Two keys act on the line, in normal mode as in nvim's
+pickers (`alt-` the same letter while filtering):
 
 | Key | Action |
 |---|---|
@@ -65,8 +67,11 @@ and `kex`, the shell's history search (`C-r`, [zsh](zsh.md#searching-history)), 
 and work like nvim: a normal mode to move and an insert mode to type a filter. The session picker,
 `change_theme`, the history search and nvim's pickers open ready to type, the others in normal mode. The
 filter box stays on screen in both modes, so the list doesn't jump when you start or stop typing; the prompt
-shows the mode: `session> ` while typing, `session: ` in normal mode, where an empty filter says `/ to
-filter` in grey. A picker appears with its list already in and closes as soon as you leave it.
+shows the mode, as zsh's does: `❯` while typing, `❮` in normal mode, where an empty filter says `/ to filter`
+in grey. The picker's name is on its frame, its own keys in grey at the bottom (`? keys` there in normal
+mode), and the preview is hidden until `ctrl+/`, so the list has the whole picker. tmux's pickers open in a
+popup 64 % wide and 60 % high, GitHub's 80 % for its long titles. A picker appears with its list already in
+and closes as soon as you leave it.
 
 ### Status bar
 
@@ -136,7 +141,7 @@ sends for you, see [ghostty](ghostty.md).
 | `Esc` | both | clear the filter and go back to the mode the picker opened in; there, with no filter, quit |
 | `q` | normal | quit |
 | `Enter` | both | choose the line |
-| `?` | normal | list the keys below the list (the list's label, `? keys`, says so); `?` again hides them |
+| `?` | normal | list the keys at the bottom, in place of the picker's own; `?` again brings those back |
 | `ctrl+/` | both | show / hide the preview (every fzf list, see [fzf](fzf.md#inside-any-fzf-list)) |
 
 ### Copy and paste

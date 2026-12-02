@@ -23,7 +23,7 @@ function gsw() {
   branch=$(git for-each-ref --sort=-committerdate --format=$'%(refname:short)\t%(refname:short)\t\e[90m%(committerdate:relative) · %(subject)\e[0m' \
       --exclude 'refs/remotes/*/HEAD' refs/heads refs/remotes |
     picker branches --insert --with-nth $'{2}\t{3}' --nth 1 --tabstop 2 \
-      --header 'type to filter (branch names), jj for j/k · Enter switches · Esc quits' \
+      --header 'branch names · Enter switches · jj for j/k' \
       --preview 'git log --oneline --graph --color=always -20 {1}' --preview-window $picker_preview) || return
   branch=${branch%%$'\t'*}
   # a remote branch: switch to the local one of that name, which git creates tracking the remote
@@ -48,7 +48,7 @@ function gfix() {
   base=$(git rev-parse --abbrev-ref --symbolic-full-name @{upstream} 2> /dev/null)
   [[ -n $base && $(git rev-list --count $base..HEAD) -gt 0 ]] || base=$(git merge-base HEAD origin/main 2> /dev/null || git merge-base HEAD main)
   commit=$(git log --format=$'%H\t%h %s \e[90m%cr\e[0m' $base..HEAD |
-    picker fixup --insert --header 'type to filter, jj for j/k · Enter makes the fixup · Esc quits' \
+    picker fixup --insert --header 'Enter makes the fixup · jj for j/k' \
       --preview 'git show --stat --patch --color=always {1}' --preview-window $picker_preview) || return
   git commit --fixup ${commit%%$'\t'*}
 }

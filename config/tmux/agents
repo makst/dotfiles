@@ -24,7 +24,7 @@ fi
 
 self=${0:A}
 choice=$("$self" --list | picker agent --live "$self --list" \
-  --header 'j/k move · Enter switches · / filters, jj back · q quits · cmd+j for every window' \
+  --header 'Enter switches · cmd+j every window' \
   --preview "$picker_screen" --preview-window "$picker_preview,follow" --bind $picker_label "$@")
 [[ -n $choice ]] && tmux switch-client -t "${choice%%$'\t'*}"
 exit 0

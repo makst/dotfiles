@@ -13,7 +13,7 @@ if [[ -z $list ]]; then
   exit 0
 fi
 choice=$(print -r -- $list | picker buffer \
-  --header 'j/k move · Enter pastes · / filters, jj back · q quits' \
+  --header 'Enter pastes' \
   --preview 'tmux show-buffer -b {1}' --preview-window "$picker_preview,wrap" "$@")
 [[ -n $choice ]] && tmux paste-buffer -b "${choice%%$'\t'*}"
 exit 0

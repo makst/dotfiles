@@ -149,7 +149,7 @@ fi
 # The action goes in double quotes: fzf fills {1} into the command already single-quoted.
 action() { print -r -- "${1}:transform:[ \"\$FZF_PROMPT\" = 'github: ' ] && echo \"${2}\" || echo 'put(${1})'" }
 choice=$(print -r -- $list | picker github --live "$self --list" \
-  --header 'Enter opens · c checks out · f fixes CI · r marks read · R reruns failed · / filters · q quits' \
+  --header 'Enter opens · c checks out · f fixes CI · r marks read · R reruns failed' \
   --preview "$self --preview {1}" --preview-window "$picker_preview,wrap" \
   --bind "focus:transform-preview-label:$self --label {1}" \
   --bind "$(action c "become($self --checkout {1})")" \

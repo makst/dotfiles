@@ -286,7 +286,7 @@ function agent_resume() {
     # keys as in every picker (config/tmux/picker.zsh): opens in normal mode, / filters, jj back to j/k
     source $_fzf_picker
     row=$(print -rl -- $shown | picker resume \
-      --header 'j/k move · Enter resumes · / filters, jj back · q quits' \
+      --header 'Enter resumes' \
       --preview "$(_agent_preview_cmd)" --preview-window "$picker_preview,wrap,follow") || return 0
     row=${(M)rows:#${(b)row%%$'\t'*}$'\t'*}
   fi
@@ -352,7 +352,7 @@ function _agent_resume_search() {
   source $_fzf_picker
   row=$(picker search --insert --disabled --query "$text" \
     --bind "start:+reload:$reload" --bind "change:reload:$reload" \
-    --header 'type to search · jj then j/k move · Enter resumes · Esc clears, then quits' \
+    --header 'type to search · Enter resumes · jj for j/k' \
     --preview "$(_agent_preview_cmd)" --preview-window "$picker_preview,wrap,follow") || return 0
   local -a cols=("${(@ps:\t:)row}")
   _agent_resume_at $cols[1] $cols[3] $cols[4]
@@ -406,7 +406,7 @@ function _agent_resume_runs() {
   fi
   source $_fzf_picker
   row=$(print -r -- $rows | picker runs \
-    --header 'when · tool · model · time in turns · turns · checks · commits · project · task — Enter resumes · / filters · q quits' \
+    --header='when · tool · model · time in turns · turns · checks · commits · project · task' --header 'Enter resumes' \
     --preview "$(_agent_preview_cmd)" --preview-window "$picker_preview,wrap,follow") || return 0
   local -a cols=("${(@ps:\t:)row}")
   _agent_resume_at $cols[1] $cols[3] $cols[4]

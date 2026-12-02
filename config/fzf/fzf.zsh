@@ -27,7 +27,7 @@ find_file() {
   (( $# )) || set -- fd --type f --type l --hidden --exclude .git --color never
   local file
   file=$("$@" | awk '{ print $0 "\t" $0 }' |
-    picker files --insert --header 'type to filter, jj for j/k · Enter opens · Esc quits' \
+    picker files --insert --header 'Enter opens · jj for j/k' \
       --preview 'bat --color=always --style=numbers {1}' --preview-window $picker_preview) || return
   print -r -- ${file%%$'\t'*}
 }
@@ -42,7 +42,7 @@ fif() {
   # stdin keeps fzf from listing FZF_DEFAULT_COMMAND's files first.
   match=("${(@ps:\t:)$(: | picker grep --insert --disabled --query "$1" --no-track \
     --bind "start:reload:$rg" --bind "change:reload:$rg" --with-nth '{1}:{2}: {3..}' \
-    --header 'type to grep, jj for j/k · Enter opens at the line · Esc quits' \
+    --header 'type to grep · Enter opens at the line · jj for j/k' \
     --preview 'bat --color=always --style=numbers --highlight-line {2} --line-range $(( {2} > 10 ? {2} - 10 : 1 )): {1}' \
     --preview-window $picker_preview)}")
   (( $#match >= 2 )) || return 1
@@ -85,7 +85,7 @@ commands-widget() {
   local choice
   # ranked by the match (--sort), and no --track: it holds the cursor on a line while the best match moves up
   choice=$(zsh_commands | picker commands --insert --sort --no-track \
-    --header 'type a name or what it does, jj for j/k · Enter puts it on the command line · Esc quits' \
+    --header 'a name or what it does · Enter puts it on the command line · jj for j/k' \
     --preview 'bat --color=always --style=numbers --highlight-line {4} --line-range {5}: {3}' \
     --preview-window $picker_preview)
   zle reset-prompt
@@ -105,14 +105,14 @@ zle -N scratch-tt-widget
 zle -N scratch-tm-widget
 
 # fzf-history-widget (ctrl+r, and / in normal mode; bound in zsh/.zshdefault after atuin's own): atuin's history
-# in fzf, so it looks and works like every other fzf. Newest first, each command once, with how long it ran
-# (red when it failed) and how long ago; typing filters the commands only. Keys as in every picker
-# (config/tmux/picker.zsh): it opens ready to type, jj for j/k. Inside a git repo it opens on the repo's
-# commands (atuin's workspace mode), elsewhere on all of them. ctrl+r again cycles atuin's filter modes, shown
-# on the list's border: workspace (the git repo), global, host, session, directory; so from the repo's, one
-# ctrl+r shows everything. ? shows the whole command
-# with its directory and exit code. Enter puts the command on the command line to edit, as atuin's
-# enter_accept = false. atuin still records every command; config/atuin/fzf-history lists them.
+# in fzf, so it looks and works like every other fzf. Newest first, each command once, the commands alone;
+# ctrl+/ shows the selected one whole, with how long it ran (red when it failed), how long ago, its directory
+# and exit code. Keys as in every picker (config/tmux/picker.zsh): it opens ready to type, jj for j/k. Inside
+# a git repo it opens on the repo's commands (atuin's workspace mode), elsewhere on all of them. ctrl+r again
+# cycles atuin's filter modes, named after the count: this repo (workspace), everywhere (global), this Mac
+# (host), this shell (session), this folder (directory); so from the repo's, one ctrl+r shows everything. The
+# mode is kept in the list's label, which has no border to show it. Enter puts the command on the command line
+# to edit, as atuin's enter_accept = false. atuin still records every command; config/atuin/fzf-history lists them.
 typeset -g _fzf_history=${_fzf_dir:h}/atuin/fzf-history
 fzf-history-widget() {
   source $_fzf_picker
@@ -125,11 +125,17 @@ fzf-history-widget() {
   # kept the cursor on what the first j of jj matched
   local choice mode=global
   git rev-parse --is-inside-work-tree &> /dev/null && mode=workspace
+  local where='case $FZF_LIST_LABEL in
+      " workspace ") w="this repo" ;; " global ") w=everywhere ;; " host ") w="this Mac" ;;
+      " session ") w="this shell" ;; *) w="this folder" ;;
+    esac
+    echo "${FZF_INFO%% +*} · $w"'
   choice=$($_fzf_history $mode | picker history --insert --read0 --sort --scheme history --tabstop 1 \
-    --with-nth $'{1}\t{4}' --nth 2 --no-track --accept-nth 4 --list-label " $mode " --query "$BUFFER" \
-    --header 'type to filter, jj for j/k · ctrl+r cycles repo (workspace), global, host, session, directory · ctrl+/ whole command' \
+    --with-nth 4 --nth 1 --no-track --accept-nth 4 --list-label " $mode " --query "$BUFFER" \
+    --info-command $where \
+    --header 'Enter edits · ctrl+r widens · jj for j/k' \
     --bind "ctrl-r:transform:$cycle" \
-    --preview $'printf "\e[90m%s · exit %s\e[0m\n\n%s\n" {2} {3} {4}' --preview-window "${picker_preview/nohidden/hidden},wrap")
+    --preview $'printf "%s\e[90m · %s · exit %s\e[0m\n\n%s\n" {1} {2} {3} {4}' --preview-window "$picker_preview,wrap")
   [[ -n $choice ]] && BUFFER=$choice CURSOR=$#choice
   zle reset-prompt
 }

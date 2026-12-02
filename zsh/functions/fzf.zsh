@@ -28,7 +28,7 @@ function mdv() {
   local file
   source $_fzf_picker
   file=$(fd --extension md . "${1:-.}" | awk '{ print $0 "\t" $0 }' |
-    picker markdown --header 'j/k move · Enter reads · / filters, jj back · q quits' \
+    picker markdown --header 'Enter reads' \
       --preview "glow -s ${(q)style} -w \$FZF_PREVIEW_COLUMNS {1}" --preview-window $picker_preview) || return
   glow -p -s "$style" "${file%%$'\t'*}"
 }

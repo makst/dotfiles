@@ -29,7 +29,7 @@ function change_theme() {
   # the best match first, as it's a name you type; the list shows it without the base16- in front
   scheme=$(print -rl -- $colors/base16-*.vim(N:t:r) | awk '{ print $0 "\t" substr($0, 8) }' |
     picker "$mode scheme" --insert --sort \
-      --header "the scheme for $mode mode · type to filter, jj for j/k · Enter picks · Esc quits") || return
+      --header "the scheme for $mode mode · Enter picks · jj for j/k") || return
   scheme=${scheme%%$'\t'*}
 
   # base16 -> ANSI the way tinted-terminal maps it

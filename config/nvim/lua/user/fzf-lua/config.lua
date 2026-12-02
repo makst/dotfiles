@@ -1,7 +1,8 @@
 -- fzf-lua: every picker in nvim (the ; keys in user/fzf-lua/keymaps, codetour's in user/codetour/picker,
 -- vim.ui.select, xcodebuild's) runs the real fzf, so it looks and behaves like the shell's and tmux's: fzf
--- reads config/fzf/fzfrc (FZF_DEFAULT_OPTS_FILE, from config/fzf/fzf.zsh) for the borders, colours and keys, and the
--- normal mode (jj, j/k, q) is the tmux pickers' (picker_modes in config/tmux/picker.zsh).
+-- reads config/fzf/fzfrc (FZF_DEFAULT_OPTS_FILE, from config/fzf/fzf.zsh) for the frame, colours and keys, and
+-- the normal mode (jj, j/k, q), the prompts and the name on the frame are the tmux pickers' (picker_modes in
+-- config/tmux/picker.zsh).
 local status, fzf = pcall(require, 'fzf-lua')
 if (not status) then return end
 
@@ -14,7 +15,7 @@ local picker_zsh = vim.fn.fnamemodify(vim.uv.fs_realpath(vim.fn.stdpath('config'
 local modes_cache = {}
 
 -- modes(name, keys) -> fzf_args
--- fzf's options for the picker's two modes, opening ready to type, with the prompt "<name>> ". keys are the
+-- fzf's options for the picker's two modes, opening ready to type, with the prompt "❯ ". keys are the
 -- picker's own normal-mode keys, each with the key it presses (e.g. 'd:alt-d'). Quitting goes through fzf-lua's
 -- esc action, which keeps the query for ;; (resume); ? in normal mode presses f1 (keymaps.help_actions). Asked from zsh once per name and kept: picker_modes is
 -- the one definition of these keys.
@@ -36,9 +37,9 @@ local function modes(name, keys)
 end
 
 -- picker(name, opts, keys) -> opts
--- A picker's options: opts with the prompt "<name>> " and the two modes (see modes).
+-- A picker's options: opts with the prompt "❯ ", its name on the frame and the two modes (see modes).
 function M.picker(name, opts, keys)
-  return vim.tbl_extend('force', opts or {}, { prompt = name .. '> ', fzf_args = modes(name, keys) })
+  return vim.tbl_extend('force', opts or {}, { prompt = '❯ ', fzf_args = modes(name, keys) })
 end
 
 -- keys(): every key with a desc in normal, visual, operator-pending, insert and terminal mode, as "mode  key
@@ -89,7 +90,8 @@ fzf.setup {
   -- fzf-lua's default profile without 'hide', whose Esc hides the picker in nvim before fzf sees it: Esc is
   -- picker_modes' (clear the filter, then quit), and ;; starts the last picker again with its query
   'border-fused',
-  -- the prompt and the list in fzf's own boxes (fzfrc), the preview under them, as in the tmux pickers
+  -- the prompt and the list in fzf's one frame (fzfrc, which fzf-lua's border-fused turns off: fzf_opts below
+  -- turns it on again), the preview under it
   winopts = {
     height = 0.9,
     width = 0.85,
@@ -102,7 +104,7 @@ fzf.setup {
   },
   -- fzfrc's colours (ANSI, so they follow the theme) and its own height inside the window
   fzf_colors = false,
-  fzf_opts = { ['--height'] = '100%', ['--cycle'] = true },
+  fzf_opts = { ['--height'] = '100%', ['--cycle'] = true, ['--border'] = 'rounded' },
   keymap = keymaps.picker_keys,
   actions = { files = keymaps.file_actions },
   files = { cwd_prompt = false },

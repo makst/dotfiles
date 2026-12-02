@@ -57,14 +57,14 @@ Searching history
 ---
 - Type the start of a command and press `↑`: only entries starting with it come up. A grey suggestion from
   history appears as you type; `→` or `End` accepts it.
-- `C-r` (`/` in normal mode) opens atuin's history in fzf: newest first, each command once, with how long it
-  ran (red when it failed) and how long ago. Inside a git repo it starts with that repo's commands, elsewhere
-  with all of them.
+- `C-r` (`/` in normal mode) opens atuin's history in fzf: newest first, each command once, the commands
+  alone. Inside a git repo it starts with that repo's commands, elsewhere with all of them.
 - Type to search; `jj` switches to moving with `j`/`k`, as in every picker
-  ([picker keys](tmux.md#picker-keys)). `C-r` again cycles the filter, shown on the list's border: this git
-  repo (`workspace`), everywhere (`global`), this Mac (`host`), this session, this directory. From the repo's
-  list, one `C-r` shows everything.
-- `ctrl+/` shows the whole command, wrapped, with its directory and exit code. `Enter` puts the command on the
+  ([picker keys](tmux.md#picker-keys)). `C-r` again cycles the filter, named after the count: this repo
+  (atuin's `workspace`), everywhere (`global`), this Mac (`host`), this shell (`session`), this folder. From
+  the repo's list, one `C-r` shows everything.
+- `ctrl+/` shows the whole command, wrapped, with how long it ran (red when it failed), how long ago, its
+  directory and exit code. `Enter` puts the command on the
   command line, ready to edit or run.
 - `atuin stats` shows your most used commands; `atuin search --exit 0 --cwd . <text>` searches from scripts;
   `atuin search -i` opens atuin's own search.

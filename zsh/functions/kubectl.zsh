@@ -11,7 +11,7 @@ function _kube_pick() {
   source $_fzf_picker
   local line
   line=$("$@" | awk '{ print $1 "\t" $0 }' |
-    picker $name --insert --header "type to filter, jj for j/k · Enter $header · Esc quits" \
+    picker $name --insert --header "Enter $header · jj for j/k" \
       --preview $preview --preview-window $picker_preview) || return
   print -r -- ${line%%$'\t'*}
 }

@@ -44,9 +44,9 @@ fi
 if [[ $1 == --list ]]; then
   title='#{s/^✳ //:pane_title}'
   rows=(${(f)"$(tmux list-panes -a -f '#{?@listed,#{E:@listed},1}' -F "$(print -rl -- '#{session_id}' '#S' '#{session_windows}' \
-    '#{?session_attached, (attached),}' '#{E:@agent-session-state}' '#{window_id}' '#I' '#W#{window_flags}' \
+    '#{?session_attached, (attached),}' '#{E:@agent-session-state}' '#{window_id}' '#I' '#W' \
     '#{window_end_flag}' '#{window_panes}' '#{E:@agent-window-state}' "#{P:#{?#{E:@agent-pane}, $title,}}" \
-    '#{pane_id}' '#P' '#{pane_current_command}#{?pane_active,*,}' '#{@agent}' "#{?#{E:@agent-pane}, $title,}" \
+    '#{pane_id}' '#P' '#{pane_current_command}' '#{@agent}' "#{?#{E:@agent-pane}, $title,}" \
     | paste -sd $'\t' -)")"})
   session= window=
   for i in {1..$#rows}; do
@@ -60,11 +60,11 @@ if [[ $1 == --list ]]; then
     (( f[9] )) && branch='└─>' stem='    ' || branch='├─>' stem='│   '
     if [[ $f[6] != $window ]]; then
       window=$f[6]
-      print -r -- "$f[6]"$'\t'"$branch $f[7]: $f[8]${f[11]:+ $picker_marks[$f[11]]}$f[12]"
+      print -r -- "$f[6]"$'\t'"$branch $f[7] $f[8]${f[11]:+ $picker_marks[$f[11]]}$f[12]"
     fi
     (( f[10] > 1 )) || continue
     [[ $next[6] == $f[6] ]] && twig='├─>' || twig='└─>'
-    print -r -- "$f[13]"$'\t'"$stem$twig $f[14]: $f[15]${f[16]:+ $picker_marks[$f[16]]}$f[17]"
+    print -r -- "$f[13]"$'\t'"$stem$twig $f[14] $f[15]${f[16]:+ $picker_marks[$f[16]]}$f[17]"
   done
   exit 0
 fi
@@ -78,7 +78,7 @@ choice=$(print -r -- $list | picker tree --live "$self --list" --keys d:alt-d,r:
   --bind "load:pos($current)+unbind(load)" \
   --bind "alt-d:execute('$self' --kill {1})+reload-sync('$self' --list)" \
   --bind "alt-r:execute('$self' --rename {1})+reload-sync('$self' --list)" \
-  --header 'j/k move · Enter switches · d kills · r renames · / filters, jj back · q quits · cmd+shift+j agents' \
+  --header 'Enter switches · d kills · r renames · cmd+shift+j agents' \
   --preview "$picker_screen" --preview-window "$picker_preview,follow" --bind $picker_label "$@")
 [[ -n $choice ]] && tmux switch-client -t "${choice%%$'\t'*}"
 exit 0
