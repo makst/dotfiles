@@ -55,7 +55,7 @@ pickers (`alt-` the same letter while filtering):
 | Key | Action |
 |---|---|
 | `d` / `alt-d` | kill the session, window or pane: asks first, `y` kills, anything else keeps it |
-| `r` / `alt-r` | rename the session or window (a pane's line renames its window): the prompt has the current name |
+| `r` / `alt-r` | rename the session or window (a pane's line renames its window): the prompt has the current name and the shell's keys: Backspace and `C-w` delete into it, `C-u` clears it, `jj` is normal mode |
 
 ### Pickers
 

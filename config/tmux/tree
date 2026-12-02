@@ -33,6 +33,13 @@ if [[ $1 == --rename ]]; then
   [[ $target == %* ]] && target=$(tmux display -p -t $target '#{window_id}')
   [[ $target == \$* ]] && kind=session || kind=window
   name=$(tmux display -p -t $target ${${kind/session/#S}/window/#W})
+  # vared edits in zsh's bare vi mode (EDITOR is nvim), where Backspace, C-w and C-u stop where insert mode
+  # began, so the current name couldn't be deleted. The prompt's keys are the shell's (zsh/.zshdefault,
+  # "vi mode"), and C-u clears the line, as in tmux's own rename prompt.
+  bindkey -v
+  KEYTIMEOUT=20
+  bindkey -M viins jj vi-cmd-mode '^?' backward-delete-char '^H' backward-delete-char \
+    '^W' backward-kill-word '^U' kill-whole-line
   vared -p "rename $(tmux display -p -t $target $what[${target[1]}]) to: " name
   [[ -n $name ]] && tmux rename-$kind -t $target -- $name
   exit 0
