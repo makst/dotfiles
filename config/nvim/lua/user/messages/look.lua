@@ -11,7 +11,9 @@
 --   look.day(t)          the day of the unix time t as a list writes it: Today, Yesterday, Thu 27 Nov; another
 --                        year's without the weekday, 4 Feb 2025, so every day fits the 11 columns look.head gives
 --   look.short(name)     a person's name as a list shows it, the last word cut to its initial: "Penelope C.",
---                        "M. Reza N."; one word, or a name that isn't a person's (@here, #channel), as it is
+--                        "M. Reza N." (only the first word and the initial when that is over 16 columns:
+--                        "Patricia G."); a handle as a name, "justyna.kalebasiak" "Justyna K.", "sean" "Sean";
+--                        a name that isn't a person's (@here, #channel, an address) as it is
 --   look.when(t[, full]) the unix time t in local time: 14:02; full, the day too: Thu 27 Nov 14:02, with the year
 --                        when it isn't this one; '' for nil
 --   look.dated(stamps[, n])
@@ -25,10 +27,11 @@
 --                        time, with the marks and a space before them when marks is given (mail), none
 --                        otherwise (Slack). Ends with two spaces
 --   look.hue(name)       1 to 6, the same one for the same name everywhere (MessagesAvatar<n>, MessagesName<n>)
---   look.avatar(buf, ns, line, col, name[, name_end[, quiet]])
+--   look.avatar(buf, ns, line, col, name[, name_end[, quiet[, mark]]])
 --                        the initials before col of the 0-based line, drawn inline in the name's hue (coloured
 --                        text, no block); name_end (a column) also colours the name from col to there in that
---                        hue; quiet: both in MessagesQuiet instead (a bot, which rarely needs you)
+--                        hue; quiet: both in MessagesQuiet instead (a bot, which rarely needs you); mark: one
+--                        column drawn in place of the initials (Slack's  for an app it can't name)
 --   look.days(buf, ns, stamps[, opts])
 --                        a bold line "Today", "Yesterday" or "Thu 27 Nov" with a rule to the window's edge
 --                        above the first line of each day, and a blank line above it but the first,
@@ -80,8 +83,8 @@ function M.name(buf, ns, line, col, name, name_end, quiet)
     hl_group = quiet and 'MessagesQuiet' or 'MessagesName' .. M.hue(name), priority = 150, strict = false })
 end
 
-function M.avatar(buf, ns, line, col, name, name_end, quiet)
-  vim.api.nvim_buf_set_extmark(buf, ns, line, col, { virt_text = { { M.initials(name) .. ' ',
+function M.avatar(buf, ns, line, col, name, name_end, quiet, mark)
+  vim.api.nvim_buf_set_extmark(buf, ns, line, col, { virt_text = { { mark and (mark .. '  ') or (M.initials(name) .. ' '),
     quiet and 'MessagesQuiet' or 'MessagesAvatar' .. M.hue(name) } }, virt_text_pos = 'inline', strict = false })
   M.name(buf, ns, line, col, name, name_end, quiet)
 end
@@ -97,10 +100,18 @@ function M.day(t)
 end
 
 function M.short(name)
-  local words = vim.split(vim.trim(name or ''), '%s+')
-  if #words < 2 or name:match('^[@#]') then return name end
-  words[#words] = vim.fn.strcharpart(words[#words], 0, 1) .. '.'
-  return table.concat(words, ' ')
+  name = vim.trim(name or '')
+  if name:match('^[@#]') then return name end
+  if name:match('^[%l%d][%l%d._-]*$') then
+    local parts = vim.tbl_filter(function(w) return w ~= '' end, vim.split(name, '[._-]'))
+    for i, w in ipairs(parts) do parts[i] = vim.fn.toupper(w:sub(1, 1)) .. w:sub(2) end
+    name = table.concat(parts, ' ')
+  end
+  local words = vim.split(name, '%s+')
+  if #words < 2 then return name end
+  local last = vim.fn.strcharpart(words[#words], 0, 1) .. '.'
+  local all = table.concat(vim.list_slice(words, 1, #words - 1), ' ') .. ' ' .. last
+  return vim.fn.strdisplaywidth(all) <= 16 and all or (words[1] .. ' ' .. last)
 end
 
 function M.when(t, full)
@@ -152,8 +163,11 @@ end
 local function paint_bar(win)
   local w = windows[win]
   if not (w and vim.api.nvim_win_is_valid(win) and vim.api.nvim_buf_is_valid(w.buf)) then return end
-  -- a day line above the first row only shows with a filler line at the top of the window
-  if w.kind == 'list' then
+  -- a day line above the first row only shows with a filler line at the top of the window; without one (a
+  -- list with the day in its rows) the filler would be drawn as a row of -
+  local above = w.kind == 'list' and #vim.api.nvim_buf_get_extmarks(w.buf, -1, { 0, 0 }, { 0, 0 },
+    { details = true, type = 'virt_lines' }) > 0
+  if above then
     vim.api.nvim_win_call(win, function()
       local view = vim.fn.winsaveview()
       if view.topline == 1 and view.topfill == 0 then vim.fn.winrestview({ topfill = 1 }) end

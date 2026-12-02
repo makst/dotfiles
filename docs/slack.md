@@ -24,13 +24,15 @@ What it is
   (`gf` opens the whole thread's in yazi) and its reactions; a `2 replies ───` line, then the replies
   indented behind a bar. Slack's `*bold*`, `_italic_`, `~struck~` and code are drawn with the markup gone, a
   link shows only its label, underlined (`gx` opens it), `:wave:` shows as the emoji (a workspace's own emoji
-  stay `:name:`), and a bot slackcli can't name is `bot`. A bullet's or an emoji's wrapped lines go on under
+  stay `:name:`), and an app slackcli can't name is `App`. A bullet's or an emoji's wrapped lines go on under
   the text after it; the window's bar names the channel and the thread, and which message of the list it is.
   A list row starts with a gutter of four columns as in mail's list, so the two line up: `` (a paperclip)
   in the third when the message has files (mail's `•` unread and `*` flagged have no counterpart: slackcli's
   messages say nothing of being saved or of a channel's read position). Then the time, the channel (dim), the
-  sender (`Penelope C.`), the message on one line with its markup drawn and, when it has replies, `↳ 12` at the
-  end. Each sender's name is in a colour picked from the name, after two initials in the same colour (not in a
+  sender (`Penelope C.`, a handle as a name: `Justyna K.`; an app slackcli can't name: a gear and `App`), the
+  message on one line with its markup drawn and its line breaks as `·` (a bot's message, or one that is only a
+  link, starts with its card: Rootly's alert, a link's title) and, when it has replies, `↳ 12` at the end.
+  Each sender's name is in a colour picked from the name, after two initials in the same colour (not in a
   channel's own list), and a bot's row is dim all through. Where most days have one message (a quiet
   channel), the day goes in the row in place of the gutter and is left out where the row above has it;
   elsewhere each day has a bold
@@ -80,8 +82,9 @@ Going through what's unread
 3. `e` is done with the whole conversation: it's marked read and all its messages leave the list, the older
    ones further down too. Slack keeps one read cursor per channel, so marking one message marks every older
    one as well; read a conversation's messages before pressing `e` on one. Opening a message marks nothing.
-4. The first 15 conversations are read (10 in `mentions`, which slackcli reads first); the bar says how many
-   more are unread. `R` after you're done reads them. A list opened again shows its last answer at once, with
+4. The first 15 conversations are read (10 in `mentions`, which slackcli reads first); the bar says
+   `15 of 74 conversations · 34 messages`, and on its right how many more are unread. `R` after you're done
+   (`e`) with some reads the next ones. A list opened again shows its last answer at once, with
    `refreshing…` in the bar until Slack's comes, also the first time after restarting nvim ([the
    cache](#config)), and a list on screen asks again by itself every 5 minutes, the cursor staying on its
    message. A few seconds after nvim starts, each view is asked for in the background, one after another, so

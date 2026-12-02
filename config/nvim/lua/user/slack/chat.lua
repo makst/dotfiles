@@ -74,7 +74,7 @@ local function label(ws) return ws and (ws_labels[ws] or ws) or '' end
 -- on_done(data) with its decoded output ({} when it printed nothing, which an empty result does). A failure is
 -- shown, in words where Slack's code is one of reasons, with slackcli's hint, and on_done isn't called;
 -- opts.on_fail is called after it. opts.stdin is given to
--- the command; opts.quiet leaves out the "slackcli …" message while it runs; opts.plain leaves out --json, for a
+-- the command; opts.quiet leaves out the "Asking Slack…" message while it runs; opts.plain leaves out --json, for a
 -- command that has no such flag (files download), and on_done then gets {}.
 local function run(ws, args, on_done, opts)
   opts = opts or {}
@@ -83,7 +83,7 @@ local function run(ws, args, on_done, opts)
     if opts.on_fail then opts.on_fail() end
     return
   end
-  if not opts.quiet then vim.api.nvim_echo({ { 'slackcli ' .. args[1] .. ' ' .. (args[2] or '') .. '…' } }, false, {}) end
+  if not opts.quiet then vim.api.nvim_echo({ { 'Asking Slack…', 'MessagesQuiet' } }, false, {}) end
   local cmd = vim.list_extend({ 'slackcli' }, args)
   if not opts.plain then table.insert(cmd, '--json') end
   if ws then vim.list_extend(cmd, { '--workspace', ws }) end
@@ -233,21 +233,31 @@ local function parts(ws, msg)
 end
 
 -- preview(ws, msg, width): the message on one line of at most width columns for a list: its text (else the first
--- attachment's) with the lines joined and the markup drawn; { text, marks, links } as user/messages/wrap gives it
+-- attachment's) with the lines joined by · and the markup drawn; { text, marks, links } as user/messages/wrap
+-- gives it. A bot's message with a card (Rootly's "New alert from …" over the alert) and a message that is only
+-- a link show the card first, as the text says least there.
 local function preview(ws, msg, width)
-  local p = parts(ws, msg)[1]
-  local flat = p and p.text:gsub('```', ''):gsub('\n>%s?', '\n'):gsub('^>%s?', ''):gsub('%s*\n%s*', '  ') or ''
+  local all = parts(ws, msg)
+  local p = all[1]
+  local card = all[2] and all[2].kind == 'quote' and all[2]
+  if card and p.kind == 'text' then
+    local only_link = vim.trim(msg.text or ''):match('^<[^>]+>$') ~= nil
+    if only_link or msg.bot_id or msg.bot or msg.subtype == 'bot_message' then
+      p = { text = card.text .. '\n' .. p.text }
+    end
+  end
+  local flat = p and p.text:gsub('```', ''):gsub('\n>%s?', '\n'):gsub('^>%s?', ''):gsub('%s*\n[%s\n]*', ' · ') or ''
   local lines = wrap.lines(mrkdwn.spans(flat), math.max(width - 1, 1))
   local line = lines[1]
   if #lines > 1 then line.text = line.text .. '…' end
   return line
 end
 
--- sender(ws, msg): who sent a message: the person's name, else the name a bot or integration gave, else "bot"
+-- sender(ws, msg): who sent a message: the person's name, else the name a bot or integration gave, else "app"
 -- (slackcli doesn't list bots, so a bot's id can't be looked up)
 local function sender(ws, msg)
   return who(ws, msg.user or msg.bot_id, msg.username or (msg.bot_profile and msg.bot_profile.name) or
-    (msg.bot_id and 'bot'))
+    (msg.bot_id and 'app'))
 end
 
 about = function(ws, row)
@@ -408,7 +418,9 @@ local function render(buf)
     if c[9] then vim.api.nvim_buf_set_extmark(buf, ns, l, 2, { end_col = 2 + #'', hl_group = 'MessagesQuiet', priority = 200 }) end
     if wide then vim.api.nvim_buf_set_extmark(buf, ns, l, c[1], { end_col = c[2] - 2, hl_group = 'SlackListChannel' }) end
     local bot = state.rows[i].bot
-    if wide then look.avatar(buf, ns, l, c[2], c[4], c[3], bot) else look.name(buf, ns, l, c[2], c[4], c[3], bot) end
+    -- an app slackcli can't name gets a gear, not the initials of "app"
+    local mark = state.rows[i].unnamed and c[4] == 'app' and '' or nil
+    if wide then look.avatar(buf, ns, l, c[2], c[4], c[3], bot, mark) else look.name(buf, ns, l, c[2], c[4], c[3], bot) end
     for _, m in ipairs(c[6]) do
       vim.api.nvim_buf_set_extmark(buf, ns, l, c[5] + m[1], { end_col = c[5] + m[2], hl_group = m[3], strict = false })
     end
@@ -416,11 +428,18 @@ local function render(buf)
     if c[7] then vim.api.nvim_buf_set_extmark(buf, ns, l, c[7], { end_col = #lines[i], hl_group = 'MessagesQuiet' }) end
     if c[10] then vim.api.nvim_buf_set_extmark(buf, ns, l, c[10], { end_col = #lines[i], hl_group = 'MessagesQuiet', priority = 210 }) end
   end
+  -- an unread list reads the first conversations (src.max): the bar says how many of how many, and that the
+  -- others come with R once e has taken some away
+  local read = {}
+  for _, row in ipairs(state.rows) do read[row.channel] = true end
+  local shown = vim.tbl_count(read)
+  local more = state.more or 0
   local bar = string.format(' %s%s%s%s', state.kind == 'channel' and (state.name or '') .. '  ' or '',
+    more > 0 and (shown .. ' of ' .. count(shown + more, 'conversation') .. ' · ') or '',
     count(#state.rows, 'message'),
-    state.page and ('  page ' .. state.page .. ' of ' .. (state.pages or '?')) or '',
-    (state.more or 0) > 0 and ('  ' .. count(state.more, 'more conversation') .. ' unread: R after e') or '') ..
-    (state.groups and triage.bar() or '')
+    state.page and ('  page ' .. state.page .. ' of ' .. (state.pages or '?')) or '') ..
+    (state.groups and triage.bar() or '') ..
+    (more > 0 and ('%=%#MessagesQuiet#' .. more .. ' more: e some, then R ') or '')
   local info = { key = 'slack:' .. state.ws, title = function() return list_title(state) end,
     busy = function() return state.loading end,
     span = function(line) if state.rows[line] then return line, line end end }
@@ -434,8 +453,9 @@ end
 local function row_of(msg, channel, cname)
   return { channel = channel, cname = cname, ts = msg.ts, thread_ts = msg.thread_ts, user = msg.user or msg.bot_id,
     bot = (msg.bot_id ~= nil or msg.subtype == 'bot_message') or nil,
-    username = msg.username or (msg.bot_profile and msg.bot_profile.name) or (msg.bot_id and 'bot'), text = msg.text,
-    files = msg.files,
+    username = msg.username or (msg.bot_profile and msg.bot_profile.name) or (msg.bot_id and 'app'), text = msg.text,
+    unnamed = msg.bot_id and not (msg.username or msg.bot_profile and msg.bot_profile.name) or nil,
+    subtype = msg.subtype, bot_id = msg.bot_id, files = msg.files,
     attachments = msg.attachments, replies = msg.reply_count, latest_reply = msg.latest_reply, permalink = msg.permalink }
 end
 
@@ -818,6 +838,7 @@ function M.open(ws, kind, arg, title, focus)
         if not (lists[buf] and vim.api.nvim_buf_is_valid(buf)) then return end
         for _, w in ipairs(vim.fn.win_findbuf(buf)) do
           vim.wo[w].cursorline, vim.wo[w].wrap, vim.wo[w].number, vim.wo[w].relativenumber = true, false, false, false
+          vim.wo[w].fillchars = 'eob: '
         end
         render(buf)
         look.paint(buf)
@@ -842,6 +863,7 @@ function M.open(ws, kind, arg, title, focus)
     pcall(vim.api.nvim_buf_delete, old, {})
   end
   vim.wo.cursorline, vim.wo.wrap, vim.wo.number, vim.wo.relativenumber = true, false, false, false
+  vim.wo.fillchars = 'eob: '
   start_refresher()
   sidebar.show()
   -- focus: at once when the last answer, shown while Slack is asked, has the message; else once Slack answered.
@@ -1455,7 +1477,7 @@ local function show(list, row, msgs, keep)
     if list_win then vim.api.nvim_set_current_win(list_win) end
   end
   vim.wo[win].wrap, vim.wo[win].linebreak, vim.wo[win].breakindent = true, true, true
-  vim.wo[win].conceallevel = 0
+  vim.wo[win].conceallevel, vim.wo[win].fillchars = 0, 'eob: '
   if kept then
     vim.api.nvim_win_set_cursor(win, { math.min(kept[1], #lines), kept[2] })
   else
