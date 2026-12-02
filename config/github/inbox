@@ -37,7 +37,7 @@ if [[ $1 == --list ]]; then
         end),
     (.asked[] | . + {repo: (.key | sub("#.*"; "")), number: (.key | sub(".*#"; ""))}
       | line(2; "󰈈"; 34; "asked"; ""; "review asked of you")),
-    (.notes[] | . + {number: ((.url | capture("/(?<n>[0-9]+)$").n) // ""),
+    (.notes[] | select(.closed | not) | . + {number: ((.url | capture("/(?<n>[0-9]+)$").n) // ""),
         key: (.repo + (if (.url | test("/(pull|issues)/[0-9]+$")) then "#" + (.url | sub(".*/"; "")) else "" end))}
       | line(3; "󰊤"; 35; "note"; .id; ({mention: "mentioned you", team_mention: "mentioned your team",
           comment: "new comment", author: "new activity", assign: "assigned to you", state_change: "state changed",

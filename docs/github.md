@@ -23,8 +23,10 @@ What it is
   | blue 󰈈 | open pull requests that ask you by name for a review |
   | magenta 󰊤 | unread notifications about you from the last week: mentions, comments on your threads, assignments |
 
-- **Left out**: reviews asked of a team you're in (they come by the hundred; your own requests are counted)
-  and CI notifications (the checks of your pull requests cover them).
+- **Left out**: reviews asked of a team you're in (they come by the hundred; your own requests are counted),
+  CI notifications (the checks of your pull requests cover them), and notifications about an issue or pull
+  request that's closed or merged: the "state changed" notification comes once, then it leaves the list and
+  the mark, though it stays unread on GitHub.
 - The first run, and the first after more than a day asleep, only records what's there, so a backlog doesn't
   arrive as a flood of notifications.
 
@@ -80,7 +82,7 @@ To look out for
   failed. `gh: HTTP 401` means gh's login expired: `gh auth refresh`.
 - **Work repos missing**: an organisation with single sign-on only shows up once gh's token is authorised for
   it (`gh auth refresh`, then authorise it on GitHub when asked).
-- **Cost**: each run is one GraphQL query (1 of the 5,000 points an hour) and three or four pages of
+- **Cost**: each run is one or two GraphQL queries (1 or 2 of the 5,000 points an hour) and three or four pages of
   notifications, so about 200 of the 5,000 requests an hour gh may make. It takes about half a second of CPU a
   minute and a few seconds of waiting on the network, in the background.
 - **No "not modified"**: GitHub's notifications API is meant to answer 304 to `If-Modified-Since` without
@@ -93,6 +95,10 @@ To look out for
 - **`r`, `R` and `f` act at once and can't be taken back**: `r` marks the thread read on GitHub, `R` reruns
   the failed jobs, `f` starts an agent. There is no question first, as these are what the picker is for;
   `r` and `R` are a Shift apart.
+- **A closed pull request still listed for a minute or two**: GitHub's search lags a few minutes behind a
+  close, so the watcher asks each pull request it finds for its state now and keeps the open ones. A
+  notification's issue or pull request is looked up in one more query; if that fails, or a repo can't be
+  reached, its notifications stay listed rather than the run failing.
 - **Running it from Claude Code**: inside Claude Code's sandbox `gh` can't read its token from the keychain and
   says the login is invalid; run the watcher with the sandbox off, or from a shell.
 - **Trying changes without real notifications**: put stand-ins for `gh`, `terminal-notifier` and `tmux` first

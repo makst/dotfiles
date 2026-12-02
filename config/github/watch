@@ -12,7 +12,8 @@
 #   state.json  {at, mine, asked, notes}; at is the run's time in epoch seconds (a state older than a day makes
 #               the next run only record). mine and asked: [{key "owner/repo#N", title, url, draft, branch,
 #               review APPROVED|CHANGES_REQUESTED|REVIEW_REQUIRED|"", checks SUCCESS|FAILURE|ERROR|PENDING|
-#               EXPECTED|""}]; notes: [{id, reason, updated, title, repo, url}].
+#               EXPECTED|""}]; notes: [{id, reason, updated, title, repo, url, closed}], closed true when
+#               the issue or pull request it's about is closed or merged (left out of the list and the mark).
 #               Read by config/github/inbox (the picker's list and the keys' urls and branches).
 #   error       one line, "<date> <time> <reason>", there only while the last run failed. Read by check_mac
 #               (zsh/functions/setup.zsh).
@@ -33,10 +34,11 @@ fail() {
 (( $+commands[gh] && $+commands[jq] )) || fail 'gh or jq is missing'
 
 # your open pull requests, with the last commit's checks and the review decision, and the open ones that ask
-# you by name for a review; one query, one point of GraphQL's 5000 an hour
+# you by name for a review; one query, one point of GraphQL's 5000 an hour. Search lags a few minutes behind a
+# close, so the state each pull request has now picks out the open ones
 prs=$(gh api graphql -f query='
   fragment pr on PullRequest {
-    number title url isDraft reviewDecision headRefName
+    number title url state isDraft reviewDecision headRefName
     repository { nameWithOwner }
     commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
   }
@@ -45,7 +47,7 @@ prs=$(gh api graphql -f query='
     asked: search(query: "is:pr is:open user-review-requested:@me archived:false", type: ISSUE, first: 50) {
       nodes { ...pr }
     }
-  }' --jq '.data | map_values([.nodes[] | {key: "\(.repository.nameWithOwner)#\(.number)", title, url,
+  }' --jq '.data | map_values([.nodes[] | select(.state == "OPEN") | {key: "\(.repository.nameWithOwner)#\(.number)", title, url,
     draft: .isDraft, branch: .headRefName, review: (.reviewDecision // ""),
     checks: (.commits.nodes[0].commit.statusCheckRollup.state // "")}])' 2>&1) ||
   fail "gh: ${prs//$'\n'/ }"
@@ -59,6 +61,21 @@ notes=$(gh api --paginate "notifications?participating=true&per_page=100&since=$
     | sub("//api\\.github\\.com/repos/"; "//github.com/") | sub("/pulls/"; "/pull/") | sub("/commits/"; "/commit/"))}' \
   2>&1) || fail "gh: ${notes//$'\n'/ }"
 notes=$(jq -s . <<< $notes)
+
+# whether each issue and pull request the notes are about is still open: the list and the mark leave out the
+# closed and merged ones, whose notification stays unread on GitHub (it still comes once, as "state changed").
+# One query for all; a part GitHub can't answer (a repo gone or out of reach) leaves its note open, and a
+# failed query leaves all of them open rather than failing the run
+lookups=$(jq -r '.[] | select(.url | test("^https://github\\.com/[^/]+/[^/]+/(pull|issues)/[0-9]+$"))
+  | (.url | split("/")) as $p
+  | "t\(.id): repository(owner: \"\($p[3])\", name: \"\($p[4])\") { issueOrPullRequest(number: \($p[6])) {
+      ... on Issue { state } ... on PullRequest { state } } }"' <<< $notes)
+closed=
+if [[ -n $lookups ]]; then
+  closed=$(gh api graphql -f query="query { $lookups }" 2> /dev/null | jq -c '[.data // {} | to_entries[]
+    | select((.value.issueOrPullRequest.state // "OPEN") != "OPEN") | .key[1:]]' 2> /dev/null)
+fi
+notes=$(jq -c --argjson closed "${closed:-[]}" 'map(. + {closed: (.id | IN($closed[]))})' <<< $notes)
 
 now=$(jq -n --argjson prs $prs --argjson notes $notes '{mine: $prs.mine, asked: $prs.asked, notes: $notes, at: now}')
 
@@ -104,7 +121,7 @@ rm -f $dir/error
 if (( $+commands[tmux] )) && tmux list-sessions > /dev/null 2>&1; then
   counts=(${(f)"$(jq -r '([.mine[] | select(.checks == "FAILURE" or .checks == "ERROR")] | length),
     ([.mine[] | select(.checks == "SUCCESS" and .review == "APPROVED" and (.draft | not))] | length),
-    (.asked | length), (.notes | length)' <<< $now)"})
+    (.asked | length), ([.notes[] | select(.closed | not)] | length)' <<< $now)"})
   mark=
   (( counts[1] )) && mark+="#[fg=red]󰅙 $counts[1]  "
   (( counts[2] )) && mark+="#[fg=green]󰗠 $counts[2]  "

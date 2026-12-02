@@ -870,6 +870,7 @@ for a in "$@"; do
   prev=$a
 done
 case "$*" in
+  *issueOrPullRequest*) cat "$T/states.json" 2> /dev/null ;;
   *graphql*) jq -c "$filter" "$T/graphql.json" ;;
   *notifications*) jq -c "$filter" "$T/notifications.json" ;;
   *) exit 1 ;;
@@ -877,10 +878,10 @@ esac
 EOF
   print -r -- $'#!/bin/sh\necho "$*" >> "$T/notified"' > $t/stubs/terminal-notifier
   chmod +x $t/stubs/*
-  # pr <number> <checks state> [review decision]: a pull request as GitHub's GraphQL answers it
+  # pr <number> <checks state> [review decision] [state]: a pull request as GitHub's GraphQL answers it
   pr() {
-    jq -nc --arg n $1 --arg s $2 --arg r "${3:-}" '{number: ($n | tonumber), title: "pr \($n)",
-      url: "https://github.com/o/r/pull/\($n)", isDraft: false,
+    jq -nc --arg n $1 --arg s $2 --arg r "${3:-}" --arg st "${4:-OPEN}" '{number: ($n | tonumber),
+      title: "pr \($n)", url: "https://github.com/o/r/pull/\($n)", state: $st, isDraft: false,
       reviewDecision: (if $r == "" then null else $r end), headRefName: "b\($n)",
       repository: {nameWithOwner: "o/r"}, commits: {nodes: [{commit: {statusCheckRollup: {state: $s}}}]}}'
   }
@@ -934,6 +935,20 @@ EOF
   local -a kinds=(${${(f)out}%%'|'*})
   [[ ${(j: :)kinds} == "mine asked asked note note" ]] ||
     print -r -- "inbox --list: the order isn't failing, asked, asked, notes: ${(j: :)kinds}"
+
+  # closed: a pull request search still finds while its index lags, and a note's issue closed since
+  fixtures "$(pr 1 FAILURE),$(pr 2 SUCCESS '' CLOSED)" "$(pr 3 PENDING),$(pr 4 PENDING)" \
+    "$(note 7 comment),$(note 8 mention)"
+  print -r -- '{"data": {"t7": {"issueOrPullRequest": {"state": "CLOSED"}}, "t8": null}}' > $t/states.json
+  run_watch
+  jq -e '.mine | map(.key) == ["o/r#1"]' $state > /dev/null || print "a closed pull request of yours is kept"
+  jq -e '.notes | map(.closed) == [true, false]' $state > /dev/null ||
+    print -r -- "notes 7 (closed) and 8 (unanswered) aren't marked closed, open: $(jq -c '.notes' $state)"
+  out=$(T=$t XDG_STATE_HOME=$t/state PATH=$minimal_path config/github/inbox --list 2>&1)
+  kinds=(${${(f)out}%%'|'*})
+  [[ ${(j: :)kinds} == "mine asked asked note" ]] ||
+    print -r -- "inbox --list: the closed note is still listed: ${(j: :)kinds}"
+  (( ${#${(f)"$(<$t/notified)"}} == 3 )) || print "closing pull request 2 and issue 7 notified"
 }
 
 # the hook's state of a Claude Code pane, and the order the agents list and next-agent put them in, in a
@@ -1378,7 +1393,7 @@ check_gland() { early_result gland "13 cases"; }
 check_agent_start() { early_result agent_start "3 cases"; }
 check_agent_codex() { early_result agent_codex "2 cases"; }
 check_agent_search() { early_result agent_search "both tools, tool output, subagents, quotes"; }
-check_github_watch() { early_result github_watch "4 runs and the inbox"; }
+check_github_watch() { early_result github_watch "5 runs and the inbox"; }
 check_agent_state() { early_result agent_state "hook, list, next-agent"; }
 check_agent_ask() { early_result agent_ask "ask, follow-up, refusals, exits, limit, close"; }
 check_agent_answer_hook() { early_result agent_answer "2 turns, 2 refusals"; }
