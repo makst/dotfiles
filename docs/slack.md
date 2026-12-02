@@ -303,6 +303,8 @@ Decisions
   together, a few seconds after start so nvim's start-up doesn't change; `prefetch` in `config.lua` turns it off.
 - **Act first, ask after**: `e` and `+` waiting a minute for Slack made the keys feel broken; they change the
   screen at once and undo it, with slackcli's error, when Slack says no.
+- **Keys act at once**: `c` waited a second for vim-abolish's `cr` before the draft opened; every list and
+  reader key is bound `nowait` (mail's too), and a check keeps it so.
 - **`u` from Slack's own answer**: one stray letter marked a whole conversation read with no way back but
   slackcli by hand. `mark-read` answers with the read cursor it replaced (`previous_last_read`), so `u` puts
   that back exactly, rather than guessing from the list.

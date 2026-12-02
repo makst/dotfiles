@@ -181,6 +181,13 @@ check_unread() {
   note+=" mail keys"
 }
 
+# nowait: mail's and Slack's list and reader keys act at once: bound nowait, so c doesn't wait for vim-abolish's
+# cr (docs/slack.md, "Decisions"); fails, as a key that waits a second reads as broken
+check_nowait() {
+  nvim_results nowait || return
+  note+=" keys"
+}
+
 # messages cache: nvim's user/messages/cache.lua makes its directories mode 700 and its files 600 (it holds work
 # messages), returns what it was given and drops a corrupt file; tried in a throwaway cache directory
 check_messages_cache() {
@@ -565,6 +572,7 @@ check -w "every nvim key is bound in a keymaps.lua" check_nvim_keymaps
 check -w "a plugin's internals are required from one nvim file" check_nvim_internals
 check "every mail and Slack view a new Mac gets can be opened" check_mail_views
 check "mail stays unread until e, s or U, as Slack does" check_unread
+check "mail's and Slack's keys act at once (nowait)" check_nowait
 check "the messages cache keeps its directories private (700) and its files 600" check_messages_cache
 check -w "every TUI in the Brewfile has its vim keys in docs/vim-keys.md" check_tui_keys
 check "every agent tool has the whole interface" check_agent_tools

@@ -268,7 +268,7 @@ words_index() {
 }
 
 # nvim_index: checks/nvim.lua in a headless nvim without any config (Lua syntax, nvim's requires, plugins and
-# lazy-lock.json, key descs, keys outside keymaps.lua, plugins' internals, mail's views and unread keys), when
+# lazy-lock.json, key descs, keys outside keymaps.lua, plugins' internals, mail's views and unread keys, nowait), when
 # nvim is installed
 nvim_index() {
   (( $+commands[nvim] )) || return 0
@@ -284,7 +284,7 @@ nvim_results() {
     case $line in
       ("count $1 "*) note=${line##* } ;;
       ("$1: "*) print -r -- ${line#$1: } ;;
-      (count\ *|syntax:\ *|requires:\ *|plugins:\ *|descs:\ *|keymaps:\ *|internals:\ *|views:\ *|unread:\ *|cache:\ *) ;;
+      (count\ *|syntax:\ *|requires:\ *|plugins:\ *|descs:\ *|keymaps:\ *|internals:\ *|views:\ *|unread:\ *|nowait:\ *|cache:\ *) ;;
       (*) print -r -- $line ;; # nvim itself failed
     esac
   done

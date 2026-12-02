@@ -15,7 +15,7 @@ local function mail() return require('user.himalaya.mail') end
 
 -- shared(buf): the actions the list and the reader both have
 local function shared(buf)
-  local function map(mode, lhs, rhs, desc) vim.keymap.set(mode, lhs, rhs, { buffer = buf, desc = 'Mail: ' .. desc }) end
+  local function map(mode, lhs, rhs, desc) vim.keymap.set(mode, lhs, rhs, { buffer = buf, nowait = true, desc = 'Mail: ' .. desc }) end
   map('n', 'r', function() mail().write('reply') end, 'reply')
   map('n', 'a', function() mail().write('reply', true) end, 'reply to everyone')
   map('n', 'f', function() mail().write('forward') end, 'forward')
@@ -40,21 +40,21 @@ end
 -- list_keys(buf): the keys of a list buffer
 function M.list_keys(buf)
   shared(buf)
-  vim.keymap.set('n', '<CR>', function() mail().read() end, { buffer = buf, desc = 'Mail: read the message (in the drafts: write it)' })
-  vim.keymap.set('n', ']]', function() mail().page(1) end, { buffer = buf, desc = 'Mail: next page' })
-  vim.keymap.set('n', '[[', function() mail().page(-1) end, { buffer = buf, desc = 'Mail: previous page' })
+  vim.keymap.set('n', '<CR>', function() mail().read() end, { buffer = buf, nowait = true, desc = 'Mail: read the message (in the drafts: write it)' })
+  vim.keymap.set('n', ']]', function() mail().page(1) end, { buffer = buf, nowait = true, desc = 'Mail: next page' })
+  vim.keymap.set('n', '[[', function() mail().page(-1) end, { buffer = buf, nowait = true, desc = 'Mail: previous page' })
 end
 
 -- read_keys(buf): the keys of a reader buffer
 function M.read_keys(buf)
   shared(buf)
-  vim.keymap.set('n', ']]', function() mail().step(1) end, { buffer = buf, desc = 'Mail: next message' })
-  vim.keymap.set('n', '[[', function() mail().step(-1) end, { buffer = buf, desc = 'Mail: previous message' })
+  vim.keymap.set('n', ']]', function() mail().step(1) end, { buffer = buf, nowait = true, desc = 'Mail: next message' })
+  vim.keymap.set('n', '[[', function() mail().step(-1) end, { buffer = buf, nowait = true, desc = 'Mail: previous message' })
   vim.keymap.set('n', 'ga', function() mail().attachments() end,
-    { buffer = buf, desc = 'Mail: save the attachments to ~/Downloads' })
-  vim.keymap.set('n', 'go', function() mail().browser() end, { buffer = buf, desc = 'Mail: open the HTML in the browser' })
+    { buffer = buf, nowait = true, desc = 'Mail: save the attachments to ~/Downloads' })
+  vim.keymap.set('n', 'go', function() mail().browser() end, { buffer = buf, nowait = true, desc = 'Mail: open the HTML in the browser' })
   vim.keymap.set('n', 'gx', function() mail().link() end,
-    { buffer = buf, desc = 'Mail: open the link under the cursor (else the nearest on the line)' })
+    { buffer = buf, nowait = true, desc = 'Mail: open the link under the cursor (else the nearest on the line)' })
 end
 
 -- ;@: pick a mailbox and list it (Gmail: the labels too)

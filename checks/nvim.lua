@@ -13,6 +13,7 @@
 --             Slack view (config/machine/slack-views.lua) has a name, the workspace '*' and a source, each name once
 --   unread:   mail opens a message without --seen, its e / U mark read / unread one way and s stars and marks
 --             read, so unread means not handled yet in mail as in Slack (docs/himalaya.md, "Decisions")
+--   nowait:   mail's and Slack's list and reader keys are bound nowait, so c, g/ and the like act at once
 --   cache:    user/messages/cache.lua makes directories mode 700 and files 600, gives back what it was given,
 --             drops a corrupt file (in a throwaway cache directory)
 local repo = arg[1]
@@ -277,6 +278,24 @@ do
     end
   end
   count('unread', 4)
+end
+
+-- nowait: the keys of mail's and Slack's lists and readers are bound nowait, so a key that starts a longer one
+-- elsewhere (c and vim-abolish's cr, g/ and gc) acts at once instead of after 'timeoutlen'
+do
+  local n = 0
+  for _, file in ipairs({ 'user/slack/keymaps.lua', 'user/himalaya/keymaps.lua' }) do
+    local text = read(config .. '/lua/' .. file) or ''
+    local l = 0
+    for line in (text .. '\n'):gmatch('([^\n]*)\n') do
+      l = l + 1
+      if line:find('buffer = buf', 1, true) then
+        n = n + 1
+        if not line:find('nowait = true', 1, true) then problem('nowait', file .. ':' .. l .. ': a buffer key without nowait = true') end
+      end
+    end
+  end
+  count('nowait', n)
 end
 
 -- cache: user/messages/cache.lua keeps work messages in plain files, so it must make its directories mode 700
