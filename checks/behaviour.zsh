@@ -392,6 +392,25 @@ check_scrollback() {
   note="finished, wrapped, no output, running, unmarked; the text C-a v opens"
 }
 
+# onscreen (config/tmux/onscreen), what C-a Y lists: on a screen's text, URLs, existing paths with their
+# :line:col, hashes the repo knows; lowest line first, each once, trailing punctuation and quotes left out, a
+# ( ) pair in a URL kept, a/ and --file= taken off, a path that doesn't exist and an unknown hash left out.
+# Joining a wrapped line is tmux's (capture-pane -J), not the script's, so it isn't tried here.
+check_onscreen() {
+  local head=$(git rev-parse --short=9 HEAD) got
+  local -a screen=(
+    'see https://example.com/a?q=1&b=2, and (https://en.wikipedia.org/wiki/Foo_(bar)).'
+    'error in config/tmux/popup:12:3, also "docs/tmux.md". missing: nowhere/nope.txt:4'
+    "commit $head fixed it, not 0000000 nor 1234567z"
+    'a/config/tmux/tree --file=checks/lib.zsh https://example.com/a?q=1&b=2'
+  )
+  local -a want=(path:config/tmux/tree path:checks/lib.zsh 'url:https://example.com/a?q=1&b=2' hash:$head
+    path:config/tmux/popup:12:3 path:docs/tmux.md 'url:https://en.wikipedia.org/wiki/Foo_(bar)')
+  got=$(print -rl -- $screen | config/tmux/onscreen --match $repo | cut -f1)
+  [[ $got == ${(F)want} ]] || print -r -- "listed: ${(j:, :)${(f)got}}; expected: ${(j:, :)want}"
+  note="URLs, paths, hashes, punctuation, order"
+}
+
 # early <name> <function>: runs the function in the background from now on, since the agent, GitHub and tmux
 # checks below each set up their own repo, state or server and take a few hundred milliseconds. Its output and
 # exit status wait in $tmp/early.<name>.* for early_result; disowned, so the `wait` of the checks above doesn't
@@ -1475,6 +1494,7 @@ check "the repo's Claude settings merge into Claude Code's own" check_settings_m
 check "usage lines split into flags and description the same for Tab and ;?" check_usage_split
 check "the shell marks its prompts and commands inside tmux, and only there" check_prompt_marks
 check "C-a y and C-a v find the last command's output and the prompts from the marks" check_scrollback
+check "C-a Y lists the URLs, paths and hashes on the screen" check_onscreen
 check "after a pull, the running programs reload what changed" check_reload
 check "open shells reload themselves at an empty prompt, never over a typed line" check_zsh_reload
 check "reload_nvim restarts the nvims with nothing unsaved, with their files" check_reload_nvim

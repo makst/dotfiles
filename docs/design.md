@@ -98,7 +98,7 @@ hand the job to it instead of doing it their own way.
 | Terminals, panes and anything long-running | tmux | Ghostty's `cmd` keys become tmux commands; agents get a tmux window each (`agent`); pickers open in tmux popups, nvim's shells (`,tt`, `,tm`, Android's Gradle and logcat) in tmux panes |
 | Editing text | nvim | `EDITOR`, git's `core.editor`, `git difftool` and `git mergetool`, zsh's `vv`, Claude Code's `ctrl+g`, `man` (`MANPAGER`); VS Code and Android Studio borrow its keys ([vim keys](vim-keys.md)) |
 | Reading long output | `less`, for anything a renderer has coloured; nvim for man pages | git's pager (delta) and `mdv` (glow) colour their output and hand it to `less`; `man` opens in nvim (`MANPAGER`); bat only colours files in the pickers' previews ([zsh](zsh.md#decisions)) |
-| Choosing from a list | fzf, through `picker` (`config/tmux/picker.zsh`) | tmux popups, AeroSpace's `alt+w` (a Ghostty window of its own), zsh widgets, nvim's fzf-lua; every fzf reads `config/fzf/fzfrc` |
+| Choosing from a list | fzf, through `picker` (`config/tmux/picker.zsh`) | tmux popups (`C-a Y` picks a URL, path or hash off the screen), AeroSpace's `alt+w` (a Ghostty window of its own), zsh widgets, nvim's fzf-lua; every fzf reads `config/fzf/fzfrc` |
 | Projects | a tmux session per directory, from zoxide's list | `cmd+k` in tmux, `tm` in the shell |
 | Saved layouts | arrangements: AeroSpace's for apps on workspaces and displays (`config/aerospace/windows`), tmux's for a session's windows and panes (`config/tmux/arrangements`) | `a` in `alt+w` and in `cmd+k`, the same list and keys; resurrect brings back what was open after a reboot, an arrangement opens a template, so neither does the other's job |
 | Directories you visit | zoxide | `z`, the project picker (`cmd+k`, and `;p` in zsh's normal mode) |
@@ -245,7 +245,7 @@ Every tool owns its own modifier, so the layers don't fight over keys:
 | Keys | Owner | Examples |
 |---|---|---|
 | `Cmd` | Ghostty, translated into tmux commands | `cmd+t` new window, `cmd+d` split, `cmd+k` session picker |
-| `C-a` | tmux prefix | `C-a f` session picker, `C-a w` session tree, `C-a z` zoom, `C-a y` copy the last command's output (`y` yanks, `C-a p` pastes), `C-a v` the pane's history in nvim (as `vv` edits zsh's line in nvim) |
+| `C-a` | tmux prefix | `C-a f` session picker, `C-a w` session tree, `C-a z` zoom, `C-a y` copy the last command's output (`y` yanks, `C-a p` pastes), `C-a v` the pane's history in nvim (as `vv` edits zsh's line in nvim), `C-a Y` pick a URL, path or hash off the screen (shift lists, as `C-a P` lists the buffers) |
 | `C-h/j/k/l` | tmux panes *and* nvim splits, seamlessly | |
 | `Option` (Alt) | AeroSpace, globally; the few it leaves free reach the terminal, for keys inside a list (fzf: `alt-a` mark all, `ctrl-alt-n/p` scroll the preview; nvim's pickers and tmux's tree: `alt-d` delete, `alt-r` reword, `alt-p` paste into the agent (plain `p` in mail's and Slack's `todo` views, `P` a follow-up there), `alt-n` / `alt-g` from `;g` to `;n` and back: alt plus the picker's letter) | `alt+h` focus window left, `alt+2` workspace 2 |
 | `Caps Lock` | remapped to Ctrl | |

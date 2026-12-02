@@ -1,0 +1,158 @@
+#!/usr/bin/env zsh
+# Usage: onscreen [fzf options]   |   onscreen --list   |   onscreen --match <dir>
+# What can be picked off the pane's visible screen: URLs, paths that exist (absolute, ~/…, or relative to the
+# pane's directory, with a :line or :line:col kept) and git hashes the pane's repo knows (7 to 40 hex digits;
+# none outside a repo). Lowest on the screen first, each once, with its kind. Wrapped lines are joined first,
+# so a URL broken over two rows is found whole; a trailing . , ; : ! ? ) ] } or quote isn't part of a match (a
+# ) closing a ( inside a URL is).
+# Keys as in every picker (config/tmux/picker.zsh): it opens in normal mode, j/k move, / filters. Enter copies
+# the item to the clipboard and a paste buffer; o (alt-o) opens it: a URL in the browser, a path in nvim at its
+# line, a hash with `git show`, each in a new tmux window after the pane's (the browser aside); p (alt-p)
+# pastes it into the pane at the cursor. The preview (ctrl+/) shows the file around the line, a directory's
+# tree or the commit's stat. The pane is the one the popup opened over: a popup isn't a pane.
+# Bound to prefix Y (config/tmux/tmux.conf); arguments go to fzf, e.g. --height=100% to fill the tmux popup.
+# `onscreen --list` prints the lines alone, for config/tmux/popup to size the popup by. `onscreen --match <dir>`
+# is the matching alone: text on stdin, a line "kind:item<tab>what fzf shows" out per match, <dir> the
+# directory relative paths and the repo are found from; to try it on any text: `ls -l | onscreen --match .`.
+# --open, --paste and --preview take such a "kind:item" and do what o, p and the preview do.
+source ${0:A:h}/picker.zsh
+self=${0:A}
+setopt extended_glob
+
+# onscreen_match <dir>: `onscreen --match`
+function onscreen_match() {
+  setopt local_options extended_glob
+  local dir=$1 line word item file kind n
+  local -a lines=("${(@f)$(cat)}") found candidates
+  local -A seen known
+  for (( n = $#lines; n >= 1; n-- )); do
+    # quotes, < > and | never belong to a match: they split words like spaces do
+    for word in ${=lines[n]//[\"\'\`<>|]/ }; do
+      word=${word##[\(\[\{]#}
+      # a trailing ) stays when it closes a ( in the word, as in a Wikipedia URL
+      while [[ $word == *[.,\;:\!?\)\]\}] ]]; do
+        [[ $word == *\) && ${#word//[^\(]/} -ge ${#word//[^\)]/} ]] && break
+        word=${word%?}
+      done
+      [[ $word == *[[:alnum:]]* ]] || continue
+      kind=
+      if [[ $word == (#b)*(https#://[^[:space:]]##) ]]; then
+        kind=url item=$match[1]
+      else
+        # --file=x or key=x: the part after the last =
+        item=${word##*=}
+        file=${item%%(:[0-9]##)#}
+        [[ $file == '~'(|/*) ]] && file=$HOME${file#\~}
+        [[ $file == /* ]] || file=$dir/$file
+        # git's a/ and b/ in front of a diff's paths
+        if [[ ! -e $file && $item == [ab]/?* && -e $dir/${item#?/} ]]; then
+          item=${item#?/} file=$dir/${item%%(:[0-9]##)#}
+        fi
+        if [[ -e $file && $item != (.|..|/) ]]; then
+          kind=path
+        elif [[ $word == [0-9a-f](#c7,40) ]]; then
+          kind=hash item=$word
+          candidates+=($word)
+        fi
+      fi
+      [[ -n $kind && -z $seen[$item] ]] || continue
+      seen[$item]=1
+      found+=("$kind:$item")
+    done
+  done
+  # one git call for all the hashes, in a repo: it answers each line in order, with the object's type or
+  # "<hash> missing" (or ambiguous, for a short one)
+  if (( $#candidates )) && git -C $dir rev-parse --git-dir > /dev/null 2>&1; then
+    local -a answers=("${(@f)$(print -rl -- $candidates | git -C $dir cat-file --batch-check='%(objecttype)' 2> /dev/null)}")
+    for (( n = 1; n <= $#candidates; n++ )); do
+      [[ $answers[n] == (commit|tag|tree|blob) ]] && known[$candidates[n]]=1
+    done
+  fi
+  for item in $found; do
+    if [[ $item == hash:* ]]; then
+      (( $+known[${item#hash:}] )) || continue
+    fi
+    printf '%s\t\e[90m%-4s\e[0m %s\n' $item ${item%%:*} ${item#*:}
+  done
+}
+
+# onscreen_split <kind:item>: kind, item, and for a path its file (absolute) and line and column, in $reply
+function onscreen_split() {
+  local kind=${1%%:*} item=${1#*:} file= at= col=
+  if [[ $kind == path ]]; then
+    file=${item%%(:[0-9]##)#} at=${${item#$file}#:} col=${at#*:}
+    at=${at%%:*}
+    [[ $col == $at ]] && col=
+    [[ $file == '~'(|/*) ]] && file=$HOME${file#\~}
+    [[ $file == /* ]] || file=$dir/$file
+  fi
+  reply=("$kind" "$item" "$file" "$at" "$col")
+}
+
+if [[ $1 == --match ]]; then
+  onscreen_match $2
+  exit 0
+fi
+
+# the pane the popup opened over, its window and directory (not $TMUX_PANE's: a popup inherits one from the
+# environment tmux started in)
+pane_info=$(env -u TMUX_PANE tmux display -p '#{pane_id}'$'\t''#{window_id}'$'\t''#{pane_current_path}') || exit 1
+pane=${pane_info%%$'\t'*} dir=${pane_info##*$'\t'} window=${${pane_info#*$'\t'}%%$'\t'*}
+
+case $1 in
+  --list)
+    tmux capture-pane -p -J -t "$pane" | onscreen_match $dir
+    exit 0
+    ;;
+  --open)
+    onscreen_split $2
+    case $reply[1] in
+      url) open $reply[2] ;;
+      path)
+        at=
+        [[ -n $reply[4] ]] && at="+call cursor($reply[4], ${reply[5]:-1})"
+        tmux new-window -a -t "$window" -c "$dir" "nvim ${at:+${(q)at}} -- ${(q)reply[3]}"
+        ;;
+      hash) tmux new-window -a -t "$window" -c "$dir" "git show ${(q)reply[2]}" ;;
+    esac
+    exit 0
+    ;;
+  --paste)
+    onscreen_split $2
+    tmux set-buffer -b onscreen -- $reply[2] && tmux paste-buffer -p -d -b onscreen -t "$pane"
+    exit 0
+    ;;
+  --preview)
+    onscreen_split $2
+    case $reply[1] in
+      path)
+        if [[ -d $reply[3] ]]; then
+          eza --tree --level=2 --color=always --icons=always $reply[3]
+        else
+          # from 10 lines above the line, which is highlighted
+          at=()
+          [[ -n $reply[4] ]] && at=(--highlight-line $reply[4] --line-range $(( reply[4] > 10 ? reply[4] - 10 : 1 )):)
+          bat --color=always --style=numbers $at -- $reply[3]
+        fi
+        ;;
+      hash) git -C $dir show --stat --color=always $reply[2] ;;
+    esac
+    exit 0
+    ;;
+esac
+
+list=$(tmux capture-pane -p -J -t "$pane" | onscreen_match $dir)
+if [[ -z $list ]]; then
+  tmux display-message 'nothing to pick on the screen: no URL, path or git hash'
+  exit 0
+fi
+choice=$(print -r -- $list | picker screen --keys o:alt-o,p:alt-p \
+  --bind "alt-o:become('$self' --open {1})" --bind "alt-p:become('$self' --paste {1})" \
+  --header 'Enter copies · o opens · p pastes' \
+  --preview "'$self' --preview {1}" --preview-window $picker_preview "$@")
+[[ -n $choice ]] || exit 0
+onscreen_split ${choice%%$'\t'*}
+tmux set-buffer -- $reply[2]
+(( $+commands[pbcopy] )) && print -rn -- $reply[2] | pbcopy
+tmux display-message "copied ${reply[2][1,80]}"
+exit 0

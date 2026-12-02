@@ -110,23 +110,39 @@ pickers (`alt-` the same letter while filtering):
 | `d` / `alt-d` | kill the session, window or pane: asks first, `y` kills, anything else keeps it |
 | `r` / `alt-r` | rename the session or window (a pane's line renames its window): the prompt has the current name and the shell's keys: Backspace and `C-w` delete into it, `C-u` clears it, `jj` is normal mode |
 
+### Picking from the screen
+
+`C-a Y` lists what can be picked off the pane's screen, lowest on the screen first, each once and with its
+kind: URLs, paths that exist (absolute, `~/…` or relative to the pane's directory, with a `:line` or
+`:line:col` kept; git's `a/` and `b/` and a `--flag=` in front are left out) and git hashes that the pane's
+repo knows. A URL that wraps onto the next row is found whole; a full stop, comma, closing bracket or quote
+after it isn't part of it. It opens in normal mode ([picker keys](#picker-keys)); the preview (`ctrl+/`) shows
+the file around the line, a directory's tree or the commit's files. A screen with none of them gives a message
+instead of an empty list.
+
+| Key | Does |
+|---|---|
+| `Enter` | copy it to the clipboard and a paste buffer |
+| `o` / `alt-o` | open it: a URL in the browser, a path in nvim at its line, a hash with `git show`, each in a new window after this one |
+| `p` / `alt-p` | paste it into the pane at the cursor, as `C-a p` pastes a buffer |
+
 ### Pickers
 
-The fzf pickers share their keys. This is the list of them, and the other pages point here: the session
-picker (`cmd+k`), the tree (`cmd+j`), the agents (`cmd+shift+j`), GitHub (`cmd+g`), the paste buffers
-(`C-a P`), `agent_resume`, `mdv`, `zi`, `change_theme`, git's `gsw` and `gfix`, kubectl's `kctx`, `kns`, `klo`
-and `kex`, the shell's history search (`C-r`, [zsh](zsh.md#searching-history)), zsh's `;` keys
-([zsh](zsh.md#vi-mode)) and nvim's `;` pickers ([nvim](nvim.md#finding-things)). They have the same keys
+The fzf pickers share their keys. This is the list of them, and the other pages point here: the session picker
+(`cmd+k`), the tree (`cmd+j`), the agents (`cmd+shift+j`), GitHub (`cmd+g`), the paste buffers (`C-a P`),
+what's on the screen (`C-a Y`), `agent_resume`, `mdv`, `zi`, `change_theme`, git's `gsw` and `gfix`, kubectl's
+`kctx`, `kns`, `klo` and `kex`, the shell's history search (`C-r`, [zsh](zsh.md#searching-history)), zsh's `;`
+keys ([zsh](zsh.md#vi-mode)) and nvim's `;` pickers ([nvim](nvim.md#finding-things)). They have the same keys
 and work like nvim: a normal mode to move and an insert mode to type a filter. The session picker,
 `change_theme`, the history search and nvim's pickers open ready to type, the others in normal mode. The
 filter box stays on screen in both modes, so the list doesn't jump when you start or stop typing; the prompt
 shows the mode, as zsh's does: `❯` while typing, `❮` in normal mode, where an empty filter says `/ to filter`
 in grey. The picker's name is on its frame, its own keys at the bottom (`? keys` there in normal mode), and
-the preview is hidden until `ctrl+/`, then sits beside the list on the right, so the list keeps the
-picker's whole height. tmux's pickers open in a popup 80 % of the window wide and only as high as the list
-(at most 80 %), so two agents get a small box, not most of the screen; a list that grows while it's open
-scrolls inside it, as tmux can't resize a popup. A picker appears
-with its list already in and closes as soon as you leave it.
+the preview is hidden until `ctrl+/`, then sits beside the list on the right, so the list keeps the picker's
+whole height. tmux's pickers open in a popup 80 % of the window wide and only as high as the list (at most 80
+%), so two agents get a small box, not most of the screen; a list that grows while it's open scrolls inside
+it, as tmux can't resize a popup. A picker appears with its list already in and closes as soon as you leave
+it.
 
 ### Status bar
 
@@ -218,6 +234,7 @@ sends for you, see [ghostty](ghostty.md).
 | `C-a v` | the pane's history in nvim, in a new window after this one, the cursor on the last command's output: read-only, plain text, `[[` / `]]` from prompt to prompt, `/` searches, `gf` opens a path (nvim starts in the pane's directory), `q` closes it and you're back |
 | `C-a p` | paste the last buffer |
 | `C-a P` | the paste buffers in a picker, newest first, the whole text in the preview; `Enter` pastes the chosen one ([picker keys](#picker-keys)) |
+| `C-a Y` | the URLs, paths and git hashes on the screen in a picker ([Picking from the screen](#picking-from-the-screen)) |
 | `C-a :` | the command prompt, also used by renaming and `/` search: vi keys (`status-keys vi`), opens in insert mode, `Esc` goes to normal mode |
 
 Config
@@ -227,7 +244,8 @@ Config
 | `config/tmux/tmux.conf` (linked to `~/.config/tmux/`) | everything; reload with `C-a r` |
 | `config/tmux/scratch` | the `,tt` / `,tm` shells and nvim's Gradle and logcat ones: shows, hides and finds each one by its name and directory; `--show` prints its pane for nvim to type into |
 | `config/tmux/arrangements` | the [saved arrangements](#saved-arrangements): the list (`alt-a` in the session picker), opening, saving, renaming, deleting and `--check` |
-| `config/tmux/popup` | opens a tmux picker in a popup as high as its list (`<picker> --list`, counted first), for the `C-a f`, `w`, `a`, `g` and `P` keys and alt+w's fallback |
+| `config/tmux/popup` | opens a tmux picker in a popup as high as its list (`<picker> --list`, counted first), for the `C-a f`, `w`, `a`, `g`, `P` and `Y` keys and alt+w's fallback |
+| `config/tmux/onscreen` | `C-a Y`'s picker: the URLs, paths and git hashes on the pane's screen; `--match <dir>` is the matching alone, on text from stdin |
 | `config/tmux/scrollback` | what a pane's commands printed, found through zsh's prompt marks: `copy` for `C-a y`, `open` for `C-a v`; `last` and `text` read a capture on stdin, to try them alone |
 | `config/tmux/scrollback.lua` | nvim's side of `C-a v`: read-only, the cursor on the last output, `[[` / `]]` and `q` in that buffer only |
 | `config/tmux/picker.zsh` | the shared part of every picker: `picker_modes`, which nvim's pickers ask for their modes too; it also keeps the list and the preview of the tmux pickers current, redrawing only what changed |
