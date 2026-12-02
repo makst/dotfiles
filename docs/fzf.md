@@ -19,10 +19,11 @@ What it is
 - **One look everywhere**: every fzf, in the shell, in tmux popups and in nvim (fzf-lua,
   [nvim](nvim.md#finding-things)), reads the same `config/fzf/fzfrc`. fzf takes at most 60 % of the screen
   (less for a short list) below the command line instead of going full screen, with its prompt and best
-  matches at the top. One rounded frame holds it all, the picker's name on its top edge: the prompt with the
-  count right after it (`2/269`), the list, the preview beside it on the right when you show it (`ctrl+/`),
-  and a picker's keys at the bottom. A blue bar and a grey background mark the current line only. Previews
-  show files with bat and directories as an eza tree. Colours are ANSI ones and follow the [theme](theme.md).
+  matches at the top. One rounded blue frame holds it all, the picker's name on its top edge in blue too, so
+  the picker stands off what is behind it: the prompt with the count right after it (`2/269`), the list, the
+  preview beside it on the right when you show it (`ctrl+/`), and a picker's keys at the bottom. A blue bar
+  and a grey background mark the current line only. Previews show files with bat and directories as an eza
+  tree. Colours are ANSI ones and follow the [theme](theme.md).
 - **Search syntax** worth remembering: `'exact`, `^prefix`, `suffix$`, `!exclude`, and `a | b` for either.
 
 Completing with Tab (fzf-tab)

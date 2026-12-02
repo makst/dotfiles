@@ -24,11 +24,13 @@
 # hidden until ctrl+/, as in the pickers (picker_preview in config/tmux/picker.zsh)
 --preview-window=:hidden:right:55%:border-left:noinfo
 # Colours are the terminal's 16 ANSI ones, so they follow the Ghostty theme.
-# The current line: bright text on bright-black behind a blue bar. The count and the keys at the bottom are in
-# the text colour, as bright-black is too close to the background to read text in.
+# The frame and the picker's name are blue, so the picker stands off what is behind it; a fill behind it was
+# tried and dropped, as the rounded line runs through the middle of its cells and leaves a band of the fill
+# outside it. The current line: bright text on bright-black behind a blue bar. The count and the keys at the
+# bottom are in the text colour, as bright-black is too close to the background to read text in.
 --color='fg:-1,bg:-1,hl:green,fg+:bright-white,bg+:bright-black,hl+:bright-green'
 --color='info:-1,prompt:blue,pointer:blue,marker:green,spinner:cyan,header:-1,footer:-1'
---color='border:bright-black,label:white,preview-border:bright-black,gutter:-1'
+--color='border:blue,label:blue:bold,preview-border:bright-black,gutter:-1'
 --preview '([[ -f {} ]] && (bat --style=numbers --color=always {} || cat {})) || ([[ -d {} ]] && eza --tree --level=2 --color=always --icons=always {}) || echo {} 2> /dev/null | head -200'
 # ctrl-/ for the preview, with ctrl-alt-n/p that scroll it half a page: ? is a character to type here, and in
 # the pickers' normal mode it lists the keys, as ? does everywhere else (picker_modes, config/tmux/picker.zsh)
