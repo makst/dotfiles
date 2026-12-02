@@ -7,8 +7,8 @@ organisation with your login but can't change it.
 What it is
 ---
 - **The tools** come from the `gcloud-cli` cask in the Brewfile's work block and update with `brew upgrade`.
-  Completion is gcloud's own; the prompt shows the active project inside git repos, so it's clear whether a
-  command goes to staging or production: a project with "prod" in its name is red, with `PROD` in front.
+  Completion is gcloud's own; inside git repos the prompt shows the active project when it's production (a
+  project with "prod" in its name), in red with `PROD` in front, and nothing for any other.
 - **Config and credentials** live in `~/.config/gcloud`, outside the repo.
 
 ### What Claude Code can do
@@ -49,7 +49,7 @@ gcloud container clusters get-credentials <cluster> --region <region> --project 
 ```
 
 Several accounts or default projects: one named configuration each (`gcloud config configurations create
-<name>`, then `… activate <name>`); the prompt shows the active project.
+<name>`, then `… activate <name>`); the prompt shows the active project when it's production.
 
 ### Read-only for real: a Viewer service account
 
