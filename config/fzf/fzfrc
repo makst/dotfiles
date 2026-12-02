@@ -6,7 +6,8 @@
 
 --multi
 --layout=reverse
---height=60%
+# at most 60 % of the window, less when the list is shorter (~)
+--height=~60%
 # One frame around the whole picker, its name on the top border (picker sets --border-label), nothing boxed
 # inside it: the query with the count right after it, the list, the preview on the right behind a line, and the
 # keys in grey at the bottom (picker turns a picker's --header into its footer). Boxes for each part took a

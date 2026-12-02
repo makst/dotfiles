@@ -109,8 +109,7 @@ if [[ $1 == --open ]]; then
   ids=(${(v)ghostty})
   aerospace focus --window-id ${window:-$ids[1]}
   [[ -n $client ]] || exit 0
-  tmux display-popup -c $client -E -B -x '#{E:@popup-x}' -y '#{E:@popup-y}' -w 80% -h $(( lines + 8 )) \
-    "$self --back ${back:-0} --height=100% ${(j: :)${(q)@}}"
+  ~/.config/tmux/popup -c $client --rows $lines "$self" --back ${back:-0} "$@"
   exit 0
 fi
 

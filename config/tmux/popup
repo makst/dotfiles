@@ -1,0 +1,31 @@
+#!/usr/bin/env zsh
+# Usage: popup -c <client> [--rows <n>] <picker> [arguments]
+# Opens one of tmux's pickers (config/tmux/tree, agents, sessionizer, buffers, config/github/inbox,
+# config/aerospace/windows) in a popup on <client>, 80 % of the window wide and only as high as its list:
+# a line each, plus fzf's frame, the filter line and the line of keys, at least room for ? to list the keys
+# over a line or two, at most 80 % of the window. The popup's size is set when it opens: a list that grows
+# while it's open scrolls inside it. The lines come from `<picker> --list`, or --rows when the caller has
+# counted them. The picker gets --height=100% to fill the popup, then the arguments.
+# Bound to prefix f, w, a, g and P in config/tmux/tmux.conf, through run-shell -b, which gives no client:
+# hence -c '#{client_name}'. To try it: `popup -c "$(tmux display -p '#{client_name}')" ~/.config/tmux/agents`.
+
+client= rows=
+while [[ $1 == -c || $1 == --rows ]]; do
+  case $1 in
+    -c) client=$2; shift 2 ;;
+    --rows) rows=$2; shift 2 ;;
+  esac
+done
+picker=$1
+shift
+[[ -n $rows ]] || rows=$("$picker" --list 2> /dev/null | wc -l)
+
+# frame (2), filter line (1), keys (1); ? swaps the keys for picker_help's four lines
+# (config/tmux/picker.zsh), so at least 4 + 4 rows keeps a line of the list in sight
+height=$(( rows + 4 ))
+(( height < 8 )) && height=8
+max=$(( $(tmux display -p -c "$client" '#{client_height}') * 8 / 10 ))
+(( height > max )) && height=$max
+
+tmux display-popup -c "$client" -E -B -x '#{E:@popup-x}' -y '#{E:@popup-y}' -w 80% -h $height \
+  "${(q)picker} --height=100% ${(j: :)${(q)@}}"

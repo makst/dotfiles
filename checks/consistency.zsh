@@ -369,6 +369,21 @@ check_agent_states() {
   note=$(count $n tool)
 }
 
+# tmux's pickers open through config/tmux/popup, as high as their list (docs/tmux.md, "Pickers"): no
+# display-popup of a fixed size in tmux.conf, and each picker popup opens prints its lines with --list, which
+# popup counts. This one warns: a fixed popup still works, only bigger than it needs to be.
+check_picker_popups() {
+  local line script
+  local -i n=0
+  grep -n 'display-popup' config/tmux/tmux.conf | sed 's/^/config\/tmux\/tmux.conf:/;s/$/ (open pickers with config\/tmux\/popup)/'
+  for line in ${(f)"$(grep -o "tmux/popup -c \"#{client_name}\" [^ ']*" config/tmux/tmux.conf)"}; do
+    n+=1
+    script=config/${${line##* }#\~/.config/}
+    grep -q -- '--list' $script 2> /dev/null || print -r -- "$script: no --list for config/tmux/popup to count"
+  done
+  note=$(count $n picker)
+}
+
 # keys_index: the keys each editor maps, "<editor> <key>", with , for the leader, <C-x> for control keys,
 # <Space> and <BS> for the space bar and Backspace:
 # nvim's keymap.set and map() calls (Lua), VS Code's vim.*KeyBindings (JSON), IdeaVim's map commands, plus what
@@ -584,6 +599,7 @@ check -w "every agent tool's hooks run the lesson review" check_agent_review
 check -w "every agent tool's hooks log their runs" check_agent_runs
 check "agent_ask is outside the sandbox, and agent_ask_edit asks first" check_agent_ask_rules
 check -w "every agent tool's hooks set every mark, and tmux knows its pane" check_agent_states
+check -w "tmux opens its pickers as high as their list" check_picker_popups
 check -w "Codex knows every item of its status line" check_codex_status_line
 check "docs/vim-keys.md matches nvim, VS Code and IdeaVim" check_keys
 check "each layer keeps to its modifier" check_keyboard

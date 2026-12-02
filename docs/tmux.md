@@ -35,12 +35,12 @@ zoxide knows, most used first, those in your home as `~/…`. Choosing a directo
 after it, or switches to it if it exists. Outside tmux, `tm` attaches. So the directories you `z` into in the
 shell are the projects you can jump to ([zsh](zsh.md#jumping-to-a-directory)).
 
-It opens in a popup that looks like fzf in the shell, 80 % of the window wide and high: one rounded frame,
-the theme's colours. A session says what its agent is doing in a word (`waiting`, `done`, `working`);
-a directory shows its name, then the folder it's in, in grey. The preview, on the right of the list when
-`ctrl+/` shows it, as in every picker, shows a session's screen or a directory's files, and its label which
-one; the agents' states and the preview update while it's open. It opens ready to type; `jj` switches to
-moving with `j`/`k` ([picker keys](#picker-keys)).
+It opens in a popup that looks like fzf in the shell, 80 % of the window wide and as high as its list: one
+rounded frame, the theme's colours. A session says what its agent is doing in a word (`waiting`, `done`,
+`working`); a directory shows its name, then the folder it's in, in grey. The preview, on the right of the
+list when `ctrl+/` shows it, as in every picker, shows a session's screen or a directory's files, and its
+label which one; the agents' states and the preview update while it's open. It opens ready to type; `jj`
+switches to moving with `j`/`k` ([picker keys](#picker-keys)).
 
 ### Tree
 
@@ -70,7 +70,9 @@ filter box stays on screen in both modes, so the list doesn't jump when you star
 shows the mode, as zsh's does: `❯` while typing, `❮` in normal mode, where an empty filter says `/ to filter`
 in grey. The picker's name is on its frame, its own keys at the bottom (`? keys` there in normal mode), and
 the preview is hidden until `ctrl+/`, then sits beside the list on the right, so the list keeps the
-picker's whole height. tmux's pickers open in a popup 80 % of the window wide and high. A picker appears
+picker's whole height. tmux's pickers open in a popup 80 % of the window wide and only as high as the list
+(at most 80 %), so two agents get a small box, not most of the screen; a list that grows while it's open
+scrolls inside it, as tmux can't resize a popup. A picker appears
 with its list already in and closes as soon as you leave it.
 
 ### Status bar
@@ -163,6 +165,7 @@ Config
 |---|---|
 | `config/tmux/tmux.conf` (linked to `~/.config/tmux/`) | everything; reload with `C-a r` |
 | `config/tmux/scratch` | the `,tt` / `,tm` shells and nvim's Gradle and logcat ones: shows, hides and finds each one by its name and directory; `--show` prints its pane for nvim to type into |
+| `config/tmux/popup` | opens a tmux picker in a popup as high as its list (`<picker> --list`, counted first), for the `C-a f`, `w`, `a`, `g` and `P` keys and alt+w's fallback |
 | `config/tmux/picker.zsh` | the shared part of every picker: `picker_modes`, which nvim's pickers ask for their modes too; it also keeps the list and the preview of the tmux pickers current, redrawing only what changed |
 | `~/.tmux/plugins` | the plugins, installed by tpm, outside the repo |
 
