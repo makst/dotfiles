@@ -22,3 +22,35 @@ function setup_nvim() {
   { errors=$(nvim --headless +qa 2>&1 1>&3) } 3>&1
   [[ -z $errors ]] || { print -u2 -r -- $errors; return 1 }
 }
+
+# reload_nvim [socket dir]: restarts every open nvim with `:restart`, which saves its session (windows, tabs,
+# buffers) and brings it back in a new nvim with the config as it is now. reload_dotfiles runs it after a
+# pull that changed config/nvim. It leaves alone and lists one with unsaved changes or that isn't in normal
+# mode (typing, a command line, a prompt); nvims without a UI (--headless, embedded) aren't restarted, as
+# :restart would leave them without one. It finds them by their server sockets, nvim.<pid>.0 in
+# $TMPDIR/nvim.$USER/*/ (the Mac's own temp dir, also from a shell with another TMPDIR); <socket dir> is
+# for trying it on other nvims.
+function reload_nvim() {
+  setopt local_options bare_glob_qual
+  local dir=${1:-${"$(getconf DARWIN_USER_TEMP_DIR 2> /dev/null)":-$TMPDIR}/nvim.$USER} sock state file
+  local -a restarted left
+  # one answer per nvim: whether it has a UI, unsaved changes, its mode, the file it shows
+  local check='luaeval("(#vim.api.nvim_list_uis() == 0 and \"headless\" or #vim.tbl_filter(function(b)
+    return vim.bo[b].modified end, vim.api.nvim_list_bufs()) > 0 and \"modified\" or vim.api.nvim_get_mode().mode
+    ~= \"n\" and \"busy\" or \"ok\") .. \" \" .. vim.fn.fnamemodify(vim.fn.bufname(), \":~\")")'
+  for sock in $dir/*/nvim.*.0(N=); do
+    state=$(nvim --server $sock --remote-expr $check 2> /dev/null) || continue
+    file=${state#* } state=${state%% *}
+    case $state in
+      ok)
+        nvim --server $sock --remote-expr 'luaeval("vim.schedule(function() vim.cmd.restart() end) or 1")' \
+          > /dev/null 2>&1 && restarted+=${file:-nvim} ;;
+      modified) left+="${file:-nvim}: unsaved changes" ;;
+      busy) left+="${file:-nvim}: not in normal mode" ;;
+    esac
+  done
+  (( $#restarted )) && print -P "%F{blue}nvim:%f restarted ${(j:, :)restarted}"
+  (( $#left )) && print -P "%F{blue}nvim:%f not restarted, \`reload_nvim\` when they're free:" &&
+    print -rl -- "  - "$^left
+  return 0
+}

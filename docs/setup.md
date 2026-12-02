@@ -92,18 +92,31 @@ environment of the shell that started the server, open shells and nvim theirs. S
 branch switch in this checkout, git's hooks in `.githooks` (turned on by `setup_git`) run `reload_dotfiles`:
 
 ```text
-dotfiles: reloaded tmux, Ghostty
+nvim: restarted ~/repos/dotfiles/README.md
+nvim: not restarted, `reload_nvim` when they're free:
+  - ~/notes/todo.md: unsaved changes
+claude: restarting work:2, dotfiles:1
+claude: not restarted, `reload_claude` when they're free:
+  - dotfiles:3: working
+dotfiles: reloaded tmux, Ghostty, zsh (each shell at its next empty prompt)
 dotfiles: still to do
-  - zsh: `exec zsh` in the shells that are open
   - Brewfile: `setup_brew` installs what it added
 ```
 
 It reloads only what changed and is running: tmux's config, Ghostty's (from Ghostty 1.2; older ones are told
-to reload with `cmd+shift+,`) and AeroSpace's. What it can't do for you it lists: open shells, nvim and its
-plugins (`:Lazy restore`), Android Studio's IdeaVim, new Brewfile packages, and new links (`setup_dotfiles`).
-New Claude Code skills need nothing: the `claude` wrapper links them when it starts.
+to reload with `cmd+shift+,`) and AeroSpace's, and it restarts what is free to restart:
+
+| What | How | Left alone, until you're done |
+|---|---|---|
+| open shells (`reload_zsh`) | each one runs `exec zsh` itself: before its next prompt, or, in tmux, within 5 s while it waits at an empty one; it keeps its directory and exported variables | text on its line, a job in the background |
+| nvim (`reload_nvim`) | `:restart` in each one with a screen: it comes back with its windows, tabs and files | unsaved changes, not in normal mode |
+| Claude Code in tmux (`reload_claude`) | quits it and resumes the same conversation (`claude -r <id>`), for its settings, hooks, skills and instructions | working, waiting for you, background work running, a draft in its prompt, started with options a resume would drop |
+
+What is left alone it lists; the command in the list restarts it once it's free. What it can't do for you
+it lists too: nvim's plugins (`:Lazy restore`), Android Studio's IdeaVim, new Brewfile packages, and new links
+(`setup_dotfiles`). New Claude Code skills need nothing: the `claude` wrapper links them when it starts.
 It prints nothing when nothing it knows about changed, and nothing in other clones or agents' worktrees, which
-aren't the live setup. `reload_dotfiles` on its own reloads all three, whatever changed.
+aren't the live setup. `reload_dotfiles` on its own reloads all of them, whatever changed.
 
 ### Is this Mac up to date?
 ```sh
@@ -263,7 +276,9 @@ Commands
   [Retiring a Mac](#retiring-a-mac)).
 - `timezsh` benchmarks the shell start with hyperfine: check after adding plugins.
 - `check_mac` checks this Mac against the repo, see [Is this Mac up to date?](#is-this-mac-up-to-date).
-- `reload_dotfiles` reloads tmux, Ghostty and AeroSpace, see [Staying up to date](#staying-up-to-date).
+- `reload_dotfiles` reloads tmux, Ghostty and AeroSpace and restarts the open shells, nvims and Claude Codes
+  that are free; `reload_zsh`, `reload_nvim` and `reload_claude` do one of them. See [Staying up to
+  date](#staying-up-to-date).
 - `checks/links_diagram -w` writes the diagram in [Symlinks](#symlinks) from the links the setup steps make;
   without `-w` it prints it. Run it after a step links something new; `check_dotfiles` warns while it is behind.
 - `keep_real <path>` and `load_launch_agent <label> <plist>` are what the setup steps share: the first moves

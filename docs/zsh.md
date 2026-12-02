@@ -92,6 +92,21 @@ Measuring start-up
 depends on the Mac (an M1 Max takes about 1.7 times as long as an M5), so compare on the same Mac rather than
 against a fixed number.
 
+After a pull
+---
+A pull that changes `.zshrc`, `zsh/` or the fzf config marks the shell config as changed (`reload_zsh`, run
+by the git hooks, see [setup](setup.md#staying-up-to-date)), and every open shell replaces itself with a new
+one (`exec zsh`): before its next prompt, or, in tmux, within 5 s while it waits at an empty prompt. It keeps
+its directory and exported variables; unexported ones and functions defined by hand are gone. A shell with
+text on its line or a job in the background waits until it has neither, so nothing typed is lost.
+
+How it works (`zsh/functions/zsh.zsh`): the mark is a counter in `~/.local/state/dotfiles/zsh-reload`. The
+precmd hook compares it with the one the shell started with. While the shell waits at its prompt, a subshell
+checks it every 5 s and wakes zle through `zle -F`; zle then types a key sequence nothing else sends into its
+own tmux pane, and the widget bound to it aborts the empty line, so precmd runs and execs. Simpler ways fail:
+`exec` from inside zle ends the shell, and `send-break` or `accept-line` from an fd handler sometimes waits
+for your next key and swallows it.
+
 Keys
 ---
 ### Vi mode
@@ -142,6 +157,7 @@ Commands
 | `sn` / `sp` | Spotify next / previous track |
 | `zsh_commands` | every command this setup defines, with the first line of its comment: the list `;?` picks from (`zsh/functions/zsh.zsh`) |
 | `timezsh` | benchmark shell start-up (hyperfine), see [Measuring start-up](#measuring-start-up) |
+| `reload_zsh` | every open shell reloads its config (`exec zsh`) once it's free, see [After a pull](#after-a-pull) |
 | `fix_completion_dirs` | fix zsh's *insecure directories* warning, see [To look out for](#to-look-out-for) |
 
 ### Other command-line tools

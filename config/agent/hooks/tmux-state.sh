@@ -9,8 +9,9 @@
 #   done     finished (Stop), not seen yet; in a window you're looking at it is written as idle instead, and
 #            tmux turns done into idle itself when you switch to the window or session (@agent-seen,
 #            config/tmux/tmux.conf)
-#   idle     the session started (SessionStart), or you declined a prompt (watch_prompt); shows nothing
-#   off      (SessionEnd) unsets the option; shows nothing
+#   idle     the session started (SessionStart), or you declined a prompt (watch_prompt); shows nothing.
+#            Claude Code's SessionStart also sets @agent-session, its session id (below)
+#   off      (SessionEnd) unsets the option and @agent-session; shows nothing
 # The hook events are in config/claude/settings.json, "hooks". The urgency order is waiting, done, working
 # (idle and unset show nothing); each reader spells it out itself, as tmux formats can't share a variable:
 # @agent-*-state in tmux.conf, `rank` in agents, next-agent.
@@ -24,6 +25,7 @@
 #   tree                             the mark of each session, window and pane
 #   sessionizer                      the mark of each session (@agent-session-state)
 #   nvim/lua/user/codetour/review.lua  finds the agent's pane through @agent-pane
+#   reload_claude (zsh/functions/claude.zsh)  restarts the idle and done ones that have @agent-session
 
 [[ -n $TMUX_PANE ]] && (( $+commands[tmux] )) || exit 0
 
@@ -58,8 +60,17 @@ watch_prompt() {
 
 state=$1
 if [[ $state == off ]]; then
-  tmux set -pu -t "$TMUX_PANE" @agent 2> /dev/null
+  tmux set -pu -t "$TMUX_PANE" @agent \; set -pu -t "$TMUX_PANE" @agent-session 2> /dev/null
   exit 0
+fi
+# Claude Code's SessionStart (idle, no [tool]; a /clear starts a new session too) also records the session
+# id as @agent-session, for reload_claude (zsh/functions/claude.zsh) to resume it; not for agent_ask's
+# children, which hand their answer back and end
+if [[ $state == idle && -z $2 && -z ${AGENT_ASK_DIR:-} && ! -t 0 ]]; then
+  # read fails at the end of its input, having read it: no NUL ends it
+  read -r -d '' -t 1 input
+  [[ ${input:-} =~ '"session_id" *: *"([^"]+)"' ]] &&
+    tmux set -p -t "$TMUX_PANE" @agent-session "$match[1]" 2> /dev/null
 fi
 # an agent that agent_ask started (AGENT_ASK_DIR) hands its answer back (answer.sh): its done is nothing to see
 [[ $state == done && -n ${AGENT_ASK_DIR:-} ]] && state=idle

@@ -83,6 +83,13 @@ plugin is pinned in `lazy-lock.json`, which is committed.
 - `:Lazy restore` installs exactly the pinned versions (`setup_dotfiles` does this).
 - `:Lazy` shows the status of every plugin.
 
+After a pull
+---
+A pull that changes `config/nvim` restarts every open nvim with `:restart` (`reload_nvim`, which the git
+hooks run, see [setup](setup.md#staying-up-to-date)): each comes back with its windows, tabs and files, on
+the new config. One with unsaved changes, or not in normal mode, is left alone and listed; `reload_nvim`
+restarts it once it's free. A changed `lazy-lock.json` still needs `:Lazy restore`.
+
 Adding a language
 ---
 1. **Language server**: add its formula to the `Brewfile`, add a file for it in `lua/user/lsp/lspconfig/`

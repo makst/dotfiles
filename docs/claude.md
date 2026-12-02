@@ -71,6 +71,21 @@ To keep a plugin from `claude.json` out of one project, set it to `false` in tha
 `.claude/settings.local.json` (`"enabledPlugins": { "some-plugin@my-company": false }`) and restart
 Claude Code. Plugins shared with your claude.ai organisation sync by themselves and touch no file.
 
+After a pull
+---
+Claude Code reads its settings, hooks, skills and instructions when it starts. A pull that changes
+`config/claude`, `config/agent` (not its hook scripts, which run fresh each time) or the `claude` wrapper runs
+`reload_claude` (through the git hooks, see [setup](setup.md#staying-up-to-date)): each Claude Code in a tmux
+pane that is idle or done, with nothing typed in its prompt, gets `/exit` and then `claude -r <id>` in its
+shell, the same conversation on the new config. It leaves alone and lists one that is working or waiting for
+you, has background work running (it cancels `/exit`'s question if one comes up anyway), has a draft in its
+prompt (the dim placeholder doesn't count), or was started with options a resume would drop (a review,
+`--read-only`; plain `claude`, `-c`, `-r` and `-n` restart). Run `reload_claude` again once they're free.
+
+It knows a pane's session from the hooks: SessionStart sets `@agent-session` on the pane (`tmux-state.sh`),
+and the wrapper sets `@agent-args`, what it was started with. A Claude Code started before these existed
+has no `@agent-session` and isn't restarted.
+
 Checking token usage
 ---
 `claude_tokens [days]` shows what Claude Code used in the last few days (default 7), from the conversations in
@@ -96,6 +111,7 @@ Commands
 |---|---|
 | `claude [--read-only] [args]` | Claude Code with this setup's settings ([This machine](#this-machine)); `--read-only` (first) starts it unable to change the project's files: the Edit, Write and NotebookEdit tools denied, the checkout and its `.git` denied for writes in the sandbox, no command allowed to run outside the sandbox (`allowUnsandboxedCommands` off), `git * --output*` denied (an allowed `git diff --output=<file>` would write anywhere), the default permission mode instead of auto. MCP tools and the network aren't covered. It is how `agent_ask` starts a read-only child ([agent](agent.md#asking-another-agent)); plan mode isn't used because it stalls on a task-like prompt |
 | `claude_tokens [days]` | token usage and cost ([Checking token usage](#checking-token-usage)) |
+| `reload_claude` | restarts every Claude Code in tmux that is free, resuming its conversation, so it runs with the config as it is now ([After a pull](#after-a-pull)) |
 | `/hooks` | list the hooks |
 | `/sandbox` | the sandbox settings in effect |
 | `/resume` | bring back a cleared conversation, which is still on disk |
@@ -268,7 +284,7 @@ Every hook, by event:
 |---|---|
 | PreToolUse on Bash | `policy.sh`: the [policy](agent.md#policy)'s denied commands and recursive deletes |
 | PostToolUse on Edit, Write | `format.sh` |
-| SessionStart, UserPromptSubmit, PostToolUse, PermissionRequest, Notification, Stop, SessionEnd | `tmux-state.sh working`, `waiting`, `done`, `idle` or `off`, as the event says |
+| SessionStart, UserPromptSubmit, PostToolUse, PermissionRequest, Notification, Stop, SessionEnd | `tmux-state.sh working`, `waiting`, `done`, `idle` or `off`, as the event says; at SessionStart it also records the session id for [`reload_claude`](#after-a-pull) |
 | Stop (Claude Code runs an event's hooks in parallel, in no order) | `answer.sh`: hands the answer back to the agent that asked, when `agent_ask` started this session; nothing otherwise |
 | UserPromptSubmit, Stop | `gate.sh start` / `gate.sh stop`: the [check gate](agent.md#the-check-gate); at Stop it runs `agent.check` after a turn that changed the repo and keeps Claude going while they fail (timeout 600 s) |
 | UserPromptSubmit, Stop, SessionEnd | `runs.sh start` / `stop` / `end`: the [run log](agent.md#looking-back-at-runs) that `agent_resume --runs` lists |
@@ -300,6 +316,9 @@ To look out for
   terminal-notifier may send notifications; if it was declined, turn it on in System Settings → Notifications
   → terminal-notifier, or run `tccutil reset UserNotification fr.julienxx.oss.terminal-notifier` to be asked
   again. `terminal-notifier -diagnose` says what's wrong when none appear.
+- **`reload_claude` reads Claude Code's screen too**: the rules (`─`) around the prompt, the dim
+  placeholder, `still running`, `-- NORMAL --` and `/exit`'s `Esc to cancel`. If a release changes them, it
+  leaves the pane alone rather than typing into a draft.
 - **The approval watcher reads Claude Code's screen**: if a release changes the prompt's `Esc to cancel` or
   the spinner line, it gives up after 10 s and the window shows *working* only once the tool is done.
 - **Sandbox**: only a whole command line is excluded: `tmux …; checks/check_dotfiles` or

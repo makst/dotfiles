@@ -180,10 +180,11 @@ function setup_dotfiles() {
 }
 
 # reload_dotfiles [<commit>]: makes the running programs read their config as it is now in this checkout: the
-# tmux server, Ghostty (SIGUSR2, Ghostty 1.2 and later; older ones would quit) and AeroSpace, each when it runs.
+# tmux server, Ghostty (SIGUSR2, Ghostty 1.2 and later; older ones would quit) and AeroSpace, each when it runs;
+# open shells (reload_zsh), nvims (reload_nvim) and Claude Codes in tmux (reload_claude), each that is free.
 # The links put a pulled change on disk at once, but these keep the config they started with, and tmux's popups
 # the environment the server started with. With a commit (the git hooks in .githooks pass the one before a pull,
-# rebase or switch), only what changed since then, and it lists what's left to do by hand: open shells, nvim,
+# rebase or switch), only what changed since then, and it lists what's left to do by hand: nvim's plugins,
 # Android Studio, setup steps. Prints nothing when nothing it knows about changed.
 function reload_dotfiles() {
   setopt local_options extended_glob
@@ -212,9 +213,14 @@ function reload_dotfiles() {
     aerospace reload-config && reloaded+=AeroSpace
   fi
 
+  if (( all || $files[(I)(.zshrc|config/fzf/fzf.zsh|zsh/*)] )); then
+    reload_zsh && reloaded+='zsh (each shell at its next empty prompt)'
+  fi
+  # these two print what they restart and what they leave
+  (( all || $files[(I)config/nvim/^lazy-lock.json] )) && reload_nvim
+  (( all || $files[(I)(config/claude/*|config/agent/^hooks/*|zsh/functions/claude.zsh)] )) && reload_claude
+
   if (( ! all )); then
-    (( $files[(I)(.zshrc|config/fzf/fzf.zsh|zsh/*)] )) && todo+='zsh: `exec zsh` in the shells that are open'
-    (( $files[(I)config/nvim/^lazy-lock.json] )) && todo+='nvim: restart the ones that are open'
     (( $files[(I)config/nvim/lazy-lock.json] )) && todo+='nvim: `:Lazy restore` installs the pinned plugins'
     (( $files[(I)(Brewfile|config/machine/Brewfile)] )) && todo+='Brewfile: `setup_brew` installs what it added'
     (( $files[(I)config/ideavim/*] )) && todo+='Android Studio: `:source ~/.ideavimrc`'

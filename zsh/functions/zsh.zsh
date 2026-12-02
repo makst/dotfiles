@@ -254,3 +254,91 @@ function npm_gh_token() {
 function setup_python() {
   uv python install --default
 }
+
+# reload_zsh: marks the shell config as changed (reload_dotfiles runs it after a pull that changed .zshrc,
+# zsh/ or the fzf config), so every open interactive shell replaces itself with a new one (exec zsh): before
+# its next prompt, or, in tmux, within 5 s while it waits at an empty one. A shell with text on its line or
+# with jobs waits until it has neither. The new shell keeps the directory and exported variables, not
+# unexported ones or functions defined by hand. The mark is the file in _zsh_reload_file: a count that goes up
+# by one.
+function reload_zsh() {
+  local count=0
+  [[ -r $_zsh_reload_file ]] && read -r count < $_zsh_reload_file
+  mkdir -p ${_zsh_reload_file:h} && print -r -- $(( count + 1 )) >| $_zsh_reload_file
+}
+
+# _zsh_reload: the precmd hook: runs `exec zsh` when reload_zsh has changed the mark since this shell started
+# (_zsh_reload_seen) and there are no jobs. Otherwise it starts _zsh_reload_watch for the prompt it comes
+# before, unless one runs: precmd runs only before a prompt, so `zsh -i -c` and scripts get none.
+typeset -g _zsh_reload_file=${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/zsh-reload _zsh_reload_seen=
+typeset -gi _zsh_reload_fd=-1
+# how often _zsh_reload_watch looks, in hundredths of a second; set before .zshrc to try it faster (checks/)
+typeset -gi _zsh_reload_every=${_zsh_reload_every:-500}
+function _zsh_reload() {
+  local mark
+  [[ -r $_zsh_reload_file ]] && read -r mark < $_zsh_reload_file
+  if [[ $mark == $_zsh_reload_seen ]]; then
+    if (( _zsh_reload_fd < 0 )) && [[ -o zle ]]; then
+      exec {_zsh_reload_fd}< <(_zsh_reload_watch $$) && zle -F -w $_zsh_reload_fd _zsh_reload_idle
+    fi
+    return 0
+  fi
+  (( $#jobstates )) && return 0
+  (( _zsh_reload_fd >= 0 )) && { zle -F $_zsh_reload_fd; exec {_zsh_reload_fd}<&- }
+  exec zsh
+}
+
+# _zsh_reload_watch: for a shell that waits at its prompt, which runs no precmd: a subshell that checks the
+# mark every 5 s (_zsh_reload_every; zselect, no process started) and writes a line to its output when it
+# changed, then ends; it ends too when the shell is gone. The shell reads that output with `zle -F`, so zle
+# calls _zsh_reload_idle between keys, when it waits for one, with $BUFFER as it is. Not TMOUT's TRAPALRM:
+# that comes in the middle of widgets too (an open fzf), and a function that fails in it ends the shell.
+function _zsh_reload_watch() {
+  zmodload zsh/zselect || return
+  local mark
+  while zselect -t $_zsh_reload_every || true; do
+    kill -0 $1 2> /dev/null || return
+    mark=
+    [[ -r $_zsh_reload_file ]] && read -r mark < $_zsh_reload_file
+    [[ $mark == $_zsh_reload_seen ]] || { print; return }
+  done
+}
+
+# _zsh_reload_idle: the zle -F widget for _zsh_reload_watch's output: with the line empty and no jobs, it
+# has the line aborted, as ctrl+c would, so precmd runs _zsh_reload, which execs; a line with text in it
+# reloads after its command. It types _zsh_reload_key into its own tmux pane, and _zsh_reload_now aborts
+# the line: what zle does from an fd handler (send-break, accept-line, a SIGINT to itself alike) sometimes
+# waits for the next key you type and swallows it. A pane in copy mode would take the keys as tmux's: it
+# watches again and tries in 5 s. Outside tmux it leaves the shell to reload after its next command. Also
+# failing in zle: exec, which ends the shell.
+function _zsh_reload_idle() {
+  zle -F $_zsh_reload_fd
+  exec {_zsh_reload_fd}<&-
+  _zsh_reload_fd=-1
+  [[ -z $BUFFER && -n $TMUX_PANE ]] && (( ! $#jobstates )) || return 0
+  case $(tmux display -p -t $TMUX_PANE '#{pane_in_mode}' 2> /dev/null) in
+    0) tmux send-keys -t $TMUX_PANE -l $_zsh_reload_key ;;
+    1) exec {_zsh_reload_fd}< <(_zsh_reload_watch $$) && zle -F -w $_zsh_reload_fd _zsh_reload_idle ;;
+  esac
+  return 0
+}
+
+# _zsh_reload_now: the widget on _zsh_reload_key, a sequence no key sends: aborts the line when the mark has
+# changed, the line is empty and there are no jobs (checked again: a key may have come in between).
+typeset -g _zsh_reload_key=$'\e[9999~'
+function _zsh_reload_now() {
+  local mark
+  [[ -r $_zsh_reload_file ]] && read -r mark < $_zsh_reload_file
+  [[ $mark != $_zsh_reload_seen && -z $BUFFER ]] && (( ! $#jobstates )) && zle send-break
+  return 0
+}
+if [[ -o interactive ]]; then
+  [[ -r $_zsh_reload_file ]] && read -r _zsh_reload_seen < $_zsh_reload_file
+  autoload -Uz add-zsh-hook
+  add-zsh-hook precmd _zsh_reload
+  zle -N _zsh_reload_idle
+  zle -N _zsh_reload_now
+  bindkey -M emacs $_zsh_reload_key _zsh_reload_now
+  bindkey -M viins $_zsh_reload_key _zsh_reload_now
+  bindkey -M vicmd $_zsh_reload_key _zsh_reload_now
+fi

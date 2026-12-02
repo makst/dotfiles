@@ -199,9 +199,10 @@ check_statusline() {
 # the git hooks and reload_dotfiles, in a throwaway repo with the hooks and zsh/functions, two commits and
 # stand-ins for tmux, Ghostty and AeroSpace that log their calls: zsh functions in its HOME's .zshenv, which the
 # hook's zsh reads too (macOS takes ~150 ms to first run a new executable). A change to tmux.conf and Ghostty's
-# config reloads those two and not AeroSpace, a change to .zshrc and the Brewfile lists what's left, no change
-# does nothing. The hooks do nothing while the HOME's .zshrc doesn't link into the repo, and reload after a
-# switch and a merge once it does.
+# config reloads those two and not AeroSpace or Claude Code, a change to zsh/ marks the open shells to reload
+# (reload_zsh, in the throwaway HOME), the Brewfile is listed as left to do, no change does nothing. The hooks
+# do nothing while the HOME's .zshrc doesn't link into the repo, and reload after a switch and a merge once it
+# does.
 check_reload() {
   local t=$tmp/reload out
   mkdir -p $t/repo/{zsh,config/{tmux,ghostty,aerospace}} $t/home
@@ -217,7 +218,8 @@ ghostty() { print 'Ghostty 1.4.0' }" > $t/home/.zshenv
       print "# not a link: keep_real x && ln -sfn" >> $t/repo/zsh/functions/setup.zsh &&
       $git commit -qam b
   } > /dev/null 2>&1 || { print "couldn't make the test repo"; return }
-  reload() { HOME=$t/home zsh -c "real_script_dir=$t/repo; for f in $t/repo/zsh/functions/*.zsh; do source \$f; done; reload_dotfiles $1" }
+  # XDG_STATE_HOME too: reload_zsh's mark outside the throwaway HOME would reload every open shell
+  reload() { HOME=$t/home XDG_STATE_HOME=$t/home/.local/state zsh -c "real_script_dir=$t/repo; for f in $t/repo/zsh/functions/*.zsh; do source \$f; done; reload_dotfiles $1" }
   calls() { [[ -e $t/calls ]] && <$t/calls; rm -f $t/calls }
 
   out=$(reload HEAD~1)
@@ -225,20 +227,66 @@ ghostty() { print 'Ghostty 1.4.0' }" > $t/home/.zshenv
   [[ $log == *'tmux source-file'* ]] || print "tmux.conf changed, but tmux wasn't reloaded"
   [[ $log == *'pkill -USR2 -x ghostty'* ]] || print "Ghostty's config changed, but Ghostty wasn't reloaded"
   [[ $log == *'aerospace reload-config'* ]] && print "AeroSpace was reloaded, but its config didn't change"
-  [[ $out == *'exec zsh'* && $out == *setup_brew* ]] || print -r -- "the list of what's left misses zsh or the Brewfile: $out"
+  [[ $log == *'list-panes'* ]] && print "Claude Code was restarted, but its config didn't change"
+  [[ $(<$t/home/.local/state/dotfiles/zsh-reload) == 1 ]] 2> /dev/null ||
+    print "zsh's config changed, but reload_zsh didn't mark it for the open shells"
+  [[ $out == *'zsh (each shell'* ]] || print -r -- "it doesn't say the shells reload: $out"
+  [[ $out == *setup_brew* ]] || print -r -- "the list of what's left misses the Brewfile: $out"
   [[ $out == *setup_dotfiles* ]] && print -r -- "no setup step links anything new, but it asks for setup_dotfiles: $out"
   out=$(reload HEAD)
   [[ -z $out$(calls) ]] || print -r -- "nothing changed, but it did something: $out"
 
   # the hooks: a switch back to the first commit, outside the live setup, then a switch and a merge inside it
-  HOME=$t/home $git switch -q -c old HEAD~1 > /dev/null 2>&1
+  HOME=$t/home XDG_STATE_HOME=$t/home/.local/state $git switch -q -c old HEAD~1 > /dev/null 2>&1
   [[ -z $(calls) ]] || print "the hook acted in a checkout the setup doesn't link to"
   ln -s $t/repo/.zshrc $t/home/.zshrc
-  HOME=$t/home $git switch -q main > /dev/null 2>&1
+  HOME=$t/home XDG_STATE_HOME=$t/home/.local/state $git switch -q main > /dev/null 2>&1
   [[ $(calls) == *'tmux source-file'* ]] || print "a branch switch didn't reload tmux"
-  HOME=$t/home $git switch -q old > /dev/null 2>&1 && calls > /dev/null
-  HOME=$t/home $git merge -q --ff-only main > /dev/null 2>&1
+  HOME=$t/home XDG_STATE_HOME=$t/home/.local/state $git switch -q old > /dev/null 2>&1 && calls > /dev/null
+  HOME=$t/home XDG_STATE_HOME=$t/home/.local/state $git merge -q --ff-only main > /dev/null 2>&1
   [[ $(calls) == *'tmux source-file'* ]] || print "a merge didn't reload tmux"
+}
+
+# reload_claude's choice, in a subshell with tmux a stand-in that lists six Claude Code panes and shows each
+# one's screen, and _claude_restart one that logs: the idle one with an empty prompt and the done one with
+# only the dim placeholder in it (started with -r) restart; one working, one with a draft, one with
+# background work and a review (started with options a resume would drop) are listed instead.
+check_reload_claude() {
+  local t=$tmp/reload-claude out
+  mkdir -p $t
+  out=$(
+    source zsh/functions/claude.zsh
+    local rule=──────────── nbsp=$' ' e=$'\e'
+    local empty="$rule"$'\n'"❯$nbsp"$'\n'"$rule"$'\n'"  status line"
+    typeset -A screens=(
+      %1 "earlier ❯ prompts"$'\n'$empty
+      %2 "$rule"$'\n'"❯$nbsp${e}[2mTry \"how do I log an error?\"${e}[0m"$'\n'"$rule"
+      %3 $empty
+      %4 "$rule"$'\n'"❯ half a thought"$'\n'"$rule"
+      %5 "✻ Cooked for 2s · 1 shell still running"$'\n'$empty
+      %6 $empty)
+    local panes=$'%1\tidle\ts1\t\ta:1\n%2\tdone\ts2\t-r s2\ta:2\n%3\tworking\ts3\t\ta:3
+%4\tidle\ts4\t\ta:4\n%5\tidle\ts5\t\ta:5\n%6\tdone\ts6\t/code-review b --disallowedTools Edit\ta:6'
+    tmux() {
+      case $1 in
+        list-sessions) return 0 ;;
+        list-panes) print -r -- $panes ;;
+        capture-pane) print -r -- "$screens[${@[-1]}]" ;;
+      esac
+    }
+    _claude_restart() { print -r -- "$1 $2" >> $t/restarts }
+    reload_claude
+  )
+  local i
+  for i in {1..50}; do [[ -e $t/restarts && $(wc -l < $t/restarts) -ge 2 ]] && break; sleep 0.02; done
+  local restarts=$(sort $t/restarts 2> /dev/null)
+  [[ $restarts == $'%1 s1\n%2 s2' ]] ||
+    print -r -- "restarted ${(j:, :)${(f)restarts}:-none}; should be the idle %1 and the done %2 with a placeholder"
+  local want
+  for want in 'a:3: working' 'a:4: has a draft' 'a:5: has background work' 'a:6: started with options'; do
+    [[ $out == *"$want"* ]] || print -r -- "it doesn't list '$want': $out"
+  done
+  note="6 panes"
 }
 
 # link_agent_skills, in a throwaway HOME and repo with two skills: a skill gets linked, a real copy in its
@@ -914,10 +962,22 @@ run_agent_state() {
     export TMUX=$(p display -p '#{socket_path}'),0,0
 
     for state in working waiting done idle off; do
-      TMUX_PANE=$ids[1] config/agent/hooks/tmux-state.sh $state
+      TMUX_PANE=$ids[1] config/agent/hooks/tmux-state.sh $state < /dev/null
       got=$(p display -p -t $ids[1] '#{@agent}')
       [[ $got == ${state/off/} ]] || print "tmux-state.sh $state: @agent is '$got'"
     done
+
+    # Claude Code's SessionStart records its session for reload_claude, codex's doesn't, SessionEnd clears it
+    print -r '{"session_id": "s-1", "hook_event_name": "SessionStart"}' |
+      TMUX_PANE=$ids[1] config/agent/hooks/tmux-state.sh idle
+    got=$(p display -p -t $ids[1] '#{@agent-session}')
+    [[ $got == s-1 ]] || print "Claude Code's SessionStart: @agent-session is '$got', not s-1"
+    print -r '{"session_id": "s-2"}' | TMUX_PANE=$ids[2] config/agent/hooks/tmux-state.sh idle codex
+    got=$(p display -p -t $ids[2] '#{@agent-session}')
+    [[ -z $got ]] || print "codex's SessionStart set @agent-session ($got): reload_claude would resume it as Claude"
+    TMUX_PANE=$ids[1] config/agent/hooks/tmux-state.sh off < /dev/null
+    got=$(p display -p -t $ids[1] '#{@agent-session}')
+    [[ -z $got ]] || print "SessionEnd left @agent-session ($got)"
 
     # the order of the lists: waiting, done, working, then idle; a pane in a _ session isn't listed
     p set -p -t $ids[1] @agent idle
@@ -947,6 +1007,102 @@ exec $real -L $sock \"\$@\"" > $t/stubs/tmux
     PATH=$t/stubs:$PATH config/tmux/next-agent c $ids[1]
     [[ $(<$t/calls) == "display -c c no agent needs you" ]] ||
       print "next-agent with none waiting or done: '$(<$t/calls)', should say 'no agent needs you'"
+  } always {
+    tmux_drop $sock
+  }
+}
+
+# zsh's own reload (reload_zsh, zsh/functions/zsh.zsh) in a pane of a private tmux server: the repo's .zshrc,
+# a throwaway state dir and the watch every 0.05 s. A shell waiting at an empty prompt reloads by itself (its
+# command line goes from `zsh -i` to the `zsh` it execs; a variable set in it is gone); one with text on its
+# line keeps it, runs it in the old shell and reloads after it. The shell writes what it sees to files.
+run_zsh_reload() {
+  (( $+commands[tmux] )) || { print "tmux isn't installed"; return 2 }
+  local t=$tmp/zsh-reload sock=check-zsh-$$ shell i
+  mkdir -p $t/zdot $t/state
+  print -r -- "_zsh_reload_every=5; source $repo/.zshrc" > $t/zdot/.zshrc
+  p() { tmux -L $sock "$@" }
+  mark() { XDG_STATE_HOME=$t/state zsh -fc "source $repo/zsh/functions/zsh.zsh; reload_zsh" }
+  # waits up to 5 s for the file <1>; with all the checks running at once a shell can take seconds to start
+  wait_file() { for i in {1..250}; do [[ -s $1 ]] && return 0; sleep 0.02; done; return 1 }
+  # waits up to 5 s for the shell to wait at its prompt: its watch (_zsh_reload_watch) runs then
+  at_prompt() { for i in {1..250}; do pgrep -qP $shell && return 0; sleep 0.02; done; return 1 }
+  # types <1> into the shell and Enter
+  run() { p send-keys -l -- $1; p send-keys Enter }
+  {
+    p -f /dev/null new-session -d -x 120 -y 20 -e XDG_STATE_HOME=$t/state -e ZDOTDIR=$t/zdot \
+      -e TERM=xterm-256color "zsh -i" 2> $t/err || {
+      [[ -n $SANDBOX_RUNTIME ]] && { print "tmux can't make its socket in Claude Code's sandbox"; return 2 }
+      print -r -- "couldn't start a tmux server: $(<$t/err)"
+      return 1
+    }
+    shell=$(p display -p '#{pane_pid}')
+    run "x=old; print ready > $t/ready"
+    wait_file $t/ready && at_prompt || { print "the shell never came to a prompt with its watch"; return 1 }
+    mark
+    for i in {1..250}; do [[ $(ps -o command= -p $shell) == zsh ]] && break; sleep 0.02; done
+    [[ $(ps -o command= -p $shell) == zsh ]] || { print "a shell at an empty prompt didn't reload in 5 s"; return 1 }
+    at_prompt || { print "the reloaded shell never came to a prompt"; return 1 }
+    run "print -r -- \${x:-none} > $t/idle"
+    wait_file $t/idle && [[ $(<$t/idle) == none ]] ||
+      print "after the idle reload x is '$(<$t/idle 2> /dev/null)', not unset"
+
+    run "x=old; print ready > $t/ready2"
+    wait_file $t/ready2 && at_prompt
+    p send-keys -l -- "print -r -- \${x:-none} > $t/typed"
+    sleep 0.1
+    mark
+    # the watch looks every 0.05 s: it has seen the mark, and left the typed line alone, long before this
+    sleep 0.5
+    p send-keys Enter
+    wait_file $t/typed && [[ $(<$t/typed) == old ]] ||
+      print "a line typed before the mark didn't run in the old shell: '$(<$t/typed 2> /dev/null)'"
+    at_prompt
+    run "print -r -- \${x:-none} > $t/after"
+    wait_file $t/after && [[ $(<$t/after) == none ]] ||
+      print "the shell didn't reload after running the typed line: x is '$(<$t/after 2> /dev/null)'"
+  } always {
+    tmux_drop $sock
+  }
+}
+
+# reload_nvim on two nvims (--clean, without the config) in a private tmux server, their sockets in a
+# throwaway dir: the one with nothing unsaved restarts (another process, v:startreason restart) with both its
+# files back, the one with an unsaved change stays and is listed.
+run_reload_nvim() {
+  (( $+commands[tmux] && $+commands[nvim] )) || { print "tmux or nvim isn't installed"; return 2 }
+  local t=$tmp/nvim-reload sock=check-nvim-$$ out got before i
+  mkdir -p $t/s/a $t/s/b
+  print one > $t/one.txt && print two > $t/two.txt
+  p() { tmux -L $sock "$@" }
+  {
+    p -f /dev/null new-session -d -x 120 -y 20 "nvim --clean --listen $t/s/a/nvim.1.0 $t/one.txt $t/two.txt" \
+      2> $t/err || {
+      [[ -n $SANDBOX_RUNTIME ]] && { print "tmux can't make its socket in Claude Code's sandbox"; return 2 }
+      print -r -- "couldn't start a tmux server: $(<$t/err)"
+      return 1
+    }
+    p split-window -d "nvim --clean --listen $t/s/b/nvim.2.0 $t/two.txt"
+    for i in {1..150}; do [[ -S $t/s/a/nvim.1.0 && -S $t/s/b/nvim.2.0 ]] && break; sleep 0.02; done
+    # both attached: :restart needs the UI
+    for i in {1..150}; do
+      [[ $(nvim --server $t/s/b/nvim.2.0 --remote-expr 'len(nvim_list_uis())' 2> /dev/null) == 1 &&
+        $(nvim --server $t/s/a/nvim.1.0 --remote-expr 'len(nvim_list_uis())' 2> /dev/null) == 1 ]] && break
+      sleep 0.02
+    done
+    nvim --server $t/s/b/nvim.2.0 --remote-expr 'execute("normal! Ochanged")' > /dev/null 2>&1
+    before=$(nvim --server $t/s/a/nvim.1.0 --remote-expr 'getpid()' 2> /dev/null)
+    out=$(zsh -fc "source $repo/zsh/functions/nvim.zsh; reload_nvim $t/s")
+    [[ $out == *restarted*one.txt* ]] || print -r -- "the nvim with nothing unsaved wasn't restarted: $out"
+    [[ $out == *"two.txt: unsaved changes"* ]] || print -r -- "the nvim with an unsaved change isn't listed: $out"
+    for i in {1..150}; do
+      got=$(nvim --server $t/s/a/nvim.1.0 --remote-expr \
+        'getpid() . " " . v:startreason . " " . len(getbufinfo({"buflisted": 1}))' 2> /dev/null)
+      [[ -n $got && ${got%% *} != $before ]] && break
+      sleep 0.02
+    done
+    [[ ${got%% *} != $before && ${got#* } == 'restart 2' ]] ||
+      print -r -- "after reload_nvim: '$got'; should be a new nvim (not $before), started by restart, with 2 files"
   } always {
     tmux_drop $sock
   }
@@ -1229,6 +1385,8 @@ check_agent_answer_hook() { early_result agent_answer "2 turns, 2 refusals"; }
 check_agent_gate_hook() { early_result agent_gate "7 cases"; }
 check_agent_review_hook() { early_result agent_review_hook "11 cases"; }
 check_agent_runs_hook() { early_result agent_runs_hook "6 cases"; }
+check_zsh_reload() { early_result zsh_reload "idle, typed line"; }
+check_reload_nvim() { early_result reload_nvim "clean, unsaved"; }
 
 agent_helpers
 early agent_done run_agent_done
@@ -1245,6 +1403,8 @@ early agent_answer run_agent_answer
 early agent_gate run_agent_gate
 early agent_review_hook run_agent_review
 early agent_runs_hook run_agent_runs
+early zsh_reload run_zsh_reload
+early reload_nvim run_reload_nvim
 
 group "Behaviour: the scripts that run on their own do what they should"
 check "zsh starts without errors" check_zsh_start
@@ -1258,6 +1418,9 @@ check "new skills are linked into ~/.claude, removed ones unlinked" check_skill_
 check "the repo's Claude settings merge into Claude Code's own" check_settings_merge
 check "usage lines split into flags and description the same for Tab and ;?" check_usage_split
 check "after a pull, the running programs reload what changed" check_reload
+check "open shells reload themselves at an empty prompt, never over a typed line" check_zsh_reload
+check "reload_nvim restarts the nvims with nothing unsaved, with their files" check_reload_nvim
+check "reload_claude restarts only the idle Claude Codes with an empty prompt" check_reload_claude
 check "agent_done removes a worktree only when nothing would be lost" check_agent_done
 check "_agent_worktree brings back what agent_done left" check_agent_resume
 check "agent_land lands only a clean, rebased, checked branch" check_agent_land

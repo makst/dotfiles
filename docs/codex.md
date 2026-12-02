@@ -84,7 +84,7 @@ Config
   | Codex event | Script |
   |---|---|
   | PreToolUse on Bash | `policy.sh` (the [policy](agent.md#policy)'s denied commands and recursive deletes) |
-  | SessionStart, Interrupt | `tmux-state.sh idle`; on SessionStart also `review.sh notice`, on Interrupt also `runs.sh stop codex` (the [run log](agent.md#looking-back-at-runs)) |
+  | SessionStart, Interrupt | `tmux-state.sh idle codex` (named, so no session is kept for `reload_claude`); on SessionStart also `review.sh notice`, on Interrupt also `runs.sh stop codex` (the [run log](agent.md#looking-back-at-runs)) |
   | UserPromptSubmit, PostToolUse | `tmux-state.sh working`; on UserPromptSubmit also `gate.sh start` and `runs.sh start codex` |
   | PermissionRequest | `tmux-state.sh waiting codex` (no approval watcher), `notify.sh Codex` |
   | Stop | `answer.sh` (first), `bell.sh`, `tmux-state.sh done`, `gate.sh stop` (the [check gate](agent.md#the-check-gate), timeout 600 s: Codex's Stop hook keeps the turn going on `{"decision":"block"}`, with the reason as the next prompt), `runs.sh stop codex` |

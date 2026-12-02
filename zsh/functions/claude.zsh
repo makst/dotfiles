@@ -43,7 +43,105 @@ function claude() {
       | .sandbox.filesystem.denyWrite = (.sandbox.filesystem.denyWrite // []) + ([$root, $common] | unique)' \
       <<< $settings) || { print -u2 "claude --read-only: couldn't build its settings"; return 1 }
   fi
+  # what it was started with, for reload_claude: a restart that resumes it can't give back other options
+  local -a started=("$@")
+  (( read_only )) && started=(--read-only "$@")
+  [[ -n $TMUX_PANE ]] && tmux set -p -t $TMUX_PANE @agent-args "${(j: :)${(@q-)started}}" 2> /dev/null
   command claude --settings "$settings" "$@"
+}
+
+# reload_claude: restarts each Claude Code in a tmux pane that is idle or done (@agent, tmux-state.sh) with
+# nothing typed in its prompt, resuming the same conversation (`claude -r <id>`, @agent-session), so it runs
+# with the settings, hooks, skills and instructions as they are now: Claude Code reads them when it starts.
+# reload_dotfiles runs it after a pull that changed them. It leaves alone and lists one that is working,
+# waits for an answer, has background work running or a draft in its prompt, or was started with options a
+# resume would drop (a review, agent_ask's --read-only; plain `claude`, -c, -r and -n restart). The
+# restarts run in the background, a few seconds each (_claude_restart).
+function reload_claude() {
+  (( $+commands[tmux] )) && tmux list-sessions &> /dev/null || return 0
+  local line pane state session args where
+  local -a restarted left fields
+  for line in ${(f)"$(tmux list-panes -a -f '#{@agent-session}' \
+    -F $'#{pane_id}\t#{@agent}\t#{@agent-session}\t#{@agent-args}\t#S:#I')"}; do
+    # not read with IFS=tab: it joins the tabs around an empty field, as it does spaces
+    fields=("${(@ps:\t:)line}")
+    pane=$fields[1] state=$fields[2] session=$fields[3] args=$fields[4] where=$fields[5]
+    if [[ $state != (idle|done) ]]; then
+      left+="$where: ${state:-starting}"
+    elif ! _claude_plain_args ${(Q)${(z)args}}; then
+      left+="$where: started with options ($args)"
+    elif [[ $(tmux capture-pane -p -t $pane 2> /dev/null) == *' still running'* ]]; then
+      left+="$where: has background work running"
+    elif ! _claude_prompt_empty $pane; then
+      left+="$where: has a draft"
+    else
+      _claude_restart $pane $session < /dev/null > /dev/null 2>&1 &!
+      restarted+=$where
+    fi
+  done
+  (( $#restarted )) && print -P "%F{blue}claude:%f restarting ${(j:, :)restarted}"
+  (( $#left )) && print -P "%F{blue}claude:%f not restarted, \`reload_claude\` when they're free:" &&
+    print -rl -- "  - "$^left
+  return 0
+}
+
+# _claude_plain_args [args…]: succeeds when args are only what a resume can stand in for: -c/--continue,
+# -r/--resume [id], -n/--name <name>.
+function _claude_plain_args() {
+  while (( $# )); do
+    case $1 in
+      -c|--continue) shift ;;
+      -r|--resume) shift; if (( $# )) && [[ $1 != -* ]]; then shift; fi ;;
+      -n|--name) shift 2 ;;
+      *) return 1 ;;
+    esac
+  done
+}
+
+# _claude_prompt_empty <pane>: succeeds when Claude Code's prompt in <pane> has nothing typed in it: the
+# lines between the last two rules (lines of ─) hold only the ❯, spaces and dim text (the placeholder,
+# `Try "…"`, is drawn dim; what you type isn't). Anything else fails, so the pane is left alone.
+function _claude_prompt_empty() {
+  setopt local_options extended_glob
+  local esc=$'\e' line box
+  local -a lines=("${(@f)$(tmux capture-pane -p -e -t $1 2> /dev/null)}") rules
+  local -i i
+  for (( i = 1; i <= $#lines; i++ )); do
+    line=${lines[i]//$esc\[[0-9;]#m}
+    [[ $line == [[:space:]]#─##[[:space:]]# ]] && rules+=$i
+  done
+  (( $#rules >= 2 )) || return 1
+  box=${(j::)lines[rules[-2]+1,rules[-1]-1]}
+  box=${box//$esc\[2m[^$esc]#$esc\[(0|22)m}
+  box=${box//$esc\[[0-9;]#m}
+  [[ -z ${box//[❯[:space:]$' ']} ]]
+}
+
+# _claude_restart <pane> <session id>: quits the Claude Code in <pane> with /exit (in vim mode's insert mode
+# first) and, once the pane's shell is back, types `claude -r <session id>` there (plain `claude` when the
+# session has no conversation yet). When /exit asks first (work that would stop with it), it cancels that
+# and leaves Claude running; it gives up too after 20 s when Claude hasn't quit.
+function _claude_restart() {
+  setopt local_options extended_glob
+  local pane=$1 session=$2 i
+  [[ $(tmux capture-pane -p -t $pane) == *'-- NORMAL --'* ]] && tmux send-keys -t $pane i
+  tmux send-keys -t $pane -l /exit && sleep 0.3 && tmux send-keys -t $pane Enter
+  for i in {1..100}; do
+    sleep 0.2
+    [[ $(tmux display -p -t $pane '#{pane_current_command}' 2> /dev/null) == zsh ]] && break
+    # /exit asks first when something would stop with it (background shells, agents): stay
+    if [[ $(tmux capture-pane -p -t $pane 2> /dev/null) == *'Esc to cancel'* ]]; then
+      tmux send-keys -t $pane Escape
+      return 1
+    fi
+    (( i == 100 )) && return 1
+  done
+  # the shell may reload itself first (reload_zsh); what's typed waits in the terminal for it
+  sleep 0.5
+  # a session without a message has no conversation to resume: a new one then
+  local -a resume=(-r $session)
+  [[ -n ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/*/$session.jsonl(#qN) ]] || resume=()
+  tmux send-keys -t $pane -l "claude $resume" && tmux send-keys -t $pane Enter
 }
 
 # claude_settings_merge [repo local last]: merges the repo's settings (config/claude/settings.json) into
