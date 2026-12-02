@@ -1527,7 +1527,11 @@ local function show(list, row, msgs, keep)
   vim.bo[reader].readonly, vim.bo[reader].modifiable = false, true
   vim.api.nvim_buf_set_lines(reader, 0, -1, false, lines)
   -- the filetype for lualine and the ftplugin; the highlighting is this function's, so markdown's is stopped
-  if vim.bo[reader].filetype ~= 'markdown.slack' then vim.bo[reader].filetype = 'markdown.slack' end
+  if vim.bo[reader].filetype ~= 'markdown.slack' then
+    vim.bo[reader].filetype = 'markdown.slack'
+    -- markdown's ftplugin binds ]] and [[ (sections) for the buffer: the reader's keys go on after it
+    require('user.slack.keymaps').read_keys(reader)
+  end
   pcall(vim.treesitter.stop, reader)
   vim.bo[reader].syntax = 'OFF'
   vim.bo[reader].modifiable, vim.bo[reader].modified, vim.bo[reader].readonly = false, false, true

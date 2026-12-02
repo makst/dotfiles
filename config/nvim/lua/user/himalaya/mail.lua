@@ -675,7 +675,11 @@ local function draw(reader, keep)
   vim.api.nvim_buf_set_lines(reader, 0, -1, false, out.lines)
   -- the filetype for lualine (before nomodifiable: an ftplugin may set options that count as changes); the
   -- highlighting is layout's, so markdown's is stopped
-  if vim.bo[reader].filetype ~= 'markdown.himalaya' then vim.bo[reader].filetype = 'markdown.himalaya' end
+  if vim.bo[reader].filetype ~= 'markdown.himalaya' then
+    vim.bo[reader].filetype = 'markdown.himalaya'
+    -- markdown's ftplugin binds ]] and [[ (sections) for the buffer: the reader's keys go on after it
+    require('user.himalaya.keymaps').read_keys(reader)
+  end
   pcall(vim.treesitter.stop, reader)
   vim.bo[reader].syntax = 'OFF'
   vim.bo[reader].modifiable, vim.bo[reader].modified, vim.bo[reader].readonly = false, false, true
