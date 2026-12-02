@@ -1675,6 +1675,55 @@ local function after(ctx, drop)
   return undo, settle
 end
 
+-- undos: what u takes back, the newest last, at most 10 (per nvim): each step { ws, channel, cname, prev,
+-- saved, completed, rows }. prev is the read cursor Slack had before (mark-read's previous_last_read; false
+-- when the step moved none), saved the { channel, ts } s put in Later, completed the one e completed in Later,
+-- rows the undo after() gave, which puts the list's rows back, and summary the one forget() gave.
+local undos = {}
+
+-- remember_undo(step): a step for u, once Slack took it
+local function remember_undo(step)
+  table.insert(undos, step)
+  if #undos > 10 then table.remove(undos, 1) end
+end
+
+-- undo(): u, the last e, s or U taken back: the read cursor goes back to where Slack had it, what s saved
+-- leaves Later (what e completed there is reopened), and the rows come back to the list (or it is asked again
+-- when a reload replaced them). The message line says what came back.
+function M.undo()
+  local step = table.remove(undos)
+  if not step then return vim.notify('Nothing to undo', vim.log.levels.INFO) end
+  local left = 0
+  local function one_done()
+    left = left - 1
+    if left > 0 then return end
+    if step.rows then step.rows() end
+    if step.summary then step.summary() end
+    local what = step.prev and (step.cname .. ' unread again after ' .. when(step.prev, true)) or
+        step.completed and 'The task is back in Later' or step.cname .. ' as it was'
+    vim.notify('↶ ' .. what .. (step.saved and ', and out of Later' or ''), vim.log.levels.INFO)
+  end
+  local calls = {}
+  if step.prev then
+    table.insert(calls, { 'conversations', 'mark-read', step.channel, '--ts', step.prev, '--yes' })
+  end
+  if step.saved then
+    table.insert(calls, { 'saved', 'remove', '--channel-id', step.saved.channel, '--timestamp', step.saved.ts, '--yes' })
+  end
+  if step.completed then
+    table.insert(calls, { 'saved', 'reopen', '--channel-id', step.completed.channel, '--timestamp', step.completed.ts })
+  end
+  if #calls == 0 then
+    left = 1
+    return one_done()
+  end
+  left = #calls
+  for _, args in ipairs(calls) do
+    -- a step Slack refused goes back on the stack, so u can try again
+    run(step.ws, args, one_done, { on_fail = function() remember_undo(step) end })
+  end
+end
+
 -- done([ctx]): e, the message dealt with (ctx: the one s saved, else the cursor's), on screen at once and then
 -- sent to Slack; if slackcli fails, it comes back (after) and slackcli's error is shown. In what's unread (and
 -- the unread DMs), the whole conversation is: Slack keeps one read cursor per channel, so marking one message
@@ -1692,12 +1741,17 @@ function M.done(ctx)
   if state.kind == 'saved' then
     tasks.finished(tasks.key_saved(ctx.ws, row.channel, row.ts))
     local undo, settle = after(ctx, function(r) return row_id(r) == here end)
-    return run(ctx.ws, { 'saved', 'complete', '--channel-id', row.channel, '--timestamp', row.ts }, settle,
-      { on_fail = undo })
+    return run(ctx.ws, { 'saved', 'complete', '--channel-id', row.channel, '--timestamp', row.ts }, function()
+      settle()
+      remember_undo({ ws = ctx.ws, cname = conv(ctx.ws, row), completed = { channel = row.channel, ts = row.ts },
+        rows = undo })
+      vim.notify('✓ Completed  ·  u undoes', vim.log.levels.INFO)
+    end, { on_fail = undo })
   end
   if state.kind == 'search' then return after(ctx) end
   if state.kind == 'threads' then
-    local _, settle = after(ctx, function(r) return row_id(r) == here end)
+    local undo, settle = after(ctx, function(r) return row_id(r) == here end)
+    remember_undo({ ws = ctx.ws, cname = conv(ctx.ws, row), rows = undo })
     return settle() -- nothing is asked of Slack, so nothing is in flight
   end
   local ts = row.ts
@@ -1709,9 +1763,14 @@ function M.done(ctx)
   end
   local restore = inbox and forget(ctx.ws, row.channel) or function() end
   local undo, settle = after(ctx, inbox and function(r) return r.channel == row.channel end or nil)
-  run(ctx.ws, { 'conversations', 'mark-read', row.channel, '--ts', ts, '--yes' }, function()
+  run(ctx.ws, { 'conversations', 'mark-read', row.channel, '--ts', ts, '--yes' }, function(data)
     settle()
     if not inbox then forget(ctx.ws, row.channel) end
+    local cname = conv(ctx.ws, row)
+    remember_undo({ ws = ctx.ws, channel = row.channel, cname = cname, prev = data.previous_last_read or false,
+      saved = ctx.saved, rows = undo, summary = inbox and restore or nil })
+    vim.notify('✓ ' .. cname .. ' marked read' .. (ctx.saved and ', saved for later' or '') .. '  ·  u undoes',
+      vim.log.levels.INFO)
   end, { on_fail = function()
     restore()
     undo()
@@ -1722,8 +1781,10 @@ end
 function M.unread()
   local ctx = context()
   if not ctx then return end
-  run(ctx.ws, { 'conversations', 'mark-read', ctx.row.channel, '--ts', unread_from(ctx.row.ts), '--yes' }, function()
-    vim.notify('Unread from ' .. when(ctx.row.ts, true) .. ' in ' .. ctx.row.cname, vim.log.levels.INFO)
+  run(ctx.ws, { 'conversations', 'mark-read', ctx.row.channel, '--ts', unread_from(ctx.row.ts), '--yes' }, function(data)
+    local cname = conv(ctx.ws, ctx.row)
+    vim.notify('Unread from ' .. when(ctx.row.ts, true) .. ' in ' .. cname .. '  ·  u undoes', vim.log.levels.INFO)
+    remember_undo({ ws = ctx.ws, channel = ctx.row.channel, cname = cname, prev = data.previous_last_read or false })
     after(ctx)
   end)
 end
@@ -1744,8 +1805,9 @@ function M.save(ctx)
   triage.handled(key, 'task', about(ctx.ws, ctx.row), tasks.key_saved(ctx.ws, ctx.msg.channel, ts))
   ctx.saving = true
   run(ctx.ws, { 'saved', 'add', '--channel-id', ctx.msg.channel, '--timestamp', ts }, function()
-    vim.notify('Saved for later', vim.log.levels.INFO)
+    ctx.saved = { channel = ctx.msg.channel, ts = ts }
     if lists[ctx.list] and lists[ctx.list].kind ~= 'saved' then return M.done(ctx) end
+    vim.notify('Saved for later', vim.log.levels.INFO)
     after(ctx)
   end)
 end

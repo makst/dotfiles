@@ -6,8 +6,8 @@
 -- channel: read up to here; Later: completed), s a task (saved for later, then read as e marks it), U unread
 -- from here, g/ search, gS save the list as a view, R reload, ]] / [[ next / previous (a page in the list, a
 -- message in the reader), go open it in Slack, gf the files in yazi (the whole thread's), q close, ,e show / hide
--- the sidebar (the file tree's key: it is that tab's tree). + reacts and - takes your reaction away, and gc shows
--- the message in its channel (Ctrl-o back), which mail has no use for.
+-- the sidebar (the file tree's key: it is that tab's tree). + reacts and - takes your reaction away, gc shows
+-- the message in its channel (Ctrl-o back), which mail has no use for, and u undoes the last e, s or U.
 local M = {}
 
 local function chat() return require('user.slack.chat') end
@@ -20,6 +20,7 @@ local function shared(buf)
   map('e', function() chat().done() end, 'done: the conversation read (a channel: up to here; Later: completed); then the next message')
   map('s', function() chat().save() end, 'a task: save for later and mark read as e does; then the next message')
   map('U', function() chat().unread() end, 'mark the channel unread from this message')
+  map('u', function() chat().undo() end, 'undo the last e, s or U: the read cursor and Later as Slack had them')
   map('+', function() chat().react() end, 'react with an emoji, picked from a list')
   map('-', function() chat().unreact() end, 'take one of your reactions away (more than one: pick it)')
   map('go', function() chat().browser() end, 'open the message in Slack')

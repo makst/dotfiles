@@ -76,7 +76,7 @@ Going through what's unread
    list takes the focus), `R` reads the counts again, `,e` hides it.
    Enter on the first message: its thread opens below. Then one key per message: `e` done, `r` and `:w` `s` to
    answer in the thread, `s` to do later (saved, then read as `e` marks it), `+` to react (`-` takes it back),
-   `]]` to skip it. `e` and `s` open the next one.
+   `]]` to skip it. `e` and `s` open the next one; `u` takes the last one back.
 3. `e` is done with the whole conversation: it's marked read and all its messages leave the list, the older
    ones further down too. Slack keeps one read cursor per channel, so marking one message marks every older
    one as well; read a conversation's messages before pressing `e` on one. Opening a message marks nothing.
@@ -160,6 +160,7 @@ In a list and in the reader (`;?` lists them):
 | `s` | a task: save for later (a to-do in Later), then mark read as `e` does (in the unread lists the whole conversation; in Later it's only saved); in `triage` the message the suggestion named is saved; then the next message |
 | `e` / `s` on a selection | the same for each conversation in it (`vip` in `triage`: a group) |
 | `U` | the channel marked unread from this message on; then the next message |
+| `u` | undo the last `e`, `s` or `U` (ten deep, while nvim runs): the channel's read cursor goes back to where Slack had it, what `s` saved leaves Later (what `e` completed in Later is reopened) and the rows come back; the message line after each of them says `u undoes` |
 | `+` | react with an emoji, picked from a list (Slack's emoji and the workspace's own, the usual ones first: 👀 👍 ✅ 🙏 🎉 …); a name typed that matches nothing is sent as it is |
 | `-` | take one of your reactions away; with more than one of yours on the message, pick it from a list |
 | `g/` | search the workspace |
@@ -302,6 +303,9 @@ Decisions
   together, a few seconds after start so nvim's start-up doesn't change; `prefetch` in `config.lua` turns it off.
 - **Act first, ask after**: `e` and `+` waiting a minute for Slack made the keys feel broken; they change the
   screen at once and undo it, with slackcli's error, when Slack says no.
+- **`u` from Slack's own answer**: one stray letter marked a whole conversation read with no way back but
+  slackcli by hand. `mark-read` answers with the read cursor it replaced (`previous_last_read`), so `u` puts
+  that back exactly, rather than guessing from the list.
 - **Nothing marked read on opening**: Slack's read cursor is per channel, so `e` moves it on purpose. Mail
   works the same way now ([himalaya](himalaya.md#decisions)): unread means not handled yet in both.
 - **`s` marks read too**: a task lives in Later, not among the unread as well, as a starred mail does.
