@@ -130,10 +130,19 @@
 [init]
 	defaultBranch = main
 
+# https logins to GitHub (repos cloned over https, Claude Code's private plugin marketplaces) come from gh's
+# token, not Homebrew git's osxkeychain helper: macOS asks for the login password whenever that helper
+# changes, i.e. after every git upgrade, once per repo a bulk pull fetches, while gh reads its token through
+# /usr/bin/security, which stays the same. The empty helper clears osxkeychain (set in Homebrew's system
+# gitconfig) from the list first.
+[credential "https://github.com"]
+	helper =
+	helper = !gh auth git-credential
+
 # no credential helper for the user "git" on GitHub: tpm (and lazy.nvim) clone from https://git::@github.com/…
 # so they never ask for a password, and git would save that empty login in the keychain after every clone
-# (Homebrew git's osxkeychain helper), or ask macOS for a keychain where there is none. An empty helper
-# clears the list; a real https login to GitHub, under another user, still goes to the keychain.
+# (Homebrew git's osxkeychain helper), or ask macOS for a keychain where there is none. Comes after the block
+# above so its empty helper clears gh's too.
 [credential "https://git@github.com"]
 	helper =
 

@@ -209,6 +209,11 @@ Decisions
   accept like ed25519.
 - **Two keys, Touch ID only for pushing**: signing happens on every commit and would prompt all the time.
 - **SSH signing, not GPG**: the same Secretive agent signs, with no GPG to set up.
+- **gh, not the keychain, for https logins to GitHub**: git's `osxkeychain` helper makes macOS ask for the
+  login password after every `brew upgrade git` (the keychain trusts one build of the helper, and each
+  upgrade is a new one), once for each repo a bulk `git pull` fetches; `gh auth git-credential` gives git
+  gh's token without a prompt. It covers what isn't SSH: repos cloned over https, Claude Code updating a
+  private plugin marketplace.
 - **No credential helper for `https://git@github.com`**: tpm and lazy.nvim clone plugins as the user `git`
   with no password, so they never prompt; git would save that empty login in the macOS keychain after each
   clone, or show "A keychain cannot be found to store git" where there's no keychain.
