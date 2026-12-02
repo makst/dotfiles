@@ -33,10 +33,19 @@ function load_launch_agent() {
 }
 
 # setup_brew: installs the Brewfile's packages (see the Brewfile for what and why) with `brew bundle`, then
-# fix_completion_dirs, since an install can leave a completion directory zsh calls insecure.
+# fix_completion_dirs, since an install can leave a completion directory zsh calls insecure. First it trusts
+# each tap the Brewfile (and this Mac's) lists: Homebrew refuses to load a formula from a tap not trusted, so
+# on a new Mac neverest and slackcli wouldn't install. Listing a tap in the Brewfile is the decision to trust
+# it. An older brew without `brew trust` skips that step.
 function setup_brew() {
+  local brewfile="$real_script_dir/Brewfile" tap
+  if brew trust --help > /dev/null 2>&1; then
+    for tap in ${(f)"$(brew bundle list --taps --file="$brewfile")"}; do
+      brew trust --tap --quiet $tap
+    done
+  fi
   print "=> Installing brew packages from the Brewfile"
-  brew bundle --file="$real_script_dir/Brewfile"
+  brew bundle --file="$brewfile"
   local bundle=$?
   # also after a failed bundle: the packages it did install may have changed permissions
   fix_completion_dirs

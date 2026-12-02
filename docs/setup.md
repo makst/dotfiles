@@ -279,7 +279,7 @@ directory in the link's place (not a link) to the Trash, as `<name>-<time>`, and
 | Function | Does |
 |---|---|
 | `setup_machine [<name> <home\|work>]` | this Mac's own settings in `~/.config/dotfiles`: asks for its name and kind once, creates the local files that are missing (see [below](#several-macs)), links `~/dotfiles` |
-| `setup_brew` | `brew bundle` with the [Brewfile](../Brewfile), then `fix_completion_dirs`: makes the completion directories under `/opt/homebrew` that zsh calls insecure writable only by you, since an install can leave one group-writable |
+| `setup_brew` | trusts each tap the Brewfile lists (`brew trust`; Homebrew won't load a formula from a tap you haven't trusted), `brew bundle` with the [Brewfile](../Brewfile), then `fix_completion_dirs`: makes the completion directories under `/opt/homebrew` that zsh calls insecure writable only by you, since an install can leave one group-writable |
 | `setup_gcloud` | where gcloud is installed (work Macs), adds its `gke-gcloud-auth-plugin` component, which kubectl needs to log in to GKE (see [gcloud](gcloud.md#config)) |
 | `setup_podman` | links `~/bin/docker` to podman, makes podman's VM if it's missing and starts it, removes connections to a VM that's gone (see [podman](podman.md)) |
 | `setup_fzf` | moves the `~/.fzf.zsh` link an earlier setup made to the Trash; zsh sources `config/fzf/fzf.zsh` from the checkout, no link |
