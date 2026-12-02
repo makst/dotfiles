@@ -8,8 +8,8 @@
 --   look.initials(name)  "AL" for "Ada Lindqvist", "ada.lindqvist@example.com" and "Ada"'s first two letters
 --   look.name(buf, ns, line, col, name, name_end[, quiet])
 --                        the name from col to name_end (columns of the 0-based line) in its hue, without initials
---   look.day(t)          the day of the unix time t as a list writes it: Today, Yesterday, Thu 27 Nov (with the
---                        year when it isn't this one)
+--   look.day(t)          the day of the unix time t as a list writes it: Today, Yesterday, Thu 27 Nov; another
+--                        year's without the weekday, 4 Feb 2025, so every day fits the 11 columns look.head gives
 --   look.short(name)     a person's name as a list shows it, the last word cut to its initial: "Penelope C.",
 --                        "M. Reza N."; one word, or a name that isn't a person's (@here, #channel), as it is
 --   look.when(t[, full]) the unix time t in local time: 14:02; full, the day too: Thu 27 Nov 14:02, with the year
@@ -86,13 +86,14 @@ function M.avatar(buf, ns, line, col, name, name_end, quiet)
   M.name(buf, ns, line, col, name, name_end, quiet)
 end
 
--- day(t): Today, Yesterday, else the weekday and day (Thu 27 Nov, with the year when it isn't this one)
+-- day(t): Today, Yesterday, else the weekday and day (Thu 27 Nov); another year's day and year without the
+-- weekday (4 Feb 2025), at most 11 columns
 function M.day(t)
   local day, today = os.date('%Y-%m-%d', t), os.time()
   if day == os.date('%Y-%m-%d', today) then return 'Today' end
   if day == os.date('%Y-%m-%d', today - 86400) then return 'Yesterday' end
-  local same_year = os.date('%Y', t) == os.date('%Y', today)
-  return os.date('%a ', t) .. tonumber(os.date('%d', t)) .. os.date(same_year and ' %b' or ' %b %Y', t)
+  if os.date('%Y', t) ~= os.date('%Y', today) then return tonumber(os.date('%d', t)) .. os.date(' %b %Y', t) end
+  return os.date('%a ', t) .. tonumber(os.date('%d', t)) .. os.date(' %b', t)
 end
 
 function M.short(name)
@@ -125,7 +126,7 @@ function M.head(time, day, marks)
     return marks .. string.format(' %5s  ', time), #marks + 1
   end
   local gutter = marks and marks .. ' ' or ''
-  return gutter .. string.format('%10s %5s  ', day, time), #gutter
+  return gutter .. string.format('%11s %5s  ', day, time), #gutter
 end
 
 function M.days(buf, ns, stamps, opts)
