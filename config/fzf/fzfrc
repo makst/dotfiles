@@ -22,10 +22,10 @@
 --pointer='▌'
 --preview-window=:hidden:border-top:noinfo
 # Colours are the terminal's 16 ANSI ones, so they follow the Ghostty theme.
-# The current line is bright and bold behind a blue bar, with no background: the only grey there is
-# (bright-black) is the dim text's, too light behind text.
---color='fg:-1,bg:-1,hl:green,fg+:bright-white:bold,bg+:-1,hl+:bright-green'
---color='info:bright-black,prompt:blue,pointer:blue,marker:green,spinner:cyan,header:bright-black,footer:bright-black'
+# The current line: bright text on bright-black behind a blue bar. The count and the keys at the bottom are in
+# the text colour, as bright-black is too close to the background to read text in.
+--color='fg:-1,bg:-1,hl:green,fg+:bright-white,bg+:bright-black,hl+:bright-green'
+--color='info:-1,prompt:blue,pointer:blue,marker:green,spinner:cyan,header:-1,footer:-1'
 --color='border:bright-black,label:white,preview-border:bright-black,gutter:-1'
 --preview '([[ -f {} ]] && (bat --style=numbers --color=always {} || cat {})) || ([[ -d {} ]] && eza --tree --level=2 --color=always --icons=always {}) || echo {} 2> /dev/null | head -200'
 # ctrl-/ for the preview, with ctrl-alt-n/p that scroll it half a page: ? is a character to type here, and in
