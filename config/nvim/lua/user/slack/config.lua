@@ -30,6 +30,8 @@ local function colours()
   -- the channel column of a list: quiet, the sender and the text are what you read
   vim.api.nvim_set_hl(0, 'SlackListChannel', { link = 'MessagesQuiet', default = true })
   vim.api.nvim_set_hl(0, 'SlackThread', { link = 'Comment', default = true })
+  -- a channel's line between what's new and what's read, in the mentions' warning colour
+  vim.api.nvim_set_hl(0, 'SlackNew', { link = 'MessagesBadgeMention', default = true })
   -- the reader's text, drawn by user/slack/mrkdwn: the readers' shared groups (user/messages/config); mentions in
   -- the accent
   for _, name in ipairs({ 'Bold', 'Italic', 'Strike', 'Code', 'Link', 'QuoteBar' }) do

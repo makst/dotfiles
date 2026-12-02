@@ -431,6 +431,22 @@ local function render(buf)
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
   vim.bo[buf].modifiable, vim.bo[buf].modified = false, false
   vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+  -- a channel's unread part: a line above the newest message read, when a newer one is above it (before the
+  -- day lines, so it is drawn above the day's)
+  local new = 0
+  if state.kind == 'channel' and state.last_read and #state.latest == 0 then
+    local lr = tonumber(state.last_read) or 0
+    for i, row in ipairs(state.rows) do
+      if (tonumber(row.ts) or 0) <= lr then
+        if i > 1 then
+          new = i - 1
+          vim.api.nvim_buf_set_extmark(buf, ns, i - 1, 0, { virt_lines_above = true, strict = false,
+            virt_lines = { { { '  ▲ new ' .. string.rep('─', math.max(10, width - 20)) .. ' read ▼', 'SlackNew' } } } })
+        end
+        break
+      end
+    end
+  end
   if not dated then look.days(buf, ns, stamps) end
   if state.groups then triage.mark(buf, ns, state.groups) end
   for i, c in ipairs(cols) do
@@ -455,7 +471,8 @@ local function render(buf)
   for _, row in ipairs(state.rows) do read[row.channel] = true end
   local shown = vim.tbl_count(read)
   local more = state.more or 0
-  local bar = string.format(' %s%s%s%s', state.kind == 'channel' and (state.name or '') .. '  ' or '',
+  local bar = string.format(' %s%s%s%s', state.kind == 'channel' and (state.name or '') .. '  ' ..
+    (new > 0 and ('%#SlackNew#' .. new .. ' new%*  ') or '') or '',
     more > 0 and (shown .. ' of ' .. count(shown + more, 'conversation') .. ' · ') or '',
     count(#state.rows, 'message'),
     state.page and ('  page ' .. state.page .. ' of ' .. (state.pages or '?')) or '') ..
@@ -524,7 +541,8 @@ local function save_names(ws)
 end
 
 -- summary[ws] = { at, saved, convs, threads, failed }: what's unread in the workspace as the last unread answer
--- listed it, for the sidebar: convs[id] = { id, name, dm, mentions, count, more, unread }. count is the number
+-- listed it, for the sidebar: convs[id] = { id, name, dm, mentions, count, more, unread, last_read }. last_read
+-- is the conversation's read cursor, when an answer with the messages gave it (a channel's new line). count is the number
 -- of unread messages the answer carries (an app token's unread_count, else the messages read: `more` says there
 -- are more), nil when the conversation was only listed. threads is the answer's { has_unreads, mention_count }.
 -- It is kept in the messages cache too (key summary), so the sidebar shows the last counts at once after a
@@ -569,10 +587,11 @@ local function absorb(ws, data, partial)
     local old = before[c.id]
     local more = c.has_more
     if n == nil and old and old.count then n, more = old.count, old.more end
+    local last_read = c.last_read or (old and old.last_read)
     if c.has_unreads ~= false or mentions > 0 or (n or 0) > 0 then
       s.convs[c.id] = { id = c.id, name = conversation_name(ws, c), dm = (c.is_im or c.is_mpim or
         (c.name or ''):match('^mpdm%-')) and true or false, mentions = mentions, count = n, more = more,
-        unread = true }
+        unread = true, last_read = last_read }
     end
   end
   if data.threads then s.threads = data.threads end
@@ -690,6 +709,18 @@ local function fetch(state, ok, fail, quiet)
       state.channel = data.channel_id or state.channel
       local rows = {}
       for _, msg in ipairs(data.messages or {}) do table.insert(rows, row_of(msg, state.channel, state.name)) end
+      -- where the unread part starts, for render's line: only an unread channel has one; its read cursor is
+      -- the summary's (an unread list's answer), else Slack's, from a mark-read that only says what it would do
+      local conv_s = summary[ws] and summary[ws].convs[state.channel]
+      state.last_read = conv_s and conv_s.last_read or nil
+      if conv_s and not conv_s.last_read and rows[1] then
+        run(ws, { 'conversations', 'mark-read', state.channel, '--ts', rows[1].ts, '--dry-run' }, function(d)
+          local lr = d.payload and d.payload.previous_last_read
+          if type(lr) ~= 'string' then return end
+          conv_s.last_read, state.last_read = lr, lr
+          for buf, st in pairs(lists) do if st == state and vim.api.nvim_buf_is_valid(buf) then render(buf) end end
+        end, { quiet = true, on_fail = function() end })
+      end
       ok(rows)
     end, { on_fail = fail, quiet = quiet })
   end
@@ -1780,9 +1811,10 @@ local function after(ctx, drop)
 end
 
 -- undos: what u takes back, the newest last, at most 10 (per nvim): each step { ws, channel, cname, prev,
--- saved, completed, rows }. prev is the read cursor Slack had before (mark-read's previous_last_read; false
+-- saved, completed, rows, summary, channel_list }. prev is the read cursor Slack had before (mark-read's previous_last_read; false
 -- when the step moved none), saved the { channel, ts } s put in Later, completed the one e completed in Later,
--- rows the undo after() gave, which puts the list's rows back, and summary the one forget() gave.
+-- rows the undo after() gave, which puts the list's rows back, summary the one forget() gave, and
+-- channel_list the channel's list buffer e was pressed in, whose new line goes back to prev.
 local undos = {}
 
 -- remember_undo(step): a step for u, once Slack took it
@@ -1803,6 +1835,12 @@ function M.undo()
     if left > 0 then return end
     if step.rows then step.rows() end
     if step.summary then step.summary() end
+    -- a channel's list draws its new line where the read cursor is again
+    local st = step.channel_list and lists[step.channel_list]
+    if st and step.prev then
+      st.last_read = step.prev
+      render(step.channel_list)
+    end
     local what = step.prev and (step.cname .. ' unread again after ' .. when(step.prev, true)) or
         step.completed and 'The task is back in Later' or step.cname .. ' as it was'
     vim.notify('↶ ' .. what .. (step.saved and ', and out of Later' or ''), vim.log.levels.INFO)
@@ -1870,9 +1908,14 @@ function M.done(ctx)
   run(ctx.ws, { 'conversations', 'mark-read', row.channel, '--ts', ts, '--yes' }, function(data)
     settle()
     if not inbox then forget(ctx.ws, row.channel) end
+    if state.kind == 'channel' and lists[ctx.list] == state then
+      state.last_read = ts
+      render(ctx.list)
+    end
     local cname = conv(ctx.ws, row)
     remember_undo({ ws = ctx.ws, channel = row.channel, cname = cname, prev = data.previous_last_read or false,
-      saved = ctx.saved, rows = undo, summary = inbox and restore or nil })
+      saved = ctx.saved, rows = undo, summary = inbox and restore or nil,
+      channel_list = state.kind == 'channel' and ctx.list or nil })
     vim.notify('✓ ' .. cname .. ' marked read' .. (ctx.saved and ', saved for later' or '') .. '  ·  u undoes',
       vim.log.levels.INFO)
   end, { on_fail = function()
