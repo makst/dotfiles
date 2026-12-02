@@ -3,22 +3,21 @@
 
 "$schema" = 'https://starship.rs/config-schema.json'
 
-# two lines: context on the first, the input on its own line
+# two lines: where you are on the first, the input on its own line. The first line runs from the left only and
+# shows the rest when it matters: Kubernetes in folders with its files, gcloud for production, a language's
+# version in its projects, how long the last command took past 10 s.
 format = """
 $directory\
 $git_branch\
 $git_state\
 $git_status\
 $kubernetes\
-${env_var._PROMPT_GCLOUD}\
 ${env_var._PROMPT_GCLOUD_PROD}\
 $nodejs\
 $python\
 $golang\
 $cmd_duration\
-$jobs\
-$fill\
-$time
+$jobs
 $character"""
 
 add_newline = true
@@ -46,18 +45,29 @@ diverged = "⇕⇡${ahead_count}⇣${behind_count}"
 [git_state]
 style = "bold yellow"
 
+# only in a folder with Kubernetes files (most repos keep them in k8s/), not in every directory: the context
+# is set once and stays for all of them. Long context names are cut to the cluster's name: GKE's
+# gke_<project>_<zone>_<cluster> and Connect gateway's connectgateway_<project>_<location>_<cluster>, without
+# a region at its end. A production cluster is red.
 [kubernetes]
 disabled = false
 format = "[$symbol$context( \\($namespace\\))]($style) "
 symbol = "󱃾 "
 style = "cyan"
+detect_folders = ["k8s", "kubernetes", "charts", "helm"]
+detect_files = ["kustomization.yaml", "Chart.yaml", "helmfile.yaml"]
 
-# the active gcloud project, inside git repos only, set by _prompt_gcloud (zsh/.zshdefault): it's clear whether
-# commands go to staging or production, and production is red
-[env_var._PROMPT_GCLOUD]
-format = "[󱇶 $env_value]($style) "
-style = "blue"
+[[kubernetes.contexts]]
+context_pattern = "^(?:gke|connectgateway)_[^_]+_[^_]+_(?P<cluster>.*prod.*?)(?:-[a-z]+-[a-z]+[0-9]+)?$"
+context_alias = "$cluster"
+style = "bold red"
 
+[[kubernetes.contexts]]
+context_pattern = "^(?:gke|connectgateway)_[^_]+_[^_]+_(?P<cluster>.+?)(?:-[a-z]+-[a-z]+[0-9]+)?$"
+context_alias = "$cluster"
+
+# the active gcloud project when it's production, inside git repos only, set by _prompt_gcloud
+# (zsh/.zshdefault): commands that would go to production are marked in red, anything else shows nothing
 [env_var._PROMPT_GCLOUD_PROD]
 format = "[󱇶 PROD $env_value]($style) "
 style = "bold red"
@@ -80,22 +90,12 @@ symbol = "\ue627 "
 style = "cyan"
 
 [cmd_duration]
-min_time = 2_000
+min_time = 10_000
 format = "[\uf017 $duration]($style) "
 style = "bright-black"
 
 [jobs]
 symbol = "\uf013 "
-style = "bright-black"
-
-# the time the prompt appeared, at the right end of the first line: when the command above finished
-[fill]
-symbol = " "
-
-[time]
-disabled = false
-format = "[$time]($style)"
-time_format = "%H:%M"
 style = "bright-black"
 
 [character]

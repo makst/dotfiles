@@ -37,13 +37,14 @@ What it is
   shells, with duplicates removed (only the latest copy of a repeated command is kept); the up arrow and the
   grey suggestions use it. [atuin](https://atuin.sh) keeps a second copy in SQLite with the directory, exit
   code and duration of each command; `C-r` searches it in fzf, so it looks and works like every other picker.
-- **Prompt** (starship): two lines, context on the first, your input on the second after a `❯` that turns red
-  when the last command failed and flips to `❮` in vi normal mode. The first line shows the directory
-  (shortened to the repo root), git branch, state and status, and only where relevant: kubernetes context and
-  namespace, the gcloud project inside git repos (in red with `PROD` when its name contains "prod"), node /
-  python / go version in projects of that language, how long the last command took (over 2 s) and background
-  jobs. At the right end, the time the prompt appeared, so scrolling back shows when each command finished.
-  Each part has its Nerd Font icon; all colours are ANSI names, so the prompt follows the [theme](theme.md).
+- **Prompt** (starship): two lines, where you are on the first, your input on the second after a `❯` that turns
+  red when the last command failed and flips to `❮` in vi normal mode. The first line runs from the left only:
+  the directory (shortened to the repo root), git branch, state and status, and the rest only when it matters:
+  the Kubernetes context and namespace in a folder with Kubernetes files (`k8s/`, `charts/`, `Chart.yaml`, …),
+  cut to the cluster's name and red for a production cluster; the gcloud project inside git repos when it's
+  production (red, with `PROD`); node / python / go version in projects of that language; how long the last
+  command took (over 10 s) and background jobs. Each part has its Nerd Font icon; all colours are ANSI names,
+  so the prompt follows the [theme](theme.md).
 - **Directories**: zoxide learns the directories you visit. The same list feeds the tmux session picker
   (`cmd+k`), so projects you `z` into become sessions you can open with two keystrokes.
 - **Pager and colours**: `less` keeps colours and, through lesspipe, shows the contents of archives and
