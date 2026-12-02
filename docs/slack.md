@@ -92,9 +92,10 @@ Going through what's unread
 
 Reading a channel and searching
 ---
-1. `;#` lists every workspace's channels, DMs and group DMs you're in, DMs as `@name` and group DMs as `@` and
-   the names, so typing `@` leaves only DMs. Enter opens one, its newest messages at the top; `]]` goes to
-   older ones, `[[` back. In the shell, `slack '#deploys'` (quoted: zsh reads an unquoted `#` as a comment).
+1. `;#` lists every workspace's channels, DMs and group DMs you're in, DMs as `@name` (yours with yourself as
+   `@you`) and group DMs as `@` and the names, so typing `@` leaves only DMs. Archived ones are left out (a DM
+   with someone who left is archived): they take no new message. Enter opens one, its newest messages at the
+   top; `]]` goes to older ones, `[[` back. In the shell, `slack '#deploys'` (quoted: zsh reads an unquoted `#` as a comment).
    The first `;#` takes a few minutes (Slack hands out conversations a few dozen at a time); the list is then
    kept and listed again in the background once a day old.
 2. `g/` searches the workspace in Slack's own language: `from:@ada in:#deploys has:link after:2026-11-01 "a
@@ -134,10 +135,12 @@ Writing
 1. `r` on a message answers in its thread, `c` writes a new message in its channel, `,#` asks for a
    conversation and writes there.
 2. The buffer is the message's text, in Slack's markup (`*bold*`, `_italic_`, `` `code` ``, `>` quotes); the
-   bar above it says where it goes.
+   bar above it and its status line say which workspace and where it goes.
 3. `:w` asks Send, Draft or Cancel. `s` sends it, and the thread in the reader reads itself again. `d` makes
    it a Slack draft instead: it waits in Slack's composer and the app's Drafts, to be finished or sent from
    there. Either way the buffer closes. `:q!` drops it.
+4. When Slack refuses, the buffer opens again with your text, and the message line and status line say why in
+   words (`the conversation is archived, so it takes no new messages (is_archived)`); Slack's code follows.
 
 Keys
 ---
@@ -235,7 +238,9 @@ To look out for
 - The mentions view lists a conversation that mentions you with all its unread messages, not only the ones
   with the mention.
 - The sidebar's counts are as old as the last unread list or the last 5-minute ask; only the conversations an
-  unread list read (the first 15) have a number, the others a `•`. `e` takes a conversation off the sidebar
+  unread list read (the first 15) have a number, the others a `•`. A number stays when the counts are asked
+  without the messages (a channel's or a search's tab), until the conversation is marked read, so it can be
+  lower than what came since. `e` takes a conversation off the sidebar
   at once. Right after starting nvim they are the last ones it saw, read from the messages cache, and its
   bar says `as of 20:37` until Slack answers (10 s for the counts, up to a minute with an unread list).
 - A list updates by itself only while it's on screen, every 5 minutes; `R` asks at once. `;#`'s

@@ -268,8 +268,8 @@ words_index() {
 }
 
 # nvim_index: checks/nvim.lua in a headless nvim without any config (Lua syntax, nvim's requires, plugins and
-# lazy-lock.json, key descs, keys outside keymaps.lua, plugins' internals, mail's views and unread keys, nowait), when
-# nvim is installed
+# lazy-lock.json, key descs, keys outside keymaps.lua, plugins' internals, mail's views and unread keys, mail's
+# and Slack's nowait keys), when nvim is installed
 nvim_index() {
   (( $+commands[nvim] )) || return 0
   nvim --clean --headless -l checks/nvim.lua $repo ${(M)text_files:#config/nvim/*.lua} 2>&1
