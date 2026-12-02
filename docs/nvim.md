@@ -179,7 +179,7 @@ These override built-in vim keys, which is easy to forget:
 | `;o` / `;l` | code tours / the stops of the open tour, see [Code tours](#code-tours) |
 | `;n` | review comments not sent yet, `M-p` sends them to the agent, see [Code tours](#code-tours) |
 | `;t` | help tags |
-| `;?` | the keys: every key with a description, found by key or by what it does (`git`, `split`); nvim's own keys too |
+| `;?` | the keys: every key with a description, found by key or by what it does (`git`, `split`); nvim's own keys too. The buffer's own keys (a Slack list's, the file tree's) come first |
 | `;;` or `;c` | reopen the last picker with its query |
 
 ### In a picker

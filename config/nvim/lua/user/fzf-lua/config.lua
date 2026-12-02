@@ -41,30 +41,37 @@ function M.picker(name, opts, keys)
   return vim.tbl_extend('force', opts or {}, { prompt = name .. '> ', fzf_args = modes(name, keys) })
 end
 
--- keys(): every key with a desc in normal, visual, operator-pending, insert and terminal mode, this buffer's
--- own included, as "mode  key  desc", searched by key and desc (;?). Enter presses a normal-mode key.
+-- keys(): every key with a desc in normal, visual, operator-pending, insert and terminal mode, as "mode  key
+-- desc", searched by key and desc (;?): this buffer's own first (a Slack list's, the file tree's), the header
+-- saying how many, then the rest. Enter presses a normal-mode key.
 -- fzf-lua's keymaps picker can't leave out the keys without a desc.
 function M.keys()
-  local entries, keys, seen = {}, {}, {}
+  local entries, keys, seen, here = {}, {}, {}, 0
   local colour = { n = 'blue', x = 'magenta', o = 'yellow', i = 'red', t = 'green' }
   for _, mode in ipairs({ 'n', 'x', 'o', 'i', 't' }) do
-    for _, list in ipairs({ vim.api.nvim_buf_get_keymap(0, mode), vim.api.nvim_get_keymap(mode) }) do
+    for i, list in ipairs({ vim.api.nvim_buf_get_keymap(0, mode), vim.api.nvim_get_keymap(mode) }) do
       for _, key in ipairs(list) do
         local id = mode .. key.lhs
         if key.desc and key.desc ~= '' and not seen[id] then
           seen[id] = true
-          table.insert(keys, { mode = mode, lhs = key.lhs, desc = key.desc })
+          table.insert(keys, { mode = mode, lhs = key.lhs, desc = key.desc, buffer = i == 1 })
+          if i == 1 then here = here + 1 end
         end
       end
     end
   end
-  table.sort(keys, function(a, b) return a.desc < b.desc end)
+  -- the buffer's own keys first (a Slack list's, a file tree's), then every other one, each part by desc
+  table.sort(keys, function(a, b)
+    if a.buffer ~= b.buffer then return a.buffer end
+    return a.desc < b.desc
+  end)
   for idx, key in ipairs(keys) do
     table.insert(entries, string.format('%d\t%s  %-14s  %s', idx,
       fzf.utils.ansi_codes[colour[key.mode]](key.mode), key.lhs:gsub(' ', '<Space>'), key.desc))
   end
   fzf.fzf_exec(entries, M.picker('keys', {
-    fzf_opts = { ['--delimiter'] = '\t', ['--with-nth'] = '2..', ['--no-multi'] = true },
+    fzf_opts = { ['--delimiter'] = '\t', ['--with-nth'] = '2..', ['--no-multi'] = true,
+      ['--header'] = here > 0 and ('this buffer’s ' .. here .. ' keys first, then the other ' .. (#keys - here)) or nil },
     actions = {
       enter = function(selected)
         local key = selected[1] and keys[tonumber(selected[1]:match('^%d+'))]
