@@ -149,7 +149,8 @@ it.
 At the top. Left: the session name, blue on a dark grey tab with rounded ends. Then the windows: the current
 one is a blue tab, so the thing you switch between most is the brightest thing on the line; the others are in
 the text's grey. A zoomed window has a fullscreen icon, and **a window that rang the bell is yellow with a bell
-icon** until you visit it. Programs ring the bell when they want attention. A window running an agent tool
+icon** until you visit it. Programs ring the bell when they want attention, and the shell does when a command
+that ran 30 s or more ends ([zsh](zsh.md#long-commands)). A window running an agent tool
 shows its agent's state instead: waiting 󰂞, done but not seen 󰄬, working 󰔟 (see
 [agent](agent.md#noticing-an-agent-that-waits)); on the current window's blue tab the mark is black, as
 yellow and cyan don't read on blue. Right: how many

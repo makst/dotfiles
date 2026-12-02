@@ -158,6 +158,59 @@ check_notify_hook() {
   note="stand-ins for tmux and terminal-notifier"
 }
 
+# the long-command notice (_long_command_done, zsh/functions/zsh.zsh): inside tmux only; past the threshold
+# the bell and notify.sh --say (a stand-in here) with the command's first words that aren't punctuation and
+# "failed (exit 2) after 3m 12s"; below it, nothing
+check_long_command() {
+  local fake=$tmp/long/config/agent/hooks got i
+  mkdir -p $fake
+  print -r -- $'#!/bin/zsh\nprint -r -- "$*" >> ${0:h}/said' > $fake/notify.sh
+  chmod +x $fake/notify.sh
+  got=$(TMUX=/tmp/check,1,0 TERM=xterm-256color ZDOTDIR=$repo zsh -i -c "
+    print -r -- \${precmd_functions[(I)_long_command_done]}
+    real_script_dir=$tmp/long
+    _long_command_start '(cd x && make test)'; _long_command_at=\$(( EPOCHSECONDS - 192 )); (exit 2)
+    _long_command_done
+    _long_command_start ls; (exit 0); _long_command_done" < /dev/null 2> /dev/null)
+  [[ ${got%%$'\n'*} == <1-> ]] || print "inside tmux the hook isn't a precmd hook"
+  [[ $got == *$'\a'* ]] || print "a long command doesn't ring the bell"
+  for i in {1..20}; do [[ -s $fake/said ]] && break; sleep 0.05; done
+  got=$(<$fake/said 2> /dev/null)
+  [[ $got == '--say cd x make failed (exit 2) after 3m 12s' ]] ||
+    print -r -- "notify.sh got '${got:-nothing}', expected '--say cd x make failed (exit 2) after 3m 12s'"
+  got=$(env -u TMUX TERM=xterm-256color ZDOTDIR=$repo zsh -i -c \
+    'print -r -- ${precmd_functions[(I)_long_command_done]}' < /dev/null 2> /dev/null)
+  [[ $got == 0 ]] || print "outside tmux the long-command hook is on too"
+  note="inside and outside tmux, long and short"
+}
+
+# notify --say (the shell's long-command notice, zsh/functions/zsh.zsh): its own title and message, sent
+# unless you look at the pane: its window active and the terminal app of its client frontmost. A pane that is
+# on screen in a terminal that isn't in front notifies. Stand-ins for tmux, ps (the client 4242 runs in
+# Ghostty), lsappinfo (FRONT is the frontmost app's pid) and terminal-notifier.
+check_notify_say() {
+  [[ $OSTYPE == darwin* ]] || { note="off macOS it does nothing"; return 0 }
+  local bin=$tmp/say-bin log=$tmp/say.log active front want got i
+  mkdir -p $bin
+  print -r -- $'#!/bin/zsh\ncase $1 in\n  display) print -r -- "$ACTIVE\tsess:win\ttitle" ;;
+  list-clients) [[ $* == *client_activity* ]] && print -r -- "1 /dev/ttys1 4242" || print 4242 ;;\nesac' > $bin/tmux
+  print -r -- $'#!/bin/zsh\n[[ $2 == ppid= ]] && print 1 || print -r -- /Applications/Ghostty.app/Contents/MacOS/ghostty' > $bin/ps
+  print -r -- $'#!/bin/zsh\n[[ $1 == front ]] && print ASN:0x1 || print -r -- "\\"pid\\"=$FRONT"' > $bin/lsappinfo
+  print -r -- $'#!/bin/zsh\nprint -r -- "${argv[argv[(i)-title]+1]}|${argv[argv[(i)-message]+1]}" >> '$log > $bin/terminal-notifier
+  chmod +x $bin/*
+  for active front want in 0 4242 'make test|done in 3m 12s' 1 4242 '' 1 999 'make test|done in 3m 12s'; do
+    : > $log
+    ACTIVE=$active FRONT=$front TMUX_PANE=%1 PATH=$bin:$minimal_path \
+      config/agent/hooks/notify.sh --say 'make test' 'done in 3m 12s' < /dev/null
+    for i in {1..20}; do [[ -s $log || -z $want ]] && break; sleep 0.05; done
+    [[ -z $want ]] && sleep 0.2
+    got=$(<$log)
+    [[ $got == $want ]] ||
+      print -r -- "window active $active, front app $front: sent '${got:-nothing}', expected '${want:-nothing}'"
+  done
+  note="not on screen, looking, on screen behind another app"
+}
+
 # status line: what it shows for a full session, a bare one and a heavy one (times relative to now, so the
 # resets and the cache's expiry always read the same), and the colours of the warnings
 check_statusline() {
@@ -1488,6 +1541,8 @@ check "the policy hook blocks every recursive rm and denied command, and nothing
 check "the format hook formats only where the project asks for it" check_format_hook
 check "the bell hook keeps quiet outside tmux" check_bell_hook
 check "the notify hook notifies a permission or a question, never a finished turn" check_notify_hook
+check "notify.sh --say notifies unless you look at the pane" check_notify_say
+check "a long command inside tmux rings the bell and notifies, a short one doesn't" check_long_command
 check "the status line shows what the session reports" check_statusline
 check "new skills are linked into ~/.claude, removed ones unlinked" check_skill_links
 check "the repo's Claude settings merge into Claude Code's own" check_settings_merge

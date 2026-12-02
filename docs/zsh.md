@@ -121,6 +121,22 @@ How it works (`zsh/.zshdefault`, "Prompt marks"): `A` is put into `PROMPT` after
 `C` comes from a preexec hook, `D` from the first precmd hook, while `$?` is still the command's. `tmux
 capture-pane -p -F` shows them: `P` on a prompt's line, `O` on an output's first line.
 
+Long commands
+---
+Inside tmux, a command that ran 30 s or more says when it's done: the shell rings the bell, so tmux turns its
+window yellow until you visit it and Ghostty bounces in the Dock when it's in the background, and a macOS
+notification comes up, titled with the command's first words, saying `done in 3m 12s` or `failed (exit 1)
+after 3m 12s`. Clicking it takes you to the pane. The notification is left out while you're looking at the
+pane (its window is the current one and Ghostty is the app in front), so a program you end yourself (nvim,
+ssh, an agent) doesn't notify; a pane on screen in a Ghostty window behind another app does. Outside tmux
+nothing happens.
+
+The threshold is `long_command_seconds` (`zsh/functions/zsh.zsh`); set another in `~/.config/dotfiles/zshrc`,
+e.g. `long_command_seconds=60`. How it works: a preexec hook notes the time (`$EPOCHSECONDS`, no process), the
+precmd hook measures, and past the threshold rings the bell and hands the title and text to the agents'
+notifier, `config/agent/hooks/notify.sh --say`, in the background, which decides whether you're looking and
+sends the notification ([agent](agent.md#config)).
+
 Keys
 ---
 ### Vi mode
@@ -241,9 +257,11 @@ To look out for
 - A script completes from its usage lines only when they follow the header shape (`# Usage: name …`, further
   forms on indented `#` lines, a description after two spaces); a form's first word is offered as a
   subcommand, `<…>` completes files. The `claude` wrapper's own `--read-only` isn't among carapace's flags.
-- Prompt marks reach tmux only from shells started inside it after they were added; an older shell gets
-  them after `exec zsh`. A command that clears the screen (`clear`, a full-screen program) clears its own
-  output mark too.
+- Prompt marks and the long-command notice come only from shells started after they were added; an older
+  shell gets them after `exec zsh`. A command that clears the screen (`clear`, a full-screen program) clears
+  its own output mark too.
+- The long-command notification needs `terminal-notifier` to be clickable, as the agents' do
+  ([claude](claude.md#to-look-out-for)); without it, a plain one comes up. The bell comes either way.
 - If zsh says *insecure directories*, run `fix_completion_dirs`: it removes group and other write access from
   what `compaudit` lists under `/opt/homebrew` (an install can leave `/opt/homebrew/share` group-writable) and
   lists anything else to fix by hand. `setup_brew` runs it after every `brew bundle`.

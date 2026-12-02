@@ -1,8 +1,12 @@
 #!/bin/zsh
-# Usage: notify.sh [tool name]   (PermissionRequest, Notification on elicitation_dialog; the hook's JSON on
-# stdin). The tool name (default Claude Code) is the notification's title.
-# Sends a macOS notification when the agent waits for you, unless you're looking at it: its tmux
-# window is the active one of an attached session and that client's terminal app is the frontmost app.
+# Usage: notify.sh [tool name]               an agent waits for you: the hook's JSON on stdin
+#        notify.sh --say <title> <message>   a notification of your own, e.g. for a long command's end
+# The hook form is for PermissionRequest and Notification on elicitation_dialog; the tool name (default Claude
+# Code) is the notification's title. --say takes the title and the message ready-made and reads no JSON, for
+# a caller that isn't an agent's hook, such as a shell hook that tells you a long command has ended.
+# Sends a macOS notification when the agent waits for you (or, with --say, when asked), unless you're looking
+# at it: its tmux window is the active one of an attached session and that client's terminal app is the
+# frontmost app.
 # With terminal-notifier, clicking it switches the client you used last to the agent's pane and brings its
 # terminal to the front; without it, or with its notifications turned off, osascript shows one that clicking
 # doesn't jump from. Outside tmux or off macOS it does nothing.
@@ -10,21 +14,26 @@
 name=${1:-Claude Code}
 [[ $OSTYPE == darwin* && -n $TMUX_PANE ]] && (( $+commands[tmux] && $+commands[lsappinfo] )) || exit 0
 
-# event, tool and detail, one per line; a tool_input that isn't an object, or a field that isn't a string,
-# still gives the three lines, so a permission request always notifies
-input=$(jq -r '[.hook_event_name // "", .tool_name // "", (.tool_input | objects | .description // .command) // ""]
-  | map(tostring | gsub("\\s+"; " ")) | join("\n")' 2> /dev/null) || exit 0
-fields=("${(@f)input}")
-event=$fields[1] tool=$fields[2] detail=$fields[3]
+if [[ $1 == --say ]]; then
+  name=$2 message=$3
+  [[ -n $name && -n $message ]] || exit 0
+else
+  # event, tool and detail, one per line; a tool_input that isn't an object, or a field that isn't a string,
+  # still gives the three lines, so a permission request always notifies
+  input=$(jq -r '[.hook_event_name // "", .tool_name // "", (.tool_input | objects | .description // .command) // ""]
+    | map(tostring | gsub("\\s+"; " ")) | join("\n")' 2> /dev/null) || exit 0
+  fields=("${(@f)input}")
+  event=$fields[1] tool=$fields[2] detail=$fields[3]
 
-# only these two notify. Stop doesn't: finishing a turn shows the bell and the green mark, and a notification
-# each time was too much. The settings no longer send Stop here, but a Mac whose hook config is older still
-# does, so keep Stop out of this list even though nothing current reaches it.
-case $event in
-  PermissionRequest) message="wants to use $tool${detail:+: $detail}" ;;
-  Notification) message='has a question for you' ;;
-  *) exit 0 ;;
-esac
+  # only these two notify. Stop doesn't: finishing a turn shows the bell and the green mark, and a
+  # notification each time was too much. The settings no longer send Stop here, but a Mac whose hook config is
+  # older still does, so keep Stop out of this list even though nothing current reaches it.
+  case $event in
+    PermissionRequest) message="wants to use $tool${detail:+: $detail}" ;;
+    Notification) message='has a question for you' ;;
+    *) exit 0 ;;
+  esac
+fi
 (( $#message > 200 )) && message="${message[1,199]}…"
 
 # app_of <pid>: the pid and path of the .app that <pid> runs in, e.g. Ghostty for a tmux client

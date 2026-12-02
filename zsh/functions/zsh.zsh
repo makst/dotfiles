@@ -332,7 +332,50 @@ function _zsh_reload_now() {
   [[ $mark != $_zsh_reload_seen && -z $BUFFER ]] && (( ! $#jobstates )) && zle send-break
   return 0
 }
+# long_command_seconds: how long a command has to run before its end rings the bell and notifies
+# (_long_command_done); set another in ~/.config/dotfiles/zshrc, which is read after this file
+typeset -gi long_command_seconds=30
+typeset -gi _long_command_at=0
+typeset -g _long_command_line=
+
+# _long_command_start: the preexec hook: notes when the command started and its line, for _long_command_done
+function _long_command_start() {
+  _long_command_at=$EPOCHSECONDS _long_command_line=$1
+}
+
+# _long_command_done: the precmd hook, inside tmux: after a command that ran long_command_seconds or more, it
+# rings the bell, so tmux marks the window yellow until you visit it (monitor-bell) and Ghostty flags itself
+# when it's in the background, and has config/agent/hooks/notify.sh send a macOS notification, which it does
+# only when you aren't looking at the pane and which takes you there when clicked. The title is the command's
+# first words, the text "done in 3m 12s" or "failed (exit 1) after 3m 12s". A program you end yourself (nvim,
+# ssh, an agent) ends while you look at it, so it needs no list of exceptions. Below the threshold it starts
+# no process; the notification runs in the background.
+function _long_command_done() {
+  local rc=$?
+  (( _long_command_at )) || return 0
+  local -i took=$(( EPOCHSECONDS - _long_command_at ))
+  _long_command_at=0
+  (( took >= long_command_seconds )) || return 0
+  setopt local_options extended_glob
+  # the first three words that aren't only punctuation, as ( in `(cd x && make)`
+  local -a words=(${${(z)_long_command_line}:#[^[:alnum:]]##})
+  local title=${(j: :)words[1,3]} span=
+  (( took >= 3600 )) && span+="$(( took / 3600 ))h "
+  (( took >= 60 )) && span+="$(( took % 3600 / 60 ))m "
+  span+="$(( took % 60 ))s"
+  print -n '\a'
+  local text="done in $span"
+  (( rc )) && text="failed (exit $rc) after $span"
+  $real_script_dir/config/agent/hooks/notify.sh --say "${title[1,60]}" "$text" < /dev/null &> /dev/null &!
+}
+
 if [[ -o interactive ]]; then
+  if [[ -n $TMUX ]]; then
+    zmodload zsh/datetime
+    autoload -Uz add-zsh-hook
+    add-zsh-hook preexec _long_command_start
+    add-zsh-hook precmd _long_command_done
+  fi
   [[ -r $_zsh_reload_file ]] && read -r _zsh_reload_seen < $_zsh_reload_file
   autoload -Uz add-zsh-hook
   add-zsh-hook precmd _zsh_reload
