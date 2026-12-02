@@ -24,6 +24,10 @@ What it is
 - **Saved arrangements**: windows, their splits and what each pane runs (nvim, an agent, a shell), saved
   under a name and opened in any project's folder from the session picker. See
   [Saved arrangements](#saved-arrangements).
+- **Commands in the scrollback**: zsh marks each prompt and where each command's output starts (OSC 133, see
+  [zsh](zsh.md#prompt-marks)), so copy mode jumps from command to command with `[[` / `]]` and `C-a y` copies
+  what the last command printed. A command that printed nothing is skipped, and so is one that cleared the
+  screen (its mark is cleared with it), so `C-a y` then takes the one before; the message names the command.
 - **Copying** goes to the macOS clipboard, from copy mode and from mouse selections. Copies also travel over
   ssh: tmux sends them to Ghostty as OSC 52, so text copied in a remote tmux lands in the local clipboard.
 - **Terminal capabilities** are set up so nvim inside tmux looks the same as outside: true colour, undercurls
@@ -207,7 +211,9 @@ sends for you, see [ghostty](ghostty.md).
 | `v` / `C-v` | start selection / toggle block selection |
 | `y` | copy and leave |
 | `H` / `L` | start / end of line |
+| `[[` / `]]` | the previous / next command's prompt, as in nvim's mail and Slack readers; `[` or `]` followed by another key does nothing |
 | `Esc` | leave |
+| `C-a y` | copy the last command's output, without its trailing blank lines, to the clipboard and a paste buffer; while a command runs, what it has printed so far |
 | `C-a p` | paste the last buffer |
 | `C-a P` | the paste buffers in a picker, newest first, the whole text in the preview; `Enter` pastes the chosen one ([picker keys](#picker-keys)) |
 | `C-a :` | the command prompt, also used by renaming and `/` search: vi keys (`status-keys vi`), opens in insert mode, `Esc` goes to normal mode |
@@ -220,6 +226,7 @@ Config
 | `config/tmux/scratch` | the `,tt` / `,tm` shells and nvim's Gradle and logcat ones: shows, hides and finds each one by its name and directory; `--show` prints its pane for nvim to type into |
 | `config/tmux/arrangements` | the [saved arrangements](#saved-arrangements): the list (`alt-a` in the session picker), opening, saving, renaming, deleting and `--check` |
 | `config/tmux/popup` | opens a tmux picker in a popup as high as its list (`<picker> --list`, counted first), for the `C-a f`, `w`, `a`, `g` and `P` keys and alt+w's fallback |
+| `config/tmux/scrollback` | what the last command printed, found through zsh's prompt marks: `copy` for `C-a y`; `last` reads a capture on stdin, to try it alone |
 | `config/tmux/picker.zsh` | the shared part of every picker: `picker_modes`, which nvim's pickers ask for their modes too; it also keeps the list and the preview of the tmux pickers current, redrawing only what changed |
 | `~/.tmux/plugins` | the plugins, installed by tpm, outside the repo |
 
@@ -267,6 +274,8 @@ Decisions
 - **Popups centred by the config**: tmux's own centring is a column and a row off.
 - **tmux 3.8's fixed shades mapped onto the ANSI colours**: it colours popups, menus and the prompt from a
   theme of fixed shades (a grey popup background, `skyblue3`, …), which wouldn't follow the theme.
+- **The scrollback keys are prefix keys, with no `cmd` key**: `C-a y` and the others are used now and then,
+  and Ghostty's `cmd` keys are kept for what is used all the time.
 - **Scrollback is read in copy mode, not in nvim**: the text is already in the pane, with its colours, and
   copy mode moves through it with vi keys. Sending it to nvim would take a key of its own and a temporary
   file to show what `C-a Enter` shows in place.

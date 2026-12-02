@@ -108,6 +108,19 @@ own tmux pane, and the widget bound to it aborts the empty line, so precmd runs 
 `exec` from inside zle ends the shell, and `send-break` or `accept-line` from an fd handler sometimes waits
 for your next key and swallows it.
 
+Prompt marks
+---
+Inside tmux the shell marks its prompts and commands with OSC 133, the escape sequences terminals use for
+this: `A` on the prompt's first line (the directory line, after starship's blank line), `C` where a command's
+output starts, `D;<exit code>` where it ended, after a command only (not after an empty Enter). tmux keeps
+them as flags on the lines, so copy mode's `[[` / `]]` jump from prompt to prompt and `C-a y` copies the last
+command's output ([tmux](tmux.md#copy-and-paste)). Outside tmux the shell sends none: Ghostty's own shell
+integration does there, and two sets would mark every line twice. The prompt looks the same as without them.
+
+How it works (`zsh/.zshdefault`, "Prompt marks"): `A` is put into `PROMPT` after starship's leading newline,
+`C` comes from a preexec hook, `D` from the first precmd hook, while `$?` is still the command's. `tmux
+capture-pane -p -F` shows them: `P` on a prompt's line, `O` on an output's first line.
+
 Keys
 ---
 ### Vi mode
@@ -188,7 +201,7 @@ Config
 | File | Contains |
 |---|---|
 | `zsh/.exports` | `PATH` (Homebrew, `~/bin`, `~/.local/bin`, the Android SDK's tools), fnm and its hook that switches node on `cd`, `DOCKER_HOST` (see [podman](podman.md)), pager and colour settings |
-| `zsh/.zshdefault` | options, history, completion, plugins, prompt, zoxide, vi mode and its keys |
+| `zsh/.zshdefault` | options, history, completion, plugins, prompt and its marks, zoxide, vi mode and its keys |
 | `zsh/.aliases` | aliases |
 | `zsh/functions/<tool>.zsh` | shell functions, one file per tool, named like its `config/<tool>` or `docs/<tool>.md`: `agent.zsh` has the agent layer, `claude.zsh` the `claude` wrapper and its agent adapter, `setup.zsh` the whole install (`setup_dotfiles`) and the checks |
 | `zsh/bin/agent_ask` | the one script behind `agent_ask` and `agent_ask_edit` (`setup_agent` links both names into `~/.local/bin`); it sources `zsh/functions`, so a sandboxed Claude can't write `./zsh` in this repo (`.claude/settings.json`, [claude](claude.md#sandbox)) |
@@ -228,6 +241,9 @@ To look out for
 - A script completes from its usage lines only when they follow the header shape (`# Usage: name …`, further
   forms on indented `#` lines, a description after two spaces); a form's first word is offered as a
   subcommand, `<…>` completes files. The `claude` wrapper's own `--read-only` isn't among carapace's flags.
+- Prompt marks reach tmux only from shells started inside it after they were added; an older shell gets
+  them after `exec zsh`. A command that clears the screen (`clear`, a full-screen program) clears its own
+  output mark too.
 - If zsh says *insecure directories*, run `fix_completion_dirs`: it removes group and other write access from
   what `compaudit` lists under `/opt/homebrew` (an install can leave `/opt/homebrew/share` group-writable) and
   lists anything else to fix by hand. `setup_brew` runs it after every `brew bundle`.

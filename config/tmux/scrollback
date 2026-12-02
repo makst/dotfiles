@@ -1,0 +1,73 @@
+#!/usr/bin/env zsh
+# Usage: scrollback copy <pane> [client]   the last command's output to the clipboard and a paste buffer
+#        scrollback last                   the last command and its output, from a capture on stdin
+# What a pane's commands printed, found through the prompt marks zsh sends inside tmux (zsh/.zshdefault,
+# "Prompt marks"): tmux flags a prompt's first line P and the first line of a command's output O, and
+# `capture-pane -F` shows those flags. The last command's output runs from the last O line to the line before
+# the next P, or to the end while the command still runs; trailing blank lines are dropped. A command that
+# printed nothing has no O line, so the one before it counts; so does one that cleared the screen first.
+# `copy` is prefix y (config/tmux/tmux.conf, through run-shell -b, hence the pane and client): it copies the
+# output to the macOS clipboard and a tmux buffer and says how many lines, or that there is no output to copy
+# (none either while the pane shows a full-screen program, nvim say).
+# `last` reads `tmux capture-pane -p -F -N -S -` and prints the command's first line, then its output; it
+# exits 1 when there is none. To try it: `tmux capture-pane -p -F -N -S - | ~/.config/tmux/scrollback last`.
+
+# scrollback_last: `scrollback last` on stdin. Wrapped lines (flag W) are joined first, so a long line counts
+# once and keeps its spaces (-N keeps them; they are dropped at a line's real end). The command is the line
+# after the P line above the output, without starship's ❯ / ❮.
+function scrollback_last() {
+  awk '
+    function emit(f, s) {
+      if (f ~ /P/) { if (inout) inout = 0; input = 1; return }
+      if (input) { cmd = s; sub(/^(❯|❮) ?/, "", cmd); input = 0 }
+      if (f ~ /O/) { inout = 1; n = 0; found = 1; outcmd = cmd }
+      if (inout) out[++n] = s
+    }
+    {
+      f = $0; sub(/ .*/, "", f); t = substr($0, length(f) + 2)
+      if (cont) line = line t; else { lf = f; line = t }
+      if (f ~ /W/) { cont = 1; next }
+      cont = 0
+      sub(/[ \t]+$/, "", line)
+      emit(lf, line)
+    }
+    END {
+      if (!found) exit 1
+      while (n > 0 && out[n] == "") n--
+      print outcmd
+      for (i = 1; i <= n; i++) print out[i]
+    }
+  '
+}
+
+case $1 in
+  last)
+    scrollback_last
+    ;;
+  copy)
+    pane=$2 client=$3
+    say() { tmux display-message ${client:+-c} $client "$1" }
+    if [[ $(tmux display -p -t "$pane" '#{alternate_on}') == 1 ]]; then
+      say 'no command output to copy: the pane shows a full-screen program'
+      exit 0
+    fi
+    text=$(tmux capture-pane -p -F -N -S - -t "$pane" | scrollback_last) || {
+      say 'no command output to copy: the marks come from zsh inside tmux (zsh/.zshdefault)'
+      exit 0
+    }
+    all=("${(@f)text}")
+    cmd=$all[1] out=("${(@)all[2,-1]}")
+    text=${(F)out} lines=$#out
+    if [[ -z $text ]]; then
+      say "nothing to copy: ${cmd:-the last command} printed only blank lines"
+      exit 0
+    fi
+    print -rn -- $text | tmux load-buffer -
+    (( $+commands[pbcopy] )) && print -rn -- $text | pbcopy
+    say "copied $lines line${${lines:#1}:+s} of output: ${cmd[1,60]}"
+    ;;
+  *)
+    print -u2 'usage: scrollback copy <pane> [client] | scrollback last'
+    exit 2
+    ;;
+esac

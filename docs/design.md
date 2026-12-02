@@ -244,7 +244,7 @@ Every tool owns its own modifier, so the layers don't fight over keys:
 | Keys | Owner | Examples |
 |---|---|---|
 | `Cmd` | Ghostty, translated into tmux commands | `cmd+t` new window, `cmd+d` split, `cmd+k` session picker |
-| `C-a` | tmux prefix | `C-a f` session picker, `C-a w` session tree, `C-a z` zoom |
+| `C-a` | tmux prefix | `C-a f` session picker, `C-a w` session tree, `C-a z` zoom, `C-a y` copy the last command's output (`y` yanks, `C-a p` pastes) |
 | `C-h/j/k/l` | tmux panes *and* nvim splits, seamlessly | |
 | `Option` (Alt) | AeroSpace, globally; the few it leaves free reach the terminal, for keys inside a list (fzf: `alt-a` mark all, `ctrl-alt-n/p` scroll the preview; nvim's pickers and tmux's tree: `alt-d` delete, `alt-r` reword, `alt-p` paste into the agent (plain `p` in mail's and Slack's `todo` views, `P` a follow-up there), `alt-n` / `alt-g` from `;g` to `;n` and back: alt plus the picker's letter) | `alt+h` focus window left, `alt+2` workspace 2 |
 | `Caps Lock` | remapped to Ctrl | |
@@ -281,6 +281,8 @@ splitting and closing differ in letter from layer to layer (`,sv` / `cmd+d`, `,q
 `cmd+d` and `cmd+w` are the Mac's own keys for them, which Ghostty hands to tmux.
 `C-Space` goes to tmux in every pane, nvim's too, so nvim's completion opens with `Tab` instead.
 In zsh's completion list (fzf-tab), `[` / `]` go to the previous / next group of completions.
+`[[` / `]]` go to the previous / next item of a reader, as vim's go from section to section: a message in mail
+and Slack, a command's prompt in tmux's copy mode.
 In nvim, one letter is one area: `,` plus the letter acts on it, `;` plus the letter lists it. `,m` / `;m`
 mark a file / list the marked ones (harpoon), `,n` / `;n` write a review comment / list them (`,n` on a task
 in mail's or Slack's `todo` writes your note on it), `,g…` / `;g` act through git / list the branch's changed

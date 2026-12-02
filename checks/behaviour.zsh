@@ -351,6 +351,40 @@ check_usage_split() {
   note="${#cases} lines"
 }
 
+# prompt marks (zsh/.zshdefault, "Prompt marks"), which copy mode's [[ / ]] and C-a y rely on: inside tmux the
+# prompt sends A after starship's leading newline, a command C before it and D with its exit code after it;
+# outside tmux the shell sends none, as Ghostty's own shell integration does there
+check_prompt_marks() {
+  local code='print -r -- "<$PROMPT>"; print -rP -- "$PROMPT"; _prompt_mark_output; (exit 3); _prompt_mark_done'
+  local got
+  got=$(TMUX=/tmp/check,1,0 TERM=xterm-256color ZDOTDIR=$repo zsh -i -c $code < /dev/null 2> /dev/null)
+  [[ $got == *'$_prompt_mark_a'* ]] || print "inside tmux the prompt has no A mark"
+  if (( $+commands[starship] )); then
+    [[ $got == *$'\n\e]133;A\e\\'* ]] || print "inside tmux the A mark isn't right after starship's newline"
+  fi
+  [[ $got == *$'\e]133;C\e\\'* ]] || print "inside tmux a command gets no C mark"
+  [[ $got == *$'\e]133;D;3\e\\'* ]] || print "inside tmux a command's end gets no D mark with its exit code"
+  got=$(env -u TMUX TERM=xterm-256color ZDOTDIR=$repo zsh -i -c $code < /dev/null 2> /dev/null)
+  [[ $got == *(133|_prompt_mark)* ]] && print "outside tmux the shell sends marks too"
+  note="inside and outside tmux"
+}
+
+# scrollback (config/tmux/scrollback), what C-a y copies: on a capture with tmux's line flags, the last
+# command's output, from its O line to the line before the next prompt, a wrapped line joined with its
+# spaces, trailing blank lines dropped, a command without output (no O line) skipped; a running command's
+# output runs to the end; no O line at all fails
+check_scrollback() {
+  local nl=$'\n' got
+  local done="- ${nl}PX ~/x${nl}X ❯ echo one${nl}O one${nl}- ${nl}PX ~/x${nl}X ❯ long${nl}OW aaaa ${nl}- bbbb  ${nl}- c${nl}- ${nl}- ${nl}PX ~/x${nl}X ❯ (exit 3)${nl}- ${nl}PX ~/x${nl}X ❯ "
+  got=$(print -r -- $done | config/tmux/scrollback last; print .)
+  [[ $got == "long${nl}aaaa bbbb${nl}c${nl}." ]] || print -r -- "a finished command: got '$got'"
+  got=$(print -r -- "${done}run${nl}O r1${nl}- r2${nl}- ${nl}- " | config/tmux/scrollback last; print .)
+  [[ $got == "run${nl}r1${nl}r2${nl}." ]] || print -r -- "a running command: got '$got'"
+  print -r -- "PX ~/x${nl}X ❯ ls${nl}- a${nl}PX ~/x" | config/tmux/scrollback last > /dev/null &&
+    print "no marked output: it didn't fail"
+  note="finished, wrapped, no output, running, unmarked"
+}
+
 # early <name> <function>: runs the function in the background from now on, since the agent, GitHub and tmux
 # checks below each set up their own repo, state or server and take a few hundred milliseconds. Its output and
 # exit status wait in $tmp/early.<name>.* for early_result; disowned, so the `wait` of the checks above doesn't
@@ -1432,6 +1466,8 @@ check "the status line shows what the session reports" check_statusline
 check "new skills are linked into ~/.claude, removed ones unlinked" check_skill_links
 check "the repo's Claude settings merge into Claude Code's own" check_settings_merge
 check "usage lines split into flags and description the same for Tab and ;?" check_usage_split
+check "the shell marks its prompts and commands inside tmux, and only there" check_prompt_marks
+check "C-a y finds the last command's output from the marks" check_scrollback
 check "after a pull, the running programs reload what changed" check_reload
 check "open shells reload themselves at an empty prompt, never over a typed line" check_zsh_reload
 check "reload_nvim restarts the nvims with nothing unsaved, with their files" check_reload_nvim

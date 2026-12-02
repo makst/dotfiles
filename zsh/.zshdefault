@@ -168,6 +168,32 @@ function _prompt_gcloud() {
 autoload -Uz add-zsh-hook
 add-zsh-hook precmd _prompt_gcloud
 
+# Prompt marks (OSC 133), inside tmux only: outside it Ghostty's shell integration sends its own. A where the
+# prompt starts, C where a command's output starts, D;<exit code> where the command ended. tmux keeps them as
+# flags on the lines, so copy mode's [[ / ]] go from prompt to prompt (config/tmux/tmux.conf) and C-a y / C-a v
+# find the last command's output (config/tmux/scrollback). A goes after starship's leading newline (add_newline in
+# config/starship/starship.toml), so it marks the directory line rather than the blank one above it. To see
+# them: `tmux capture-pane -p -F`, P on a prompt's line, O on an output's first line.
+if [[ -n $TMUX ]]; then
+  typeset -g _prompt_nl=$'\n' _prompt_mark_a=$'%{\e]133;A\e\\%}'
+  typeset -gi _prompt_mark_ran=0
+  PROMPT="\${\${:-\"$PROMPT\"}/#\$_prompt_nl/\$_prompt_nl\$_prompt_mark_a}"
+  # _prompt_mark_output: preexec hook: the C mark, where the command's output starts
+  function _prompt_mark_output() {
+    print -n '\e]133;C\e\\'
+    _prompt_mark_ran=1
+  }
+  # _prompt_mark_done: precmd hook, the first one so $? is still the command's: the D mark with the exit code,
+  # after a command only (an empty Enter runs no preexec)
+  function _prompt_mark_done() {
+    local rc=$?
+    (( _prompt_mark_ran )) && print -n "\e]133;D;$rc\e\\"
+    _prompt_mark_ran=0
+  }
+  add-zsh-hook preexec _prompt_mark_output
+  precmd_functions=(_prompt_mark_done $precmd_functions)
+fi
+
 # zoxide: `z foo` jumps to the best match; `zi` (zsh/functions/zsh.zsh) picks through the picker
 cached_eval zoxide zoxide init zsh
 
