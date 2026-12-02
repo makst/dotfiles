@@ -14,9 +14,9 @@ typeset -gA picker_marks=(waiting $'\e[33m󰂞\e[0m' done $'\e[32m󰄬\e[0m' wor
 typeset -g picker_screen='screen=$(tmux capture-pane -ep -t {1} 2> /dev/null) && printf "%s\n" "$screen"'
 # fzf's preview label for the line's tmux target: which window the preview shows
 typeset -g picker_label='focus:transform-preview-label:tmux display -p -t {1} " #S:#I #W "'
-# every picker's preview: beside the list on the right, behind a line, the same size, so they look alike. The
-# list keeps the picker's whole height; ctrl+/ hides the preview to give the list the width too.
-typeset -g picker_preview='nohidden,right,55%,border-left,noinfo'
+# every picker's preview: hidden until ctrl+/, then beside the list on the right, behind a line, the same
+# size, so they look alike; the list keeps the picker's whole height either way
+typeset -g picker_preview='hidden,right,55%,border-left,noinfo'
 # the keys ? lists in a picker: picker_modes' (below) and fzfrc's (config/fzf/fzfrc). No ) or ' in it: it goes
 # into an fzf action in quotes.
 typeset -g picker_help='normal   j/k down/up · g/G first/last · ctrl+d/u half a page · / filter · q quit

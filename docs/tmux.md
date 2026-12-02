@@ -37,10 +37,10 @@ shell are the projects you can jump to ([zsh](zsh.md#jumping-to-a-directory)).
 
 It opens in a popup that looks like fzf in the shell, 80 % of the window wide and high: one rounded frame,
 the theme's colours. A session says what its agent is doing in a word (`waiting`, `done`, `working`);
-a directory shows its name, then the folder it's in, in grey. The preview, on the right of the list as in
-every picker, shows a session's screen or a directory's files, and its label which one; the agents' states and the
-preview update while it's open. It opens ready to type; `jj` switches to moving with `j`/`k`
-([picker keys](#picker-keys)).
+a directory shows its name, then the folder it's in, in grey. The preview, on the right of the list when
+`ctrl+/` shows it, as in every picker, shows a session's screen or a directory's files, and its label which
+one; the agents' states and the preview update while it's open. It opens ready to type; `jj` switches to
+moving with `j`/`k` ([picker keys](#picker-keys)).
 
 ### Tree
 
@@ -69,9 +69,9 @@ and work like nvim: a normal mode to move and an insert mode to type a filter. T
 filter box stays on screen in both modes, so the list doesn't jump when you start or stop typing; the prompt
 shows the mode, as zsh's does: `❯` while typing, `❮` in normal mode, where an empty filter says `/ to filter`
 in grey. The picker's name is on its frame, its own keys at the bottom (`? keys` there in normal mode), and
-the preview sits beside the list on the right, so the list keeps the picker's whole height; `ctrl+/` hides
-it. tmux's pickers open in a popup 80 % of the window wide and high. A picker appears with its list already
-in and closes as soon as you leave it.
+the preview is hidden until `ctrl+/`, then sits beside the list on the right, so the list keeps the
+picker's whole height. tmux's pickers open in a popup 80 % of the window wide and high. A picker appears
+with its list already in and closes as soon as you leave it.
 
 ### Status bar
 
