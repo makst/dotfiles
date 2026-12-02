@@ -382,7 +382,14 @@ check_scrollback() {
   [[ $got == "run${nl}r1${nl}r2${nl}." ]] || print -r -- "a running command: got '$got'"
   print -r -- "PX ~/x${nl}X ❯ ls${nl}- a${nl}PX ~/x" | config/tmux/scrollback last > /dev/null &&
     print "no marked output: it didn't fail"
-  note="finished, wrapped, no output, running, unmarked"
+  # C-a v's text: the same lines without flags, blank ones kept but the last ones dropped; its marks are
+  # where the last output starts, then each prompt's line
+  got=$(print -r -- "$done${nl}- ${nl}- " | config/tmux/scrollback text $tmp/scrollback.txt)
+  [[ ${got//$nl/ } == '8 2 6 12 15' ]] || print -r -- "text: marks '${got//$nl/ }', expected '8 2 6 12 15'"
+  got=$(<$tmp/scrollback.txt; print .)
+  [[ $got == "${nl}~/x${nl}❯ echo one${nl}one${nl}${nl}~/x${nl}❯ long${nl}aaaa bbbb${nl}c${nl}${nl}${nl}~/x${nl}❯ (exit 3)${nl}${nl}~/x${nl}❯${nl}." ]] ||
+    print -r -- "text: wrote '$got'"
+  note="finished, wrapped, no output, running, unmarked; the text C-a v opens"
 }
 
 # early <name> <function>: runs the function in the background from now on, since the agent, GitHub and tmux
@@ -1467,7 +1474,7 @@ check "new skills are linked into ~/.claude, removed ones unlinked" check_skill_
 check "the repo's Claude settings merge into Claude Code's own" check_settings_merge
 check "usage lines split into flags and description the same for Tab and ;?" check_usage_split
 check "the shell marks its prompts and commands inside tmux, and only there" check_prompt_marks
-check "C-a y finds the last command's output from the marks" check_scrollback
+check "C-a y and C-a v find the last command's output and the prompts from the marks" check_scrollback
 check "after a pull, the running programs reload what changed" check_reload
 check "open shells reload themselves at an empty prompt, never over a typed line" check_zsh_reload
 check "reload_nvim restarts the nvims with nothing unsaved, with their files" check_reload_nvim

@@ -110,7 +110,8 @@ hand the job to it instead of doing it their own way.
 | Keeping what a session learned | `review.sh` proposes at the session's end, `agent_lessons` opens them in nvim (`:Lessons`) to add, reword or drop ([agent](agent.md#lessons-from-a-session)) | Claude Code and Codex run it from their hooks; `/handoff` is the same job done now, by hand, before a `/clear` whose next session carries on the task |
 | What an agent may do | `config/agent/policy.json`, written into each tool's settings by `agent_policy` and kept by the hook `policy.sh` ([agent](agent.md#policy)) | Claude Code's permissions and sandbox, Codex's permission profile and command rules; neither tool's file is edited by hand for a rule |
 | Copying | the macOS clipboard | nvim (`unnamedplus`), tmux (`pbcopy`, OSC 52 over ssh), fzf (`ctrl-y`), VS Code and Android Studio |
-| Reading what has scrolled by | tmux's copy mode | `C-a Enter` or the mouse wheel enters it, `C-a /` (`cmd+f`) searches it; vi keys, `v` selects and `y` copies to the macOS clipboard ([tmux](tmux.md#decisions)) |
+| Looking back at what has scrolled by | tmux's copy mode | `C-a Enter` or the mouse wheel enters it, `C-a /` (`cmd+f`) searches it; vi keys, `[[` / `]]` from prompt to prompt, `v` selects and `y` copies to the macOS clipboard; `C-a y` copies the last command's output without entering it ([tmux](tmux.md#decisions)) |
+| Reading a pane's whole history | nvim, on a plain-text copy | `C-a v` opens it in a tmux window, read-only, at the last command's output ([tmux](tmux.md#copy-and-paste)) |
 | Coding agents | the agent layer (`zsh/functions/agent.zsh`), running the tool `git config agent.tool` names (Claude Code by default) | `agent`, `agent_ci` from the GitHub inbox, nvim's review comments (`;n`), the tmux marks and `cmd+shift+j`; each tool plugs in through the interface in [agent](agent.md#one-layer-any-tool) |
 | Telling you something happened elsewhere | a macOS notification (terminal-notifier) you can click, and a mark in tmux's status line | the agent tools' hooks for agents that wait or finish, the GitHub watcher for pull requests ([github](github.md)) |
 | Files to open | nvim-tree inside nvim, yazi in the shell, both on `,e` | one key, the tool depends on where you are ([nvim](nvim.md#decisions)); in mail's and Slack's tab `,e` is that tab's own tree, the sidebar below; a message's attachments and files are downloaded and shown in yazi too (`gf`, `messages/files.lua`), which previews images and PDFs, rather than drawn in nvim |
@@ -244,7 +245,7 @@ Every tool owns its own modifier, so the layers don't fight over keys:
 | Keys | Owner | Examples |
 |---|---|---|
 | `Cmd` | Ghostty, translated into tmux commands | `cmd+t` new window, `cmd+d` split, `cmd+k` session picker |
-| `C-a` | tmux prefix | `C-a f` session picker, `C-a w` session tree, `C-a z` zoom, `C-a y` copy the last command's output (`y` yanks, `C-a p` pastes) |
+| `C-a` | tmux prefix | `C-a f` session picker, `C-a w` session tree, `C-a z` zoom, `C-a y` copy the last command's output (`y` yanks, `C-a p` pastes), `C-a v` the pane's history in nvim (as `vv` edits zsh's line in nvim) |
 | `C-h/j/k/l` | tmux panes *and* nvim splits, seamlessly | |
 | `Option` (Alt) | AeroSpace, globally; the few it leaves free reach the terminal, for keys inside a list (fzf: `alt-a` mark all, `ctrl-alt-n/p` scroll the preview; nvim's pickers and tmux's tree: `alt-d` delete, `alt-r` reword, `alt-p` paste into the agent (plain `p` in mail's and Slack's `todo` views, `P` a follow-up there), `alt-n` / `alt-g` from `;g` to `;n` and back: alt plus the picker's letter) | `alt+h` focus window left, `alt+2` workspace 2 |
 | `Caps Lock` | remapped to Ctrl | |
@@ -282,7 +283,7 @@ splitting and closing differ in letter from layer to layer (`,sv` / `cmd+d`, `,q
 `C-Space` goes to tmux in every pane, nvim's too, so nvim's completion opens with `Tab` instead.
 In zsh's completion list (fzf-tab), `[` / `]` go to the previous / next group of completions.
 `[[` / `]]` go to the previous / next item of a reader, as vim's go from section to section: a message in mail
-and Slack, a command's prompt in tmux's copy mode.
+and Slack, a command's prompt in tmux's copy mode and in the history `C-a v` opens in nvim.
 In nvim, one letter is one area: `,` plus the letter acts on it, `;` plus the letter lists it. `,m` / `;m`
 mark a file / list the marked ones (harpoon), `,n` / `;n` write a review comment / list them (`,n` on a task
 in mail's or Slack's `todo` writes your note on it), `,g…` / `;g` act through git / list the branch's changed

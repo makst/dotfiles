@@ -1,6 +1,8 @@
 #!/usr/bin/env zsh
 # Usage: scrollback copy <pane> [client]   the last command's output to the clipboard and a paste buffer
+#        scrollback open <pane>            the pane's history in nvim, in a new window next to it
 #        scrollback last                   the last command and its output, from a capture on stdin
+#        scrollback text <file>            the capture on stdin as plain text into <file>; prints its marks
 # What a pane's commands printed, found through the prompt marks zsh sends inside tmux (zsh/.zshdefault,
 # "Prompt marks"): tmux flags a prompt's first line P and the first line of a command's output O, and
 # `capture-pane -F` shows those flags. The last command's output runs from the last O line to the line before
@@ -9,28 +11,37 @@
 # `copy` is prefix y (config/tmux/tmux.conf, through run-shell -b, hence the pane and client): it copies the
 # output to the macOS clipboard and a tmux buffer and says how many lines, or that there is no output to copy
 # (none either while the pane shows a full-screen program, nvim say).
-# `last` reads `tmux capture-pane -p -F -N -S -` and prints the command's first line, then its output; it
-# exits 1 when there is none. To try it: `tmux capture-pane -p -F -N -S - | ~/.config/tmux/scrollback last`.
+# `open` is prefix v: the pane's whole history as plain text (colours dropped, wrapped lines joined) in nvim,
+# read-only, in a window after the pane's, named after its program (`history` for a shell), started in the
+# pane's directory so gf finds a relative path; nvim's side is config/tmux/scrollback.lua (the cursor on the
+# last command's output, [[ / ]] from prompt to prompt, q closes). The temporary files go when nvim exits.
+# `last` and `text` read `tmux capture-pane -p -F -N -S -` (-N keeps the spaces where a line wraps): `last`
+# prints the command's first line, then its output, and exits 1 when there is none; `text` writes the lines
+# and prints the line the last output starts on (0 for none), then each prompt's line. To try them:
+# `tmux capture-pane -p -F -N -S - | ~/.config/tmux/scrollback last`.
 
-# scrollback_last: `scrollback last` on stdin. Wrapped lines (flag W) are joined first, so a long line counts
-# once and keeps its spaces (-N keeps them; they are dropped at a line's real end). The command is the line
-# after the P line above the output, without starship's ❯ / ❮.
+# the awk part both readers of a capture share: joins a wrapped line (flag W) with the rest of it, drops the
+# spaces at its end and calls line(flags, text) once for it
+scrollback_join='
+  {
+    f = $0; sub(/ .*/, "", f); t = substr($0, length(f) + 2)
+    if (cont) s = s t; else { lf = f; s = t }
+    if (f ~ /W/) { cont = 1; next }
+    cont = 0
+    sub(/[ \t]+$/, "", s)
+    line(lf, s)
+  }'
+
+# scrollback_last: `scrollback last`. The command is the line after the P line above the output, without
+# starship's ❯ / ❮.
 function scrollback_last() {
   awk '
-    function emit(f, s) {
-      if (f ~ /P/) { if (inout) inout = 0; input = 1; return }
+    function line(f, s) {
+      if (f ~ /P/) { inout = 0; input = 1; return }
       if (input) { cmd = s; sub(/^(❯|❮) ?/, "", cmd); input = 0 }
       if (f ~ /O/) { inout = 1; n = 0; found = 1; outcmd = cmd }
       if (inout) out[++n] = s
-    }
-    {
-      f = $0; sub(/ .*/, "", f); t = substr($0, length(f) + 2)
-      if (cont) line = line t; else { lf = f; line = t }
-      if (f ~ /W/) { cont = 1; next }
-      cont = 0
-      sub(/[ \t]+$/, "", line)
-      emit(lf, line)
-    }
+    }'"$scrollback_join"'
     END {
       if (!found) exit 1
       while (n > 0 && out[n] == "") n--
@@ -40,9 +51,32 @@ function scrollback_last() {
   '
 }
 
+# scrollback_text <file>: `scrollback text`. Blank lines are held back until a line with text follows, so the
+# ones at the end are dropped.
+function scrollback_text() {
+  awk -v file=$1 '
+    function line(f, s) {
+      if (s == "") { blank++; return }
+      for (; blank > 0; blank--) { print "" > file; n++ }
+      print s > file
+      n++
+      if (f ~ /P/) prompts[++np] = n
+      if (f ~ /O/) last = n
+    }'"$scrollback_join"'
+    END {
+      if (!n) printf "" > file
+      print last + 0
+      for (i = 1; i <= np; i++) print prompts[i]
+    }
+  '
+}
+
 case $1 in
   last)
     scrollback_last
+    ;;
+  text)
+    scrollback_text $2
     ;;
   copy)
     pane=$2 client=$3
@@ -66,8 +100,22 @@ case $1 in
     (( $+commands[pbcopy] )) && print -rn -- $text | pbcopy
     say "copied $lines line${${lines:#1}:+s} of output: ${cmd[1,60]}"
     ;;
+  open)
+    pane=$2
+    info=$(tmux display -p -t "$pane" '#{window_id}'$'\t''#{pane_current_path}'$'\t''#{pane_current_command}') ||
+      exit 1
+    fields=("${(@ps:\t:)info}")
+    window=$fields[1] dir=$fields[2] name=$fields[3]
+    [[ -z $name || $name == (zsh|bash|sh|fish|-zsh) ]] && name=history
+    file=$(mktemp "${TMPDIR:-/tmp}/scrollback.XXXXXX") || exit 1
+    tmux capture-pane -p -F -N -S - -t "$pane" | scrollback_text $file > $file.marks
+    lua=${0:A:h}/scrollback.lua marks="let g:scrollback_marks = '$file.marks'"
+    tmux new-window -a -t "$window" -c "$dir" -n "$name" \
+      "nvim -n -R --cmd ${(q)marks} -S ${(q)lua} -- ${(q)file}; rm -f -- ${(q)file} ${(q)file}.marks" ||
+      rm -f -- $file $file.marks
+    ;;
   *)
-    print -u2 'usage: scrollback copy <pane> [client] | scrollback last'
+    print -u2 'usage: scrollback copy <pane> [client] | open <pane> | last | text <file>'
     exit 2
     ;;
 esac
