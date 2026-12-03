@@ -14,7 +14,7 @@
 # codex resume --last) unless an agent of that tool already runs there or there is none to resume.
 # An arrangement can also hold whole sessions, each with its folder: `--save <name> --all` saves every session
 # the tree (cmd+j, config/tmux/tree) lists, and `--apply` then makes each of them that isn't running, in its
-# own folder, and opens a running one's windows after its own. `--pick --tree` is a in the tree: the same
+# own folder, and gives a running one the windows and panes it lacks. `--pick --tree` is a in the tree: the same
 # list, where n saves every session and q goes back to the tree.
 # `--save` reads a session's windows (the current one's by default), each window's split in percentages and
 # the programs its panes run that are worth starting again: nvim, claude, codex; other panes come back as
@@ -154,7 +154,8 @@ function agent_running() {
   return 1
 }
 
-# start_command <command> <folder>: what a pane types to start the command: claude and codex resume the
+# start_command <command> <folder>: into $REPLY (not printed: $resumed has to last), what a pane types to
+# start the command: claude and codex resume the
 # folder's last conversation, when it has one and no agent of that tool runs there already (two on one
 # conversation would write over each other); the first such pane of an arrangement only
 typeset -A resumed
@@ -166,19 +167,19 @@ function start_command() {
       found=(${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/${2//[^A-Za-z0-9]/-}/*.jsonl(N))
       if (( $#found )) && [[ -z $resumed[claude] ]] && ! agent_running claude $2; then
         resumed[claude]=1
-        print -r -- 'claude --continue'
+        REPLY='claude --continue'
       else
-        print -r -- claude
+        REPLY=claude
       fi ;;
     codex)
       if [[ -z $resumed[codex] ]] && ! agent_running codex $2 &&
         rg -q -F -- "\"cwd\":\"$2\"" ${CODEX_HOME:-$HOME/.codex}/sessions 2> /dev/null; then
         resumed[codex]=1
-        print -r -- 'codex resume --last'
+        REPLY='codex resume --last'
       else
-        print -r -- codex
+        REPLY=codex
       fi ;;
-    *) print -r -- $1 ;;
+    *) REPLY=$1 ;;
   esac
 }
 
@@ -237,6 +238,77 @@ if [[ $1 == --check ]]; then
   exit 0
 fi
 
+# pane_class <program>: what a pane running the program is saved as: nvim, claude (Claude Code shows as its
+# version number) or codex, else nothing, a shell
+function pane_class() {
+  case $1 in
+    nvim|codex) print -r -- $1 ;;
+    claude|<->.<->.<->) print -r -- claude ;;
+  esac
+}
+
+# window_names <session id> [fresh]: the session's windows into $reply, their names, and $ids, their ids. A
+# name is the one the window was saved or opened under (the window's @saved-as, so a window tmux renames after
+# its program is still known), else, and always with fresh, its name as --save writes it: other characters
+# than letters, digits, _ . - as _, and a name already taken with -2, -3, …
+function window_names() {
+  local row win n
+  local -i i
+  local -a f
+  local -A used
+  reply=() ids=()
+  for row in ${(f)"$(tmux list-windows -t $1 -F '#{window_id}'$'\t'':#{@saved-as}'$'\t''#{window_name}')"}; do
+    f=("${(@ps:\t:)row}")
+    win=${f[3]//[^[:alnum:]_.-]/_}
+    [[ -z $2 && -n ${f[2]#:} ]] && win=${f[2]#:}
+    n=$win
+    for (( i = 2; $+used[$n]; i++ )); do n=$win-$i; done
+    used[$n]=1
+    reply+=$n ids+=$f[1]
+  done
+}
+
+# fill_panes <window id> <index> <folder>: gives the window the panes it has fewer than $wins[index] was saved
+# with, and sets $changed when it had fewer. A window down to one pane is split as saved, that pane where its
+# program was (else first), and the others start their commands. One with more left gets the missing panes
+# split off its last one (in a tmux layout like tiled, laid out again): which place a pane had isn't known.
+function fill_panes() {
+  local wid=$1 dir=$3 row c pane
+  local -i w=$2 i s at
+  local -a want now nowids rest missing leaves
+  want=("${(@ps:\t:)cmds[w]}")
+  for row in ${(f)"$(tmux list-panes -t $wid -F '#{pane_id}'$'\t''#{pane_current_command}')"}; do
+    nowids+=${row%%$'\t'*} now+=":$(pane_class ${row#*$'\t'})"
+  done
+  (( $#now && $#now < $#want )) || return 0
+  changed=${changed:-$sid}
+  if [[ $#now == 1 && $layouts[w] == [hv]\(* ]]; then
+    s=$want[(Ie)$now[1]]
+    (( s )) || s=1
+    build $nowids[1] $dir $layouts[w] || print -u2 -r -- "window $wins[w]: no room for every pane"
+    (( s == 1 )) || [[ -z $leaves[s] ]] || tmux swap-pane -d -s $leaves[1] -t $leaves[s]
+    for (( i = 1; i <= $#want; i++ )); do
+      (( i == s )) && continue
+      (( i == 1 )) && pane=$leaves[s] || pane=$leaves[i]
+      start_command "${want[i]#:}" $dir
+      [[ -n $pane && -n $REPLY ]] && tmux send-keys -t $pane -l -- $REPLY && tmux send-keys -t $pane Enter
+    done
+    return 0
+  fi
+  rest=($now)
+  for c in $want; do
+    at=$rest[(Ie)$c]
+    (( at )) && rest[at]=() || missing+=$c
+  done
+  while (( $#missing < $#want - $#now )); do missing+=:; done
+  for c in $missing[1,$#want-$#now]; do
+    pane=$(tmux split-window -d -t $nowids[-1] -c $dir -P -F '#{pane_id}') || { print -u2 -r -- "window $wins[w]: no room for every pane"; break }
+    (( $presets[(Ie)$layouts[w]] )) && tmux select-layout -t $wid $layouts[w]
+    start_command "${c#:}" $dir
+    [[ -n $REPLY ]] && tmux send-keys -t $pane -l -- $REPLY && tmux send-keys -t $pane Enter
+  done
+}
+
 # open_windows <from> <to> <folder>: opens the windows $wins[from] to $wins[to], their panes starting in the
 # folder, after the windows of the session $sid or, when that's empty, in a new session $session, whose id goes
 # into $sid; goes to the first of them. Which agents resume is the caller's: it empties $resumed for each
@@ -247,7 +319,7 @@ function open_windows() {
   local -a starts size out panes leaves
   # what each pane types, decided before any pane starts: a new pane is a shell, not yet the agent it starts
   for list in $cmds[from,to]; do
-    for cmd in "${(@ps:\t:)list}"; do starts+=":$(start_command ${cmd#:} $dir)"; done
+    for cmd in "${(@ps:\t:)list}"; do start_command ${cmd#:} $dir; starts+=":$REPLY"; done
   done
   # a new session as big as the window it's made from, so the splits' percentages come out as saved
   size=(${="$(tmux display -p '#{window_width} #{window_height}' 2> /dev/null)"})
@@ -262,6 +334,7 @@ function open_windows() {
         return 1
     fi
     first=${first:-$out[2]}
+    tmux set -w -t $out[2] @saved-as $wins[w]
     leaves=()
     panes=("${(@ps:\t:)cmds[w]}")
     if [[ $layouts[w] == - ]]; then
@@ -287,9 +360,11 @@ function open_windows() {
 
 # --apply <name> [session id | folder]: opens the arrangement's windows, in a new session for a folder without
 # one, else after the session's windows, and goes to the first; prints the session's id. An arrangement with
-# sessions of its own needs no target: every window of it is opened, in a new session in its folder for a
-# session that isn't running, else after that session's own windows, as a template's are. The id printed is
-# its first session's. A session whose folder is gone is skipped, said on stderr, and the exit status is 1.
+# sessions of its own needs no target and brings back what is missing of it: a session that isn't running is
+# made in its folder; a running one gets the windows it lacks (window_names), after its own, and its windows
+# the panes they lack (fill_panes); what is open stays as it is. The id printed is the first session that got
+# anything; when nothing was missing, it says so on stderr and prints none. A session whose folder is gone is
+# skipped, said on stderr, and the exit status is 1.
 if [[ $1 == --apply ]]; then
   name=$2 target=$3
   windows_of $name
@@ -309,10 +384,29 @@ if [[ $1 == --apply ]]; then
         continue
       fi
       resumed=()
-      open_windows $w $e $dir || failed=1
-      changed=${changed:-$sid}
+      if [[ -z $sid ]]; then
+        open_windows $w $e $dir || failed=1
+        changed=${changed:-$sid}
+        continue
+      fi
+      window_names $sid
+      have=($reply) haveids=($ids)
+      # from the last to the first, so the session ends up on the first window it got
+      for (( i = e; i >= w; i-- )); do
+        at=$have[(Ie)$wins[i]]
+        if (( at )); then
+          fill_panes $haveids[at] $i $dir
+        else
+          open_windows $i $i $dir || failed=1
+          changed=${changed:-$sid}
+        fi
+      done
     done
-    [[ -n $changed ]] && print -r -- $changed
+    if [[ -n $changed ]]; then
+      print -r -- $changed
+    elif (( ! failed )); then
+      print -u2 -r -- "$name: every session, window and pane of it is open already"
+    fi
     exit $failed
   fi
   sid= session=
@@ -364,24 +458,20 @@ jq_split='def s: if .t == "p" then "" else . as $n
 # session_lines <name> <session id>: adds the session's windows to $lines, as the arrangement's lines: each
 # window's name, its split in percentages and what its panes run: nvim, claude or codex, else a shell
 function session_lines() {
-  local row wid win n pane id layout line
+  local wid n pane id layout line
   local -i i
   local -a split ids
-  local -A used cmd
-  for row in ${(f)"$(tmux list-windows -t $2 -F '#{window_id}'$'\t''#{window_name}')"}; do
-    wid=${row%%$'\t'*} win=${${row#*$'\t'}//[^[:alnum:]_.-]/_}
-    n=$win
-    for (( i = 2; $+used[$n]; i++ )); do n=$win-$i; done
-    used[$n]=1
+  local -A cmd
+  window_names $2 fresh
+  local -a names=($reply) wids=($ids)
+  for (( i = 1; i <= $#wids; i++ )); do
+    # the window keeps the name it is saved under, for opening the arrangement to know it by (window_names)
+    wid=$wids[i] n=$names[i]
+    tmux set -w -t $wid @saved-as $n
     split=("${(@f)$(tmux display -p -t $wid '#{window_layout}' | jq -r $jq_split 2> /dev/null)}")
     ids=(${=split[2]})
     for pane in ${(f)"$(tmux list-panes -t $wid -F '#{pane_id}'$'\t''#{pane_current_command}')"}; do
-      case ${pane#*$'\t'} in
-        nvim) cmd[${pane%%$'\t'*}]=nvim ;;
-        codex) cmd[${pane%%$'\t'*}]=codex ;;
-        claude|<->.<->.<->) cmd[${pane%%$'\t'*}]=claude ;;
-        *) cmd[${pane%%$'\t'*}]= ;;
-      esac
+      cmd[${pane%%$'\t'*}]=$(pane_class ${pane#*$'\t'})
       # a layout jq couldn't read (an older tmux's): the panes in tmux's order, tiled
       (( $#split == 2 )) || ids+=${pane%%$'\t'*}
     done
@@ -552,7 +642,8 @@ if [[ $1 == --pick ]]; then
     --bind "alt-r:execute('$self' --ask-rename {1})+reload-sync($list)" \
     --bind "alt-d:execute('$self' --ask-delete {1})+reload-sync($list)" "$@")
   [[ -n $choice ]] || exec ${self:h}/$back "$@"
-  # what couldn't be opened is on the screen until a key; the sessions that could are still switched to
+  # what couldn't be opened, or that nothing was missing, is on the screen until a key; a session that got
+  # something is still switched to
   sid=$("$self" --apply ${choice%%$'\t'*} $target)
   (( $? )) || [[ -z $sid ]] && read -k1 '?press a key' < /dev/tty
   [[ -n $sid ]] || exit 1

@@ -70,10 +70,18 @@ starts in the session's folder, and the first new window has the focus.
 **Every session at once.** `a` in the tree (`cmd+j`, `alt-a` while filtering) opens the same list, and there
 `n` saves what the tree shows: every session with its folder, its windows, their splits and what the panes
 run, under one name (`arrangements --save <name> --all`). The list shows such an arrangement as
-`3 sessions: …`, and Enter on it, from the tree or the session picker, opens every window and pane it holds:
-in a new session in its own folder for each session that isn't running, and after the session's own windows
-for one that is, as a template's windows are, so opening it twice opens them twice. It switches to its first
-session. A session whose folder is gone is skipped, and says so. `q` goes back to the tree.
+`3 sessions: …`, and Enter on it, from the tree or the session picker, brings back what is missing of it and
+leaves what is open as it is:
+
+- a session that isn't running is made in its own folder, with all its windows;
+- a running session gets the windows it no longer has, after its own. A window is known by the name it was
+  saved under, also after tmux renamed it for the program in it;
+- a window with fewer panes than it was saved with gets them back. One down to a single pane is split as
+  saved, with that pane where its program was; one with more panes left gets the missing ones split off its
+  last pane.
+
+It switches to the first session that got something. When nothing is missing, as right after saving, it says
+so and changes nothing. A session whose folder is gone is skipped, and says so. `q` goes back to the tree.
 
 `~/.config/dotfiles/tmux-arrangements` (this Mac's own, from `config/machine/tmux-arrangements`) has a line
 for each pane: the arrangement's name, the window's name, the layout on the window's first line (`-` on the
@@ -288,7 +296,9 @@ To look out for
 - An arrangement starts every pane in the session's folder: one that was in a subfolder when saved comes back
   in the folder. A saved window keeps its name, even one tmux had named after its program (`zsh`); a name's
   spaces are saved as `_`. Every session saved at once keeps each session's folder, not its panes' folders,
-  nor which window was current.
+  nor which window was current. Opening it again doesn't restart a program that quit in a pane that is still
+  there, close what was opened since, or put a window of three or more panes that lost some back in its exact
+  split. A window renamed by hand since the save counts as missing.
 - After a change to `tmux.conf`, reload it (`C-a r`): a running server keeps the old config. One started before
   `@listed` (which hides `_scratch`) lists every session in the pickers, `_scratch` too.
 - The tree can't collapse sessions, tag or run a command on the tagged ones as `choose-tree` does, and a
