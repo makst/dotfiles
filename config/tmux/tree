@@ -13,8 +13,11 @@
 # `tree --kill <id>` and `tree --rename <id>` ask in the popup and do it, for d and r.
 source ${0:A:h}/picker.zsh
 
+# a pane's name: its program, a shell as "cli" (@pane-name, config/tmux/tmux.conf); the program itself on a
+# server that hasn't loaded that line
+pane_name='#{?@pane-name,#{E:@pane-name},#{pane_current_command}}'
 # what the line of a session ($…), window (@…) or pane (%…) is, in the questions --kill and --rename ask
-typeset -A what=('$' 'session #S' '@' 'window #S:#I #W' '%' 'pane #S:#I.#P #{pane_current_command}')
+typeset -A what=('$' 'session #S' '@' 'window #S:#I #W' '%' "pane #S:#I.#P $pane_name")
 
 if [[ $1 == --kill ]]; then
   # a y kills it, anything else keeps it: a window or session may hold an agent or a server still running
@@ -54,7 +57,7 @@ if [[ $1 == --list ]]; then
   rows=(${(f)"$(tmux list-panes -a -f '#{?@listed,#{E:@listed},1}' -F "$(print -rl -- '#{session_id}' '#S' '#{session_windows}' \
     '#{?session_attached, (attached),}' '#{E:@agent-session-state}' '#{window_id}' '#I' '#W' \
     '#{window_end_flag}' '#{window_panes}' '#{E:@agent-window-state}' "#{P:#{?#{E:@agent-pane}, $title,}}" \
-    '#{pane_id}' '#P' '#{pane_current_command}' '#{@agent}' "#{?#{E:@agent-pane}, $title,}" \
+    '#{pane_id}' '#P' "$pane_name" '#{@agent}' "#{?#{E:@agent-pane}, $title,}" \
     | paste -sd $'\t' -)")"})
   session= window=
   for i in {1..$#rows}; do

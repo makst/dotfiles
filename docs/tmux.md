@@ -10,6 +10,10 @@ What it is
   one Ghostty opens.
 - **Window** per task: an editor, a dev server, a coding agent. Windows are numbered from 1, matching
   `cmd+1`…`9`, and renumbered when one closes.
+  A window is named after what runs in its active pane: `nvim`, `claude` or `codex`, `cli` for a shell (what
+  the window is for, not which shell), and `slack` or `inbox` while those run, though both are nvim. A window
+  opened from a [saved arrangement](#saved-arrangements) is named the same way. A name given by hand (`cmd+r`)
+  stays, and so does one a script gave: an agent's window, `ask-…`, `pr-…`.
 - **Panes** for things you want side by side. Splits and new windows start in the current pane's directory.
 - Closing the last window of a session switches to another session instead of closing the terminal.
 - **Shells that wait**: `,tt` and `,tm` (nvim, and zsh's normal mode) show a shell in a pane below, one each per
@@ -107,7 +111,7 @@ work     @dotfiles  ~/repos/dotfiles
 work     edit       h(65,35)               nvim
 work     edit       -                      claude
 work     @notes     ~/notes
-work     zsh        -
+work     cli        -
 ```
 
 **Agents resume.** A `claude` pane runs `claude --continue` and a `codex` pane `codex resume --last`: the
@@ -271,6 +275,7 @@ Config
 | File | Contains |
 |---|---|
 | `config/tmux/tmux.conf` (linked to `~/.config/tmux/`) | everything; reload with `C-a r` |
+| `tmux_pane_as <name> <command>` (`zsh/functions/tmux.zsh`) | runs a command with its pane named `<name>`, for a tool inside another program: how `slack` and `inbox` name their window |
 | `config/tmux/scratch` | the `,tt` / `,tm` shells and nvim's Gradle and logcat ones: shows, hides and finds each one by its name and directory; `--show` prints its pane for nvim to type into |
 | `config/tmux/arrangements` | the [saved arrangements](#saved-arrangements): the list (`alt-a` in the session picker, `a` in the tree), opening, saving a session or all of them, renaming, deleting and `--check` |
 | `config/tmux/popup` | opens a tmux picker in a popup as high as its list (`<picker> --list`, counted first), for the `C-a f`, `w`, `a`, `g`, `P` and `Y` keys and alt+w's fallback |
@@ -294,11 +299,13 @@ To look out for
   (except a few like `vim`), so an agent or dev server shows up as a shell.
 - fzf has no timeout for the second `j`: `jj` in a filter always leaves typing.
 - An arrangement starts every pane in the session's folder: one that was in a subfolder when saved comes back
-  in the folder. A saved window keeps its name, even one tmux had named after its program (`zsh`); a name's
-  spaces are saved as `_`. Every session saved at once keeps each session's folder, not its panes' folders,
+  in the folder. A saved window keeps its name, even one tmux had named after its program (`cli`, a shell); a
+  name's spaces are saved as `_`. Every session saved at once keeps each session's folder, not its panes' folders,
   nor which window was current. Opening it again doesn't restart a program that quit in a pane that is still
   there, close what was opened since, or put a window of three or more panes that lost some back in its exact
   split. A window renamed by hand since the save counts as missing.
+- `:Slack` or `:Mail` typed in an nvim that is already open leaves the window named `nvim`: only the shell's
+  `slack` and `inbox` name it.
 - After a change to `tmux.conf`, reload it (`C-a r`): a running server keeps the old config. One started before
   `@listed` (which hides `_scratch`) lists every session in the pickers, `_scratch` too.
 - The tree can't collapse sessions, tag or run a command on the tagged ones as `choose-tree` does, and a

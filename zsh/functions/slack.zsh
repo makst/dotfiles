@@ -8,5 +8,5 @@
 # the unread DMs, a channel or a search, in nvim's Slack (config/nvim/lua/user/slack).
 # Quote a #channel: unquoted, zsh reads the # as the start of a comment.
 function slack() {
-  nvim "+Slack $*"
+  tmux_pane_as slack nvim "+Slack $*"
 }

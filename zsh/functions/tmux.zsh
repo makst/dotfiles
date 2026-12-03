@@ -13,3 +13,18 @@ function setup_tmux() {
   [[ ! -d ~/.tmux/plugins/tpm ]] && git clone https://github.com/tmux-plugins/tpm ~/.tmux/plugins/tpm
   ~/.tmux/plugins/tpm/bin/install_plugins
 }
+
+# tmux_pane_as <name> <command> [args]: runs the command with its tmux pane named <name>, for a tool that runs
+# inside another program: `slack` and `inbox` are nvim, and their window should say which. It sets the pane's
+# @pane-as, which @pane-name in config/tmux/tmux.conf shows in place of the program, and clears it when the
+# command ends. Outside tmux it only runs the command.
+function tmux_pane_as() {
+  local name=$1
+  shift
+  [[ -n $TMUX_PANE ]] && tmux set -p -t $TMUX_PANE @pane-as $name 2> /dev/null
+  {
+    "$@"
+  } always {
+    [[ -n $TMUX_PANE ]] && tmux set -p -u -t $TMUX_PANE @pane-as 2> /dev/null
+  }
+}

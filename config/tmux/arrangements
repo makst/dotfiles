@@ -335,6 +335,9 @@ function open_windows() {
     fi
     first=${first:-$out[2]}
     tmux set -w -t $out[2] @saved-as $wins[w]
+    # -n fixed the name: let tmux name the window after what runs in it again (@pane-name, tmux.conf), as it
+    # does any other; @saved-as is how the arrangement still knows it
+    tmux set -w -t $out[2] automatic-rename on
     leaves=()
     panes=("${(@ps:\t:)cmds[w]}")
     if [[ $layouts[w] == - ]]; then

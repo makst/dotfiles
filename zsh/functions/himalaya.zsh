@@ -23,5 +23,5 @@ function setup_himalaya() {
 # inbox [<account>] [<view> | <mailbox>]: the default account's inbox, or another account's, one of its saved
 # views (~/.config/dotfiles/himalaya-views.lua) or a mailbox, in nvim's mail (config/nvim/lua/user/himalaya)
 function inbox() {
-  nvim "+Mail $*"
+  tmux_pane_as inbox nvim "+Mail $*"
 }
