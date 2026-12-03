@@ -70,9 +70,10 @@ starts in the session's folder, and the first new window has the focus.
 **Every session at once.** `a` in the tree (`cmd+j`, `alt-a` while filtering) opens the same list, and there
 `n` saves what the tree shows: every session with its folder, its windows, their splits and what the panes
 run, under one name (`arrangements --save <name> --all`). The list shows such an arrangement as
-`3 sessions: …`, and Enter on it, from the tree or the session picker, makes each of its sessions that isn't
-running, in its own folder, and switches to the first one made; a session that is running stays as it is,
-with no windows added. One whose folder is gone is skipped, and says so. `q` goes back to the tree.
+`3 sessions: …`, and Enter on it, from the tree or the session picker, opens every window and pane it holds:
+in a new session in its own folder for each session that isn't running, and after the session's own windows
+for one that is, as a template's windows are, so opening it twice opens them twice. It switches to its first
+session. A session whose folder is gone is skipped, and says so. `q` goes back to the tree.
 
 `~/.config/dotfiles/tmux-arrangements` (this Mac's own, from `config/machine/tmux-arrangements`) has a line
 for each pane: the arrangement's name, the window's name, the layout on the window's first line (`-` on the

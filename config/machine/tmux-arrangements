@@ -13,7 +13,8 @@
 # conversation (claude --continue, codex resume --last) when it has one.
 # An arrangement with sessions of its own has, before each session's windows, a line
 #   <name> @<session> <folder>
-# and opening it makes each session that isn't running, in its folder (~ is the home).
+# and opening it opens each session's windows in its folder (~ is the home): in a new session, or after the
+# windows of one that is running.
 dev      edit       h(65,35)               nvim
 dev      edit       -                      claude
 dev      shell      -
