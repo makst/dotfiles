@@ -109,31 +109,25 @@ zle -N scratch-tm-widget
 # ctrl+/ shows the selected one whole beside them, with how long it ran (red when it failed), how long ago,
 # its directory and exit code. Keys as in every picker (config/tmux/picker.zsh): it
 # opens ready to type, jj for j/k. Inside a git repo it opens on the repo's commands (atuin's workspace
-# mode), elsewhere on all of them. ctrl+r again cycles atuin's filter modes, named after the count: this repo
-# (workspace), everywhere (global), this Mac (host), this shell (session), this folder (directory); so from
-# the repo's, one ctrl+r shows everything. The mode is kept in the list's label, which has no border to show
-# it. Enter puts the command on the command line to edit, as atuin's enter_accept = false. atuin still
-# records every command; config/atuin/fzf-history lists them.
+# mode), elsewhere on all of them. ctrl+r again cycles atuin's filter modes, named in the frame's title after
+# "history" by atuin's own names: workspace (this repo), global (everywhere), host (this Mac), session (this
+# shell), directory (this folder, not those below it); so from the repo's, one ctrl+r shows everything. The
+# next ctrl+r reads the mode back from that title. Enter puts the command on the command line to edit, as
+# atuin's enter_accept = false. atuin still records every command; config/atuin/fzf-history lists them.
 typeset -g _fzf_history=${_fzf_dir:h}/atuin/fzf-history
 fzf-history-widget() {
   source $_fzf_picker
-  local cycle="case \$FZF_LIST_LABEL in
-      ' workspace ') m=global ;; ' global ') m=host ;; ' host ') m=session ;; ' session ') m=directory ;;
+  local cycle="case \$FZF_BORDER_LABEL in
+      *' workspace ') m=global ;; *' global ') m=host ;; *' host ') m=session ;; *' session ') m=directory ;;
       *) m=workspace ;;
     esac
-    echo \"change-list-label( \$m )+reload($_fzf_history \$m)\""
+    echo \"change-border-label( history · \$m )+reload($_fzf_history \$m)\""
   # over picker's options: ranked by the match (--sort), the command the only field searched, and no --track: it
   # kept the cursor on what the first j of jj matched
   local choice mode=global
   git rev-parse --is-inside-work-tree &> /dev/null && mode=workspace
-  local where='case $FZF_LIST_LABEL in
-      " workspace ") w="this repo" ;; " global ") w=everywhere ;; " host ") w="this Mac" ;;
-      " session ") w="this shell" ;; *) w="this folder" ;;
-    esac
-    echo "${FZF_INFO%% +*} · $w"'
   choice=$($_fzf_history $mode | picker history --insert --read0 --sort --scheme history --tabstop 1 \
-    --with-nth 4 --nth 1 --no-track --accept-nth 4 --list-label " $mode " --query "$BUFFER" \
-    --info-command $where \
+    --with-nth 4 --nth 1 --no-track --accept-nth 4 --border-label " history · $mode " --query "$BUFFER" \
     --header 'Enter edits · ctrl+r widens · jj for j/k' \
     --bind "ctrl-r:transform:$cycle" \
     --preview $'printf "%s\e[90m · %s · exit %s\e[0m\n\n%s\n" {1} {2} {3} {4}' --preview-window "$picker_preview,wrap")
