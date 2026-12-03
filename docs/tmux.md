@@ -22,8 +22,8 @@ What it is
 - **Saved across reboots**: tmux-resurrect saves sessions, windows, panes, their directories and contents;
   tmux-continuum does it every 15 minutes and restores automatically when the tmux server starts.
 - **Saved arrangements**: windows, their splits and what each pane runs (nvim, an agent, a shell), saved
-  under a name and opened in any project's folder from the session picker. See
-  [Saved arrangements](#saved-arrangements).
+  under a name and opened in any project's folder from the session picker; or every session in the tree at
+  once, each with its folder, saved from the tree. See [Saved arrangements](#saved-arrangements).
 - **Commands in the scrollback**: zsh marks each prompt and where each command's output starts (OSC 133, see
   [zsh](zsh.md#prompt-marks)), so copy mode jumps from command to command with `[[` / `]]`, `C-a y` copies
   what the last command printed and `C-a v` opens the pane's whole history in nvim at that output. A command
@@ -67,6 +67,13 @@ starts in the session's folder, and the first new window has the focus.
 | `d` | delete it, after a `y` (`arrangements --delete <name>`) |
 | `q` | back to the session picker |
 
+**Every session at once.** `a` in the tree (`cmd+j`, `alt-a` while filtering) opens the same list, and there
+`n` saves what the tree shows: every session with its folder, its windows, their splits and what the panes
+run, under one name (`arrangements --save <name> --all`). The list shows such an arrangement as
+`3 sessions: …`, and Enter on it, from the tree or the session picker, makes each of its sessions that isn't
+running, in its own folder, and switches to the first one made; a session that is running stays as it is,
+with no windows added. One whose folder is gone is skipped, and says so. `q` goes back to the tree.
+
 `~/.config/dotfiles/tmux-arrangements` (this Mac's own, from `config/machine/tmux-arrangements`) has a line
 for each pane: the arrangement's name, the window's name, the layout on the window's first line (`-` on the
 others) and the command the pane types into its shell, none for a plain shell:
@@ -82,6 +89,17 @@ A layout is `-` for one pane, one of tmux's own (`even-horizontal`, `even-vertic
 and after a size a split of that part: `h(70,30v(50,50))` is a wide pane on the left and two stacked on the
 right. A window's lines follow its panes from left to right and top to bottom. Sizes are in percent, so an
 arrangement fits a window of any size.
+
+An arrangement with sessions of its own has a line before each session's windows, the session's name behind
+an `@` and its folder (`~` is the home):
+
+```
+work     @dotfiles  ~/repos/dotfiles
+work     edit       h(65,35)               nvim
+work     edit       -                      claude
+work     @notes     ~/notes
+work     zsh        -
+```
 
 **Agents resume.** A `claude` pane runs `claude --continue` and a `codex` pane `codex resume --last`: the
 folder's last conversation. When that tool already runs in a pane in the folder, or has no conversation there,
@@ -102,13 +120,14 @@ session's window count and whether it's attached, each window's number and name 
 the panes of windows that have more than one. Each line carries the mark of its most urgent agent and what its
 agents work on. It's fzf in a popup, so it has the [picker keys](#picker-keys); it opens on the current
 window, list and preview update while it's open, and the preview's label says which window it shows.
-`Enter` switches to the session, window or pane. Two keys act on the line, in normal mode as in nvim's
-pickers (`alt-` the same letter while filtering):
+`Enter` switches to the session, window or pane. Two keys act on the line and one opens a list, in normal
+mode as in nvim's pickers (`alt-` the same letter while filtering):
 
 | Key | Action |
 |---|---|
 | `d` / `alt-d` | kill the session, window or pane: asks first, `y` kills, anything else keeps it |
 | `r` / `alt-r` | rename the session or window (a pane's line renames its window): the prompt has the current name and the shell's keys: Backspace and `C-w` delete into it, `C-u` clears it, `jj` is normal mode |
+| `a` / `alt-a` | the [saved arrangements](#saved-arrangements): `n` there saves every session in the tree under a name, Enter opens one |
 
 ### Picking from the screen
 
@@ -189,8 +208,8 @@ sends for you, see [ghostty](ghostty.md).
 | `C-a (` / `C-a )` | – | previous / next session, past `_scratch` (no Cmd key, see [Decisions](#decisions)) |
 | `C-a S` | `cmd+shift+0` | back to the last session (tmux's own key for it, `C-a L`, resizes panes here) |
 | `C-a z` | `cmd+shift+enter` | zoom pane |
-| `C-a f` | `cmd+k` | [session picker](#session-picker), ready to type ([picker keys](#picker-keys)); `alt-a` there lists the [saved arrangements](#saved-arrangements) |
-| `C-a w` | `cmd+j` | [tree](#tree) of sessions and windows, with previews: the quickest way to switch to any of them; `d` kills, `r` renames |
+| `C-a f` | `cmd+k` | [session picker](#session-picker), ready to type ([picker keys](#picker-keys)); `alt-a` there lists the [saved arrangements](#saved-arrangements) to open in a session or folder |
+| `C-a w` | `cmd+j` | [tree](#tree) of sessions and windows, with previews: the quickest way to switch to any of them; `d` kills, `r` renames, `a` lists the [saved arrangements](#saved-arrangements) to save every session |
 | `C-a a` | `cmd+shift+j` | the coding agents only (Claude Code, Codex), in a popup: most urgent first, each with its state and what it's working on, and a live preview of its screen. Opens in normal mode: `j`/`k` move, `/` filters ([picker keys](#picker-keys)) |
 | `C-a g` | `cmd+g` | your pull requests and GitHub notifications in a popup, most urgent first, with checks or the thread in the preview ([github](github.md#keys)) |
 | `C-a A` | `cmd+shift+space` | the next agent that needs you, in any session: waiting ones first, then done ones; again for the one after; `cmd+0` back, or `cmd+shift+0` from another session |
@@ -244,7 +263,7 @@ Config
 |---|---|
 | `config/tmux/tmux.conf` (linked to `~/.config/tmux/`) | everything; reload with `C-a r` |
 | `config/tmux/scratch` | the `,tt` / `,tm` shells and nvim's Gradle and logcat ones: shows, hides and finds each one by its name and directory; `--show` prints its pane for nvim to type into |
-| `config/tmux/arrangements` | the [saved arrangements](#saved-arrangements): the list (`alt-a` in the session picker), opening, saving, renaming, deleting and `--check` |
+| `config/tmux/arrangements` | the [saved arrangements](#saved-arrangements): the list (`alt-a` in the session picker, `a` in the tree), opening, saving a session or all of them, renaming, deleting and `--check` |
 | `config/tmux/popup` | opens a tmux picker in a popup as high as its list (`<picker> --list`, counted first), for the `C-a f`, `w`, `a`, `g`, `P` and `Y` keys and alt+w's fallback |
 | `config/tmux/onscreen` | `C-a Y`'s picker: the URLs, paths and git hashes on the pane's screen; `--match <dir>` is the matching alone, on text from stdin |
 | `config/tmux/scrollback` | what a pane's commands printed, found through zsh's prompt marks: `copy` for `C-a y`, `open` for `C-a v`; `last` and `text` read a capture on stdin, to try them alone |
@@ -267,7 +286,8 @@ To look out for
 - fzf has no timeout for the second `j`: `jj` in a filter always leaves typing.
 - An arrangement starts every pane in the session's folder: one that was in a subfolder when saved comes back
   in the folder. A saved window keeps its name, even one tmux had named after its program (`zsh`); a name's
-  spaces are saved as `_`.
+  spaces are saved as `_`. Every session saved at once keeps each session's folder, not its panes' folders,
+  nor which window was current.
 - After a change to `tmux.conf`, reload it (`C-a r`): a running server keeps the old config. One started before
   `@listed` (which hides `_scratch`) lists every session in the pickers, `_scratch` too.
 - The tree can't collapse sessions, tag or run a command on the tagged ones as `choose-tree` does, and a

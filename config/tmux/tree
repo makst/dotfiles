@@ -7,9 +7,10 @@
 # List and preview refresh every second; Enter switches there. It opens on the current window.
 # Keys as in every picker (config/tmux/picker.zsh): normal mode, j/k move, / filters; d (alt-d) kills the
 # session, window or pane after a y, r (alt-r) renames the session or window, as nvim's pickers delete and
-# reword. Bound to prefix w (cmd+j, config/tmux/tmux.conf); arguments go to fzf, e.g. --height=100% to fill
-# the tmux popup. `tree --list` prints the lines alone, for fzf's reload; `tree --kill <id>` and
-# `tree --rename <id>` ask in the popup and do it, for d and r.
+# reword; a (alt-a) lists the saved arrangements (config/tmux/arrangements --pick --tree), where n saves every
+# session listed here and Enter opens one. Bound to prefix w (cmd+j, config/tmux/tmux.conf); arguments go to
+# fzf, e.g. --height=100% to fill the tmux popup. `tree --list` prints the lines alone, for fzf's reload;
+# `tree --kill <id>` and `tree --rename <id>` ask in the popup and do it, for d and r.
 source ${0:A:h}/picker.zsh
 
 # what the line of a session ($…), window (@…) or pane (%…) is, in the questions --kill and --rename ask
@@ -81,11 +82,12 @@ list=$("$self" --list)
 # start on the current window: its line number among the keys
 # (not $TMUX_PANE's: a popup inherits one from the environment tmux started in)
 current=${${(f)list}[(i)$(env -u TMUX_PANE tmux display -p '#{window_id}')[[:blank:]]*]}
-choice=$(print -r -- $list | picker tree --live "$self --list" --keys d:alt-d,r:alt-r --reverse \
+choice=$(print -r -- $list | picker tree --live "$self --list" --keys d:alt-d,r:alt-r,a:alt-a --reverse \
   --bind "load:pos($current)+unbind(load)" \
   --bind "alt-d:execute('$self' --kill {1})+reload-sync('$self' --list)" \
   --bind "alt-r:execute('$self' --rename {1})+reload-sync('$self' --list)" \
-  --header 'Enter switches · d kills · r renames · cmd+shift+j agents' \
+  --bind "alt-a:become('${self:h}/arrangements' --pick --tree {1} ${(q)@})" \
+  --header 'Enter switches · d kills · r renames · a arrangements · cmd+shift+j agents' \
   --preview "$picker_screen" --preview-window "$picker_preview,follow" --bind $picker_label "$@")
 [[ -n $choice ]] && tmux switch-client -t "${choice%%$'\t'*}"
 exit 0

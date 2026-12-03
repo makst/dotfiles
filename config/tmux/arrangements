@@ -1,7 +1,7 @@
 #!/usr/bin/env zsh
-# Usage: arrangements --pick <session id | folder> [fzf options]
-#        arrangements --apply <name> <session id | folder>
-#        arrangements --save <name> [session]   |   --rename <name> <new name>   |   --delete <name>
+# Usage: arrangements --pick [--tree] <session id | folder> [fzf options]
+#        arrangements --apply <name> [session id | folder]
+#        arrangements --save <name> [session | --all]   |   --rename <name> <new name>   |   --delete <name>
 #        arrangements --list   |   --show <name>   |   --check <file>
 # Saved tmux arrangements: named templates of windows, each split into panes and each pane running a command,
 # that open in any project's folder, as AeroSpace's arrangements place apps (config/aerospace/windows). They
@@ -12,6 +12,10 @@
 # folder that has none (named by session_for, config/tmux/picker.zsh), else after the session's own windows;
 # it prints the session's id. A claude or codex pane resumes the folder's last conversation (claude --continue,
 # codex resume --last) unless an agent of that tool already runs there or there is none to resume.
+# An arrangement can also hold whole sessions, each with its folder: `--save <name> --all` saves every session
+# the tree (cmd+j, config/tmux/tree) lists, and `--apply` then makes each of them that isn't running, in its
+# own folder, and leaves the running ones as they are. `--pick --tree` is a in the tree: the same list, where
+# n saves every session and q goes back to the tree.
 # `--save` reads a session's windows (the current one's by default), each window's split in percentages and
 # the programs its panes run that are worth starting again: nvim, claude, codex; other panes come back as
 # shells, so a saved arrangement never re-runs a command by itself. Each change keeps the file as it was in
@@ -24,7 +28,8 @@ arrangement_file=${TMUX_ARRANGEMENTS:-~/.config/dotfiles/tmux-arrangements}
 presets=(even-horizontal even-vertical main-horizontal main-vertical tiled)
 
 # arrangements <file>: the file's lines, without comments and blank lines, as
-# "line number<tab>name<tab>window<tab>layout<tab>command", the command empty for a shell
+# "line number<tab>name<tab>window<tab>layout<tab>command", the command empty for a shell; a session's line
+# as "line number<tab>name<tab>@session<tab>folder<tab>"
 function arrangements() {
   local -i n=0
   local line name window layout command
@@ -33,6 +38,8 @@ function arrangements() {
     (( n++ ))
     [[ $line == [[:space:]]#\#* || $line != *[^[:space:]]* ]] && continue
     read -r name window layout command <<< $line
+    # a session's line, <name> @<session> <folder>: the folder is the rest of the line, spaces and all
+    [[ $window == @* ]] && layout="$layout${command:+ $command}" command=
     print -r -- "$n"$'\t'"$name"$'\t'"$window"$'\t'"$layout"$'\t'"$command"
   done < $1
 }
@@ -113,15 +120,20 @@ function build() {
 
 # windows_of <name>: the arrangement's windows into $wins, $layouts and $cmds (a window's commands each
 # behind a :, joined by a tab, so a shell's empty one isn't lost); a window's lines are the ones in a row with
-# its name
+# its name. $sess and $dirs have each window's session and its folder, behind a : and empty in an arrangement
+# without sessions of its own.
 function windows_of() {
-  local line last=
+  local line last= session= dir=
   local -a f
-  wins=() layouts=() cmds=()
+  wins=() layouts=() cmds=() sess=() dirs=()
   for line in ${(f)"$(arrangement $1)"}; do
     f=("${(@ps:\t:)line}")
+    if [[ $f[3] == @* ]]; then
+      session=${f[3]#@} dir=${f[4]/#\~/$HOME} last=
+      continue
+    fi
     if [[ $f[3] != $last ]]; then
-      wins+=$f[3] layouts+=$f[4] cmds+=":$f[5]" last=$f[3]
+      wins+=$f[3] layouts+=$f[4] cmds+=":$f[5]" last=$f[3] sess+=":$session" dirs+=":$dir"
     else
       cmds[-1]+=$'\t'":$f[5]"
     fi
@@ -173,8 +185,8 @@ function start_command() {
 # --check <file>: what's wrong with an arrangements file, a line each; nothing when it's right. check_dotfiles
 # runs it on config/machine/tmux-arrangements and on this Mac's copy.
 if [[ $1 == --check ]]; then
-  typeset -A seen
-  wkey= wat= wlayout=
+  typeset -A seen whole
+  wkey= wat= wlayout= aname= session=
   integer wlines=0
   # check_window: the window just read has as many lines as its layout has panes
   function check_window() {
@@ -189,17 +201,29 @@ if [[ $1 == --check ]]; then
       return 0
     fi
     (( wlines == want )) ||
-      print -r -- "$wat: window ${wkey#* } has $wlines line(s), and its layout $want pane(s)"
+      print -r -- "$wat: window ${wkey##* } has $wlines line(s), and its layout $want pane(s)"
   }
   for line in ${(f)"$(arrangements $2)"}; do
     f=("${(@ps:\t:)line}")
     at="$2:$f[1]"
     if [[ -z $f[4] ]]; then
-      print -r -- "$at: needs <name> <window> <layout> [command]"
+      print -r -- "$at: needs <name> <window> <layout> [command], or <name> @<session> <folder>"
       continue
     fi
     [[ $f[2] == *[^[:alnum:]_-]* ]] && print -r -- "$at: an arrangement's name is letters, digits, - and _, not '$f[2]'"
-    key="$f[2] $f[3]"
+    [[ $f[2] == $aname ]] || aname=$f[2] session=
+    if [[ $f[3] == @* ]]; then
+      check_window
+      wkey=
+      key="$f[2] $f[3]"
+      [[ -n $seen[$key] ]] && print -r -- "$at: session ${f[3]#@} is in $f[2] twice"
+      [[ -n $seen[$f[2]] && -z $whole[$f[2]] ]] &&
+        print -r -- "$at: $f[2] has windows before its first session; with sessions, every window is in one"
+      seen[$key]=1 seen[$f[2]]=1 whole[$f[2]]=1 session=$f[3]
+      continue
+    fi
+    seen[$f[2]]=1
+    key="$f[2] $session $f[3]"
     if [[ $key == $wkey ]]; then
       (( wlines++ ))
       [[ $f[4] == - ]] || print -r -- "$at: a window's layout goes on its first line; the others have -"
@@ -213,42 +237,29 @@ if [[ $1 == --check ]]; then
   exit 0
 fi
 
-# --apply <name> <session id | folder>: opens the arrangement's windows, in a new session for a folder without
-# one, else after the session's windows, and goes to the first; prints the session's id
-if [[ $1 == --apply ]]; then
-  name=$2 target=$3
-  windows_of $name
-  if (( ! $#wins )); then
-    print -u2 -r -- "no tmux arrangement '$name' in $arrangement_file"
-    exit 1
-  fi
-  sid= session=
-  if [[ $target == \$* ]]; then
-    sid=$target
-    dir=$(tmux display -p -t $target '#{session_path}' 2> /dev/null) || { print -u2 -r -- "no session $target"; exit 1 }
-  else
-    dir=${target:A}
-    [[ -d $dir ]] || { print -u2 -r -- "no folder $target"; exit 1 }
-    session=$(session_for $dir)
-    sid=$(tmux display -p -t "=$session:" '#{session_id}' 2> /dev/null)
-  fi
+# open_windows <from> <to> <folder>: opens the windows $wins[from] to $wins[to], their panes starting in the
+# folder, after the windows of the session $sid or, when that's empty, in a new session $session, whose id goes
+# into $sid; goes to the first of them
+function open_windows() {
+  local -i from=$1 to=$2 w i next=1
+  local dir=$3 list cmd pane start first=
+  local -a starts size out panes leaves
   # what each pane types, decided before any pane starts: a new pane is a shell, not yet the agent it starts
-  starts=()
-  for list in $cmds; do
+  resumed=()
+  for list in $cmds[from,to]; do
     for cmd in "${(@ps:\t:)list}"; do starts+=":$(start_command ${cmd#:} $dir)"; done
   done
   # a new session as big as the window it's made from, so the splits' percentages come out as saved
   size=(${="$(tmux display -p '#{window_width} #{window_height}' 2> /dev/null)"})
   (( $#size == 2 )) || size=(${COLUMNS:-200} ${LINES:-50})
-  first= next=1
-  for (( w = 1; w <= $#wins; w++ )); do
+  for (( w = from; w <= to; w++ )); do
     if [[ -z $sid ]]; then
       out=(${="$(tmux new-session -d -s $session -c $dir -x $size[1] -y $size[2] -n $wins[w] \
-        -P -F '#{session_id} #{window_id} #{pane_id}')"}) || exit 1
+        -P -F '#{session_id} #{window_id} #{pane_id}')"}) || return 1
       sid=$out[1]
     else
       out=(${="$(tmux new-window -d -t "$sid:" -n $wins[w] -c $dir -P -F '#{session_id} #{window_id} #{pane_id}')"}) ||
-        exit 1
+        return 1
     fi
     first=${first:-$out[2]}
     leaves=()
@@ -272,6 +283,50 @@ if [[ $1 == --apply ]]; then
     tmux select-pane -t $leaves[1]
   done
   tmux select-window -t $first
+}
+
+# --apply <name> [session id | folder]: opens the arrangement's windows, in a new session for a folder without
+# one, else after the session's windows, and goes to the first; prints the session's id. An arrangement with
+# sessions of its own needs no target: each of its sessions that isn't running is made in its folder, a
+# running one is left as it is, and the id printed is the first one made, or the first one when all run. A
+# session whose folder is gone is skipped, said on stderr, and the exit status is 1.
+if [[ $1 == --apply ]]; then
+  name=$2 target=$3
+  windows_of $name
+  if (( ! $#wins )); then
+    print -u2 -r -- "no tmux arrangement '$name' in $arrangement_file"
+    exit 1
+  fi
+  if [[ -n ${sess[1]#:} ]]; then
+    made= running= failed=0
+    for (( w = 1; w <= $#wins; w = e + 1 )); do
+      for (( e = w; e < $#wins; e++ )); do [[ $sess[e+1] == $sess[w] ]] || break; done
+      session=${sess[w]#:} dir=${dirs[w]#:}
+      sid=$(tmux display -p -t "=$session:" '#{session_id}' 2> /dev/null)
+      if [[ -n $sid ]]; then
+        running=${running:-$sid}
+      elif [[ ! -d $dir ]]; then
+        print -u2 -r -- "session $session: no folder $dir"
+        failed=1
+      else
+        open_windows $w $e $dir || failed=1
+        made=${made:-$sid}
+      fi
+    done
+    print -r -- ${made:-$running}
+    exit $failed
+  fi
+  sid= session=
+  if [[ $target == \$* ]]; then
+    sid=$target
+    dir=$(tmux display -p -t $target '#{session_path}' 2> /dev/null) || { print -u2 -r -- "no session $target"; exit 1 }
+  else
+    dir=${target:A}
+    [[ -n $target && -d $dir ]] || { print -u2 -r -- "no folder $target"; exit 1 }
+    session=$(session_for $dir)
+    sid=$(tmux display -p -t "=$session:" '#{session_id}' 2> /dev/null)
+  fi
+  open_windows 1 $#wins $dir || exit 1
   print -r -- $sid
   exit 0
 fi
@@ -298,23 +353,23 @@ function valid_name() {
   return 1
 }
 
-# --save <name> [session]: saves the session's windows (the current session's by default) as the arrangement,
-# replacing one of that name: each window's name, its split in percentages (tmux's layout, read with jq) and
-# what its panes run: nvim, claude or codex, else a shell
-if [[ $1 == --save ]]; then
-  valid_name $2 || exit 1
-  sid=${3:-$(tmux display -p '#{session_id}')}
-  lines=()
-  typeset -A used cmd
-  # the layout as a split of percentages, then the panes' ids in the order it reads; the last part takes what
-  # the others leave, so a split adds up to 100 (the lines between panes take a cell each)
-  jq_split='def s: if .t == "p" then "" else . as $n
-      | [.c[] | {p: (if $n.t == "h" then .w * 100 / $n.w else .h * 100 / $n.h end | round), s: s}] as $k
-      | ($k[:-1] | map(.p) | add) as $sum
-      | .t + "(" + ([$k[:-1][] | "\(.p)\(.s)"] + ["\(100 - $sum)\($k[-1].s)"] | join(",")) + ")" end;
-    def ids: if .t == "p" then [.I] else [.c[] | ids] | add end;
-    .L | (s | if . == "" then "-" else . end), (ids | join(" "))'
-  for row in ${(f)"$(tmux list-windows -t $sid -F '#{window_id}'$'\t''#{window_name}')"}; do
+# a window's layout (tmux's, JSON) as a split of percentages, then the panes' ids in the order it reads; the
+# last part takes what the others leave, so a split adds up to 100 (the lines between panes take a cell each)
+jq_split='def s: if .t == "p" then "" else . as $n
+    | [.c[] | {p: (if $n.t == "h" then .w * 100 / $n.w else .h * 100 / $n.h end | round), s: s}] as $k
+    | ($k[:-1] | map(.p) | add) as $sum
+    | .t + "(" + ([$k[:-1][] | "\(.p)\(.s)"] + ["\(100 - $sum)\($k[-1].s)"] | join(",")) + ")" end;
+  def ids: if .t == "p" then [.I] else [.c[] | ids] | add end;
+  .L | (s | if . == "" then "-" else . end), (ids | join(" "))'
+
+# session_lines <name> <session id>: adds the session's windows to $lines, as the arrangement's lines: each
+# window's name, its split in percentages and what its panes run: nvim, claude or codex, else a shell
+function session_lines() {
+  local row wid win n pane id layout line
+  local -i i
+  local -a split ids
+  local -A used cmd
+  for row in ${(f)"$(tmux list-windows -t $2 -F '#{window_id}'$'\t''#{window_name}')"}; do
     wid=${row%%$'\t'*} win=${${row#*$'\t'}//[^[:alnum:]_.-]/_}
     n=$win
     for (( i = 2; $+used[$n]; i++ )); do n=$win-$i; done
@@ -334,11 +389,30 @@ if [[ $1 == --save ]]; then
     layout=${split[1]:-tiled}
     (( $#ids > 1 )) || layout=-
     for id in $ids; do
-      line=$(printf "%-8s %-10s %-22s %s" $2 $n $layout $cmd[$id])
+      line=$(printf "%-8s %-10s %-22s %s" $1 $n $layout $cmd[$id])
       lines+=("${line%%[[:space:]]##}")
       layout=-
     done
   done
+}
+
+# --save <name> [session | --all]: saves the session's windows (the current session's by default) as the
+# arrangement, replacing one of that name. --all saves every session the pickers list (@listed in
+# config/tmux/tmux.conf), each as a line with its name and folder (the home as ~) and then its windows.
+if [[ $1 == --save ]]; then
+  valid_name $2 || exit 1
+  lines=()
+  if [[ $3 == --all ]]; then
+    for row in ${(f)"$(tmux list-sessions -f '#{?@listed,#{E:@listed},1}' \
+      -F '#{session_id}'$'\t''#{session_path}'$'\t''#S')"}; do
+      f=("${(@ps:\t:)row}")
+      lines+=("$(printf '%-8s %-10s %s' $2 "@${f[3]//[[:space:]]/_}" "${f[2]/#$HOME/~}")")
+      session_lines $2 $f[1]
+    done
+  else
+    session_lines $2 ${3:-$(tmux display -p '#{session_id}')}
+  fi
+  (( $#lines )) || { print -u2 -r -- 'no session to save'; exit 1 }
   rewrite $2 $lines
   exit 0
 fi
@@ -375,32 +449,44 @@ function describe() {
 }
 
 # --list: the arrangements, a line each, "name<tab>what fzf shows": its name and, dimmed, its windows with
-# what their panes run
+# what their panes run, or its sessions when it has its own
 if [[ $1 == --list ]]; then
   names=(${(u)${(f)"$(arrangements $arrangement_file | cut -f2)"}})
   for name in $names; do
     windows_of $name
     text=()
-    for (( w = 1; w <= $#wins; w++ )); do
-      panes=()
-      for cmd in "${(@ps:\t:)cmds[w]}"; do panes+=${${cmd#:}:-shell}; done
-      text+="$wins[w]: ${(j:, :)panes}"
-    done
+    if [[ -n ${sess[1]#:} ]]; then
+      own=(${(u)sess#:})
+      text=("$#own sessions: ${(j:, :)own}")
+    else
+      for (( w = 1; w <= $#wins; w++ )); do
+        panes=()
+        for cmd in "${(@ps:\t:)cmds[w]}"; do panes+=${${cmd#:}:-shell}; done
+        text+="$wins[w]: ${(j:, :)panes}"
+      done
+    fi
     print -r -- "$name"$'\t'"${(r:12:)name} "$'\e[2m'"${(j: · :)text}"$'\e[0m'
   done
   exit 0
 fi
 
-# --show <name>: the arrangement, window by window, for the preview of the list
+# --show <name>: the arrangement, window by window (under each session and its folder, when it has its
+# own), for the preview of the list
 if [[ $1 == --show ]]; then
   windows_of $2
+  n=0
   for (( w = 1; w <= $#wins; w++ )); do
+    (( n++ ))
+    if [[ -n ${sess[w]#:} && $sess[w] != $sess[w-1] ]]; then
+      print -r -- $'\e[1;34m'"${sess[w]#:}"$'\e[0m'"  ${${dirs[w]#:}/#$HOME/~}"
+      n=1
+    fi
     case $layouts[w] in
       -) how='one pane' ;;
       h\(*|v\(*) how="split $layouts[w]" ;;
       *) how=$layouts[w] ;;
     esac
-    print -r -- $'\e[1m'"$w  $wins[w]"$'\e[0m'"  $how"
+    print -r -- $'\e[1m'"$n  $wins[w]"$'\e[0m'"  $how"
     i=0
     for cmd in "${(@ps:\t:)cmds[w]}"; do (( i++ )); print -r -- "   $i  $(describe ${cmd#:})"; done
     print
@@ -408,10 +494,12 @@ if [[ $1 == --show ]]; then
   exit 0
 fi
 
-# --ask-save <session>, --ask-rename <name>, --ask-delete <name>: n, r and d in the list, asking in its popup
+# --ask-save <session | --all>, --ask-rename <name>, --ask-delete <name>: n, r and d in the list, asking in
+# its popup
 if [[ $1 == --ask-save ]]; then
   name=
-  vared -p "save session $(tmux display -p -t $2 '#S') as: " name
+  [[ $2 == --all ]] && what='every session' || what="session $(tmux display -p -t $2 '#S')"
+  vared -p "save $what as: " name
   [[ -n $name ]] || exit 0
   if [[ -n "$(arrangement $name)" ]]; then
     print -rn -- "replace $name? [y/N] "
@@ -433,20 +521,30 @@ if [[ $1 == --ask-delete ]]; then
   exit 0
 fi
 
-# --pick <session id | folder> [fzf options]: the list, from a in the session picker (config/tmux/sessionizer),
-# which passes the line it was on. Enter opens the chosen arrangement there and prints "<session id><tab>" for
-# the session picker to switch to; q goes back to the session picker, with the same fzf options.
+# --pick [--tree] <session id | folder> [fzf options]: the list, from a in the session picker
+# (config/tmux/sessionizer), which passes the line it was on. Enter opens the chosen arrangement there (one
+# with sessions of its own: those) and prints "<session id><tab>" for the session picker to switch to; n saves
+# the session; q goes back to the session picker, with the same fzf options. With --tree it is a in the tree
+# (config/tmux/tree), which passes its line's session, window or pane: n saves every session, q goes back to
+# the tree.
 if [[ $1 == --pick ]]; then
+  back=sessionizer
+  [[ $2 == --tree ]] && back=tree && shift
   target=$2
   shift 2
-  if [[ $target == \$* ]]; then
+  if [[ $back == tree ]]; then
+    target=$(tmux display -p -t $target '#{session_id}')
+    save=--all where=$(tmux display -p -t $target '#S') keys=' · n save every session'
+  elif [[ $target == \$* ]]; then
     save=$target where=$(tmux display -p -t $target '#S')
   else
     save=$(tmux display -p '#{session_id}' 2> /dev/null)
     where=$(session_for $target)
     tmux has-session -t "=$where" 2> /dev/null || where="a new session $where"
   fi
-  [[ -n $save ]] && keys=" · n save $(tmux display -p -t $save '#S')" || keys=
+  if [[ $back != tree ]]; then
+    [[ -n $save ]] && keys=" · n save $(tmux display -p -t $save '#S')" || keys=
+  fi
   list="'$self' --list"
   choice=$(eval $list | picker arrangement --keys n:alt-n,r:alt-r,d:alt-d \
     --header "Enter opens it in $where$keys · r rename · d delete · q back" \
@@ -454,11 +552,13 @@ if [[ $1 == --pick ]]; then
     --bind "alt-n:execute('$self' --ask-save '$save')+reload-sync($list)" \
     --bind "alt-r:execute('$self' --ask-rename {1})+reload-sync($list)" \
     --bind "alt-d:execute('$self' --ask-delete {1})+reload-sync($list)" "$@")
-  [[ -n $choice ]] || exec ${self:h}/sessionizer "$@"
-  sid=$("$self" --apply ${choice%%$'\t'*} $target) || { read -k1 '?press a key' < /dev/tty; exit 1 }
+  [[ -n $choice ]] || exec ${self:h}/$back "$@"
+  # what couldn't be opened is on the screen until a key; the sessions that could are still switched to
+  sid=$("$self" --apply ${choice%%$'\t'*} $target) || read -k1 '?press a key' < /dev/tty
+  [[ -n $sid ]] || exit 1
   print -r -- "$sid"$'\t'
   exit 0
 fi
 
-print -u2 -r -- "usage: arrangements --pick <session id | folder> | --apply <name> <session id | folder> | --save <name> [session] | --rename <name> <new> | --delete <name> | --list | --show <name> | --check <file>"
+print -u2 -r -- "usage: arrangements --pick [--tree] <session id | folder> | --apply <name> [session id | folder] | --save <name> [session | --all] | --rename <name> <new> | --delete <name> | --list | --show <name> | --check <file>"
 exit 1
