@@ -371,14 +371,17 @@ check_agent_states() {
 
 # tmux's pickers open through config/tmux/popup, as high as their list (docs/tmux.md, "Pickers"): no
 # display-popup of a fixed size in tmux.conf, and each picker popup opens prints its lines with --list, which
-# popup counts. This one warns: a fixed popup still works, only bigger than it needs to be.
+# popup counts, unless the binding gives popup --rows (a picker whose list grows once open, as infra's levels
+# do), with the reason in the comment above it. This one warns: a fixed popup still works, only bigger than it
+# needs to be.
 check_picker_popups() {
   local line script
   local -i n=0
   grep -n 'display-popup' config/tmux/tmux.conf | sed 's/^/config\/tmux\/tmux.conf:/;s/$/ (open pickers with config\/tmux\/popup)/'
-  for line in ${(f)"$(grep -o "tmux/popup -c \"#{client_name}\" [^ ']*" config/tmux/tmux.conf)"}; do
+  for line in ${(f)"$(grep -o "tmux/popup -c \"#{client_name}\" [^']*" config/tmux/tmux.conf)"}; do
     n+=1
-    script=config/${${line##* }#\~/.config/}
+    [[ $line == *' --rows '* ]] && continue
+    script=config/${${${line%% #}##* }#\~/.config/}
     grep -q -- '--list' $script 2> /dev/null || print -r -- "$script: no --list for config/tmux/popup to count"
   done
   note=$(count $n picker)

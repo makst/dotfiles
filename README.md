@@ -29,7 +29,7 @@ a harness layer they all share: instructions, hooks, skills, a sandbox and check
 | Mail login | ortie signs in with OAuth where an organisation has turned app passwords off, and hands himalaya the token | [ortie](docs/ortie.md) |
 | Slack | slackcli, logged in with the browser's session: what's unread, channels, threads and searches read and answered in nvim (`slack`, `;#`) with mail's keys | [slack](docs/slack.md) |
 | Kubernetes deploys | argocd CLI: what's deployed, healthy, in sync | [argocd](docs/argocd.md) |
-| Infrastructure catalog | every deployed service with its team, health, version and resources, from Argo CD and CODEOWNERS | [infra](docs/infra.md) |
+| Infrastructure | `cmd+i`: teams, their services with health, a service's pods; logs, a shell, Argo CD, metrics, from Argo CD and CODEOWNERS | [infra](docs/infra.md) |
 | GitHub | a watcher: notifications and a tmux mark for your pull requests' checks and reviews, mentions, comments | [github](docs/github.md) |
 | Debugging | VS Code next to nvim (`,vo`), for backends and the web | [debugging](docs/debugging.md) |
 | Colours | base16 scheme for nvim, Ghostty and everything else | [theme](docs/theme.md) |

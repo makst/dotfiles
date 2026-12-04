@@ -1,0 +1,263 @@
+#!/usr/bin/env zsh
+# Usage: infra [fzf options]
+# What runs on the infrastructure, in a picker (docs/infra.md): the teams, then a team's services in each
+# environment, then a service's pods and resources, from the catalog (config/infra/catalog) and, for the pods,
+# kubectl at the time. l or Enter goes into a line, h back out; on a pod Enter follows its logs, on another
+# resource it opens its manifest in nvim. On a service or anything in it: t follows the logs of its pods (or
+# the pod's), s opens a shell in one, o opens it in Argo CD, m its metrics, c the repo's tmux session, f starts
+# an agent that looks into it; R runs the catalog again. Each opens in a new tmux window of this session; o and
+# m in the browser, through the url templates in ~/.config/dotfiles/infra.json. Keys as in every picker
+# (config/tmux/picker.zsh): it opens in normal mode, j/k move, / filters. Bound to prefix i (cmd+i,
+# config/tmux/tmux.conf); arguments go to fzf. `infra --list [key]` prints the lines of a level, for fzf's
+# reload; --preview, --enter, --back, --landing, --refresh, --logs, --shell, --url, --code and --agent take a
+# line's key and are the keys' actions.
+#
+# A line's key is the path to it, "|"-separated, nothing a shell would read (fzf puts it into the keys'
+# commands): T|<team>, S|<team>|<app>, R|<team>|<app>|<kind>|<name>. <team> is - for services no team owns,
+# <app> is Argo CD's name for the service in one environment.
+source ${0:A:h}/../tmux/picker.zsh
+
+catalog=${XDG_STATE_HOME:-$HOME/.local/state}/infra/catalog.json
+config=$HOME/.config/dotfiles/infra.json
+self=${0:A}
+
+# key <key>: sets level, team, app, kind and name from a line's key, and, for a service, the catalog's fields:
+# svc (its JSON), sname, env, ctx, ns, repo, wkind and wname (its Deployment or Rollout, if any)
+key() {
+  local -a f=("${(@ps:|:)1}")
+  level=$f[1] team=$f[2] app=$f[3] kind=$f[4] name=$f[5]
+  [[ -n $app ]] || return 0
+  svc=$(jq -c --arg app $app '.services[] | select(.app == $app)' $catalog)
+  local -a v=("${(@f)$(jq -r '.name, .env, .context, .namespace, .repo,
+    ([.resources[] | select(.kind == "Deployment" or .kind == "Rollout")][0] | .kind // "", .name // "")' <<< $svc)}")
+  sname=$v[1] env=$v[2] ctx=$v[3] ns=$v[4] repo=$v[5] wkind=$v[6] wname=$v[7]
+}
+
+# k <kubectl args…>: kubectl in the service's cluster and namespace
+k() { kubectl --context $ctx -n $ns --request-timeout 20s "$@" }
+
+# parent <key>: the key of the level a line is in, for --list (T for every team)
+parent() {
+  local -a f=("${(@ps:|:)1}")
+  case $f[1] in
+    (S) print -r -- "T|$f[2]" ;;
+    (R) print -r -- "S|$f[2]|$f[3]" ;;
+    (*) print -r -- "" ;;
+  esac
+}
+
+# health colours as ANSI numbers, and jq's helpers for the lines: pad to a width, how long ago an ISO time was
+jq_lib='
+  def colour: {Healthy: 32, Progressing: 33, Suspended: 90, Missing: 90, Degraded: 31}[.] // 90;
+  def pad($n): . + (if $n > length then " " * ($n - length) else "" end);
+  def ago: if . == "" or . == null then "" else (now - (sub("\\.[0-9]+"; "") | fromdateiso8601)) as $s
+    | if $s < 3600 then "\($s / 60 | floor)m" elif $s < 86400 then "\($s / 3600 | floor)h"
+      else "\($s / 86400 | floor)d" end end;
+  def grey: "\u001b[90m\(.)\u001b[0m";
+  def owned($team): if $team == "-" then .teams == [] else .teams | index($team) end;'
+
+# list [key]: the lines of the level a key goes into: the teams without one, a team's services, a service's
+# pods and resources
+list() {
+  local -a f=("${(@ps:|:)1}")
+  case $f[1] in
+    ('')
+      jq -r "$jq_lib"'
+        [.services[] | (.teams | if . == [] then ["-"] else . end)[] as $t | {t: $t, h: .health, n: .name}]
+        | group_by(.t) | map({t: .[0].t, n: (map(.n) | unique | length), bad: map(select(.h != "Healthy")) | length})
+        | sort_by(.t == "-", .t) | (map(.t | length) | max) as $w | .[]
+        | "T|\(.t)\t\(if .t == "-" then "no team" else .t end | pad($w))  \("\(.n) services" | grey)"
+          + (if .bad > 0 then "  \u001b[33m\(.bad) not healthy\u001b[0m" else "" end)' $catalog ;;
+    (T)
+      jq -r --arg team $f[2] "$jq_lib"'
+        [.services[] | select(owned($team))] | sort_by(.name, .env)
+        | (map(.name | length) | max) as $w | (map(.env | length) | max) as $e | .[]
+        | "S|\($team)|\(.app)\t\(.name | pad($w))  \(.env | pad($e))  \u001b[\(.health | colour)m●\u001b[0m \(.health)"
+          + (if .sync != "Synced" then "  \u001b[33m\(.sync)\u001b[0m" else "" end)
+          + "  \("\(.version)  \(.deployed | ago)" | grey)"' $catalog ;;
+    (S)
+      key $1
+      # pods first, live; then what Argo CD manages, the ones you look at most first
+      k get pods -o json 2> /dev/null | jq -r --arg base "R|$f[2]|$f[3]" "$jq_lib"'
+        # ready / all as kubectl counts them: the containers and the sidecars (init containers that keep
+        # running, restartPolicy Always), not the init containers that ran and finished
+        .items[] | [.spec.initContainers[]? | select(.restartPolicy == "Always") | .name] as $sidecars
+        | [.status.containerStatuses[]?, (.status.initContainerStatuses[]? | select(.name | IN($sidecars[])))]
+          as $running
+        | ($running | map(select(.ready)) | length) as $ready
+        | ((.spec.containers | length) + ($sidecars | length)) as $all
+        | ($running | map(.restartCount) | add // 0) as $restarts
+        | "\($base)|Pod|\(.metadata.name)\tPod  \(.metadata.name)  "
+          + "\u001b[\(if .status.phase == "Running" and $ready == $all then 32
+               elif .status.phase == "Succeeded" then 90 else 31 end)m●\u001b[0m \(.status.phase) "
+          + "\($ready)/\($all)  \("restarts \($restarts)  \(.status.startTime | ago)" | grey)"'
+      jq -r --arg base "R|$f[2]|$f[3]" "$jq_lib"'
+        def rank: {Deployment: 1, Rollout: 1, CronJob: 2, VirtualService: 3, SQLUser: 4, PubSubSubscription: 5,
+          PubSubTopic: 6, LoggingLogSink: 7}[.kind] // 9;
+        .resources | sort_by(rank, .kind, .name) | .[]
+        | "\($base)|\(.kind)|\(.name)\t" + (if rank < 9 then "\(.kind)  \(.name)" else "\(.kind)  \(.name)" | grey end)' \
+        <<< $svc ;;
+  esac
+}
+
+# urlfor <which>: infra.json's urls.<which> with {app}, {name}, {env}, {cluster}, {namespace} and {project}
+# filled in from the service, and {cluster.<field>} from its cluster's entry in clusters (a dashboard may name
+# a cluster differently from Argo CD); empty when there's no such url
+urlfor() {
+  jq -r --arg which $1 --argjson s $svc '(.clusters[$s.cluster] // {}) as $c | (.urls[$which] // "")
+    | reduce ("app", "name", "env", "cluster", "namespace", "project") as $f (.; gsub("\\{\($f)\\}"; $s[$f]))
+    | reduce ($c | to_entries[] | select(.value | type == "string")) as $e (.;
+        gsub("\\{cluster\\.\($e.key)\\}"; $e.value))' $config
+}
+
+# window <name> <command>: a new tmux window in this session that runs the command and stays a shell after
+window() { tmux new-window -n $1 "$2; exec zsh" }
+
+# workload: sets sel to the workload's pods as a label selector and c to -c and its first container (the
+# service's own, ahead of a mesh's sidecar), or neither when the service has no Deployment or Rollout:
+# kubectl then takes a pod's first container itself
+workload() {
+  sel= c=()
+  [[ -n $wkind ]] || return 0
+  local -a v=("${(@f)$(k get $wkind $wname -o json 2> /dev/null | jq -r '(.spec.selector.matchLabels
+    | to_entries | map("\(.key)=\(.value)") | join(",")), .spec.template.spec.containers[0].name')}")
+  sel=$v[1]
+  [[ -n $v[2] ]] && c=(-c $v[2])
+}
+
+[[ -n $2 ]] && key $2
+case $1 in
+  --list)
+    list $2
+    exit 0 ;;
+  --enter)
+    # into a team or a service, at its first line; on a pod its logs, on another resource its manifest. The
+    # label and the cursor wait for fzf's load event (--landing): with --track and --id-nth, which every
+    # picker has, fzf drops what is chained after reload-sync
+    case $level in
+      (T|S) print -rl -- $2 '' > $INFRA_LANDING
+            print -r -- "reload-sync($self --list '$2')" ;;
+      (R) [[ $kind == Pod ]] && print -r -- "become($self --logs '$2')" ||
+            print -r -- "become($self --manifest '$2')" ;;
+    esac
+    exit 0 ;;
+  --back)
+    # out to the level above, landing on the line you came from
+    local up=$(parent $2)
+    [[ -n $up ]] || exit 0
+    local above=$(parent $up)
+    print -rl -- "$above" $up > $INFRA_LANDING
+    print -r -- "reload-sync($self --list '$above')"
+    exit 0 ;;
+  --landing)
+    # at fzf's load event, what --enter or --back left in $INFRA_LANDING: the level now shown, for the frame's
+    # label, and the line to put the cursor on (none: the first)
+    [[ -s $INFRA_LANDING ]] || exit 0
+    local -a land=("${(@f)$(<$INFRA_LANDING)}")
+    : > $INFRA_LANDING
+    local shown=$land[1] want=$land[2] line
+    local -i at=1 i=0
+    if [[ -n $want ]]; then
+      for line in ${(f)"$(list $shown)"}; do
+        i+=1
+        [[ ${line%%$'\t'*} == $want ]] && { at=$i; break }
+      done
+    fi
+    print -r -- "change-border-label( infra${shown:+ › ${${shown#*|}//|/ › }} )+pos($at)"
+    exit 0 ;;
+  --refresh)
+    ${0:A:h}/catalog > /dev/null || tmux display-message "catalog: $(<${catalog:h}/error)"
+    print -r -- "reload-sync($self --list '$(parent $2)')"
+    exit 0 ;;
+  --preview)
+    case $level in
+      (T) list "$2" | cut -f 2- ;;
+      (S)
+        jq -r '"\(.name) in \(.env)  (\(.cluster), namespace \(.namespace))",
+          "\(.health), \(.sync), version \(.version), deployed \(.deployed)",
+          "repo \(.repo)  \(.path)", "teams \(.teams | join(", "))", "",
+          (.resources | group_by(.kind) | map("\(length) \(.[0].kind)") | join(", "))' <<< $svc
+        print
+        k get pods 2>&1 ;;
+      (R)
+        if [[ $kind == Pod ]]; then
+          workload
+          k logs $name --tail 60 $c 2>&1 || k describe pod $name 2>&1
+        else
+          k get $kind $name -o yaml 2>&1
+        fi ;;
+    esac
+    exit 0 ;;
+  --logs)
+    # one pod's logs, or all the workload's pods', each line prefixed with its pod
+    workload
+    if [[ $kind == Pod ]]; then
+      window "logs:$sname" "kubectl --context $ctx -n $ns logs -f --tail 100 $name $c"
+    elif [[ -n $sel ]]; then
+      window "logs:$sname" "kubectl --context $ctx -n $ns logs -f --tail 50 --prefix --max-log-requests 20 \
+-l '$sel' $c"
+    else
+      tmux display-message "$sname has no Deployment or Rollout: pick one of its pods"
+    fi
+    exit 0 ;;
+  --shell)
+    local pod=$name
+    workload
+    if [[ $kind != Pod ]]; then
+      [[ -n $sel ]] && pod=$(k get pods -l $sel --field-selector status.phase=Running -o name 2> /dev/null | head -1)
+      pod=${pod#pod/}
+    fi
+    [[ -n $pod ]] || { tmux display-message "$sname has no running pod"; exit 0 }
+    window "sh:$sname" "kubectl --context $ctx -n $ns exec -it $pod $c -- \
+sh -c 'command -v bash > /dev/null && exec bash || exec sh'"
+    exit 0 ;;
+  --manifest)
+    window "$kind:$name" "kubectl --context $ctx -n $ns get $kind $name -o yaml | nvim -R -c 'set ft=yaml' -"
+    exit 0 ;;
+  --url)
+    # o: Argo CD, m: metrics; $3 says which
+    local url=$(urlfor $3)
+    [[ -n $url ]] && open $url || tmux display-message "no urls.$3 in $config (docs/infra.md)"
+    exit 0 ;;
+  --code)
+    # the repo's session, named as the sessionizer (cmd+k) names it
+    local dir
+    dir=$(clone_of $repo) || exit 0
+    local session=$(session_for $dir)
+    tmux has-session -t "=$session" 2> /dev/null || tmux new-session -d -s $session -c $dir
+    tmux switch-client -t "=$session"
+    exit 0 ;;
+  --agent)
+    # an agent (zsh/functions/agent.zsh) in the repo's clone, told where the service runs; read-only work,
+    # so it is told not to change the cluster
+    local dir
+    dir=$(clone_of $repo) || exit 0
+    local prompt="Look into $sname in $env: is it healthy, and if not, why? Argo CD application $app, cluster \
+$(jq -r .cluster <<< $svc), namespace $ns, kubectl context $ctx. Read only: change nothing in the cluster or the cloud."
+    local error=$(cd $dir && zsh -i -c "agent check-$sname-$env ${(q)prompt}" 2>&1 > /dev/tty |
+      grep -v "can't change option: zle")
+    [[ -z $error ]] || tmux display-message "agent: ${error//$'\n'/ }"
+    exit 0 ;;
+esac
+
+if [[ ! -r $catalog ]]; then
+  tmux display-message 'no catalog yet: run ~/.config/infra/catalog (docs/infra.md)'
+  exit 0
+fi
+export INFRA_LANDING=$(mktemp -t infra-landing) || exit 1
+# t s o m c f R act on the line's service (h and l move between levels); in normal mode only, as picker's --keys
+choice=$(list | picker infra \
+  --keys l:alt-l,h:alt-h,t:alt-t,s:alt-s,o:alt-o,m:alt-m,c:alt-c,f:alt-f,R:alt-r \
+  --header 'l opens · h back · t logs · s shell · o Argo CD · m metrics · c code · f agent · R reload' \
+  --preview "$self --preview {1}" --preview-window "$picker_preview,wrap" \
+  --bind "enter:transform:$self --enter {1}" --bind "alt-l:transform:$self --enter {1}" \
+  --bind "alt-h:transform:$self --back {1}" --bind "load:transform:$self --landing" \
+  --bind "alt-t:transform:[[ {1} == [SR]* ]] && echo \"become($self --logs {1})\"" \
+  --bind "alt-s:transform:[[ {1} == [SR]* ]] && echo \"become($self --shell {1})\"" \
+  --bind "alt-o:transform:[[ {1} == [SR]* ]] && echo \"execute-silent($self --url {1} argocd)\"" \
+  --bind "alt-m:transform:[[ {1} == [SR]* ]] && echo \"execute-silent($self --url {1} metrics)\"" \
+  --bind "alt-c:transform:[[ {1} == [SR]* ]] && echo \"become($self --code {1})\"" \
+  --bind "alt-f:transform:[[ {1} == [SR]* ]] && echo \"become($self --agent {1})\"" \
+  --bind "alt-r:transform:$self --refresh {1}" "$@")
+rm -f $INFRA_LANDING
+exit 0

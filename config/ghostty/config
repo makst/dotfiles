@@ -83,6 +83,8 @@ keybind = super+j=text:\x01w
 keybind = super+shift+j=text:\x01a
 # your pull requests and GitHub notifications; Ghostty's own cmd+g (next match) is unused: cmd+f is tmux's
 keybind = super+g=text:\x01g
+# what runs on the infrastructure, by team (config/infra/infra)
+keybind = super+i=text:\x01i
 # the next Claude Code agent that needs you, cycling, as Space cycles panes and splits
 keybind = super+shift+space=text:\x01A
 keybind = super+f=text:\x01/

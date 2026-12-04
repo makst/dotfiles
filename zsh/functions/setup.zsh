@@ -168,7 +168,7 @@ function setup_dotfiles() {
   local step
   local -a failed
   for step in setup_brew setup_gcloud setup_podman setup_fzf setup_atuin setup_direnv setup_btop setup_himalaya setup_neverest setup_ortie setup_readline setup_node setup_python \
-    setup_ssh setup_git setup_tmux setup_nvim setup_ghostty setup_agent setup_claude setup_codex setup_github setup_caps_lock setup_macos_defaults \
+    setup_ssh setup_git setup_tmux setup_nvim setup_ghostty setup_agent setup_claude setup_codex setup_github setup_infra setup_caps_lock setup_macos_defaults \
     setup_aerospace setup_vscode setup_ideavim; do
     print -P "%F{blue}=> $step%f"
     $step || failed+=$step
@@ -397,6 +397,13 @@ function check_mac() {
       problems+="the GitHub watcher isn't loaded, so no GitHub notifications: setup_github"
     file=${XDG_STATE_HOME:-~/.local/state}/github/error
     [[ ! -r $file ]] || problems+="the GitHub watcher fails ($(<$file)): docs/github.md, \"To look out for\""
+    # where infra.json names Argo CD's cluster, the catalog runs every 15 minutes and its last run worked
+    if [[ -n $(jq -r '.argocd.context // empty' ~/.config/dotfiles/infra.json 2> /dev/null) ]]; then
+      launchctl print gui/$UID/com.makst.infra-catalog > /dev/null 2>&1 ||
+        problems+="the infrastructure catalog isn't loaded, so cmd+i shows an old list: setup_infra"
+      file=${XDG_STATE_HOME:-~/.local/state}/infra/error
+      [[ ! -r $file ]] || problems+="the infrastructure catalog fails ($(<$file)): docs/infra.md, \"To look out for\""
+    fi
     # a work Mac signed in to gcloud: Claude should act as the Viewer service account, not as you
     [[ -r $dir/kind && $(<$dir/kind) == work && -s ${CLOUDSDK_CONFIG:-~/.config/gcloud}/credentials.db ]] &&
       ! jq -e '.env.CLOUDSDK_AUTH_IMPERSONATE_SERVICE_ACCOUNT' $dir/claude.json > /dev/null 2>&1 &&

@@ -161,20 +161,21 @@ instead of an empty list.
 ### Pickers
 
 The fzf pickers share their keys. This is the list of them, and the other pages point here: the session picker
-(`cmd+k`), the tree (`cmd+j`), the agents (`cmd+shift+j`), GitHub (`cmd+g`), the paste buffers (`C-a P`),
-what's on the screen (`C-a Y`), `agent_resume`, `mdv`, `zi`, `change_theme`, git's `gsw` and `gfix`, kubectl's
-`kctx`, `kns`, `klo` and `kex`, the shell's history search (`C-r`, [zsh](zsh.md#searching-history)), zsh's `;`
-keys ([zsh](zsh.md#vi-mode)) and nvim's `;` pickers ([nvim](nvim.md#finding-things)). They have the same keys
-and work like nvim: a normal mode to move and an insert mode to type a filter. The session picker,
-`change_theme`, the history search and nvim's pickers open ready to type, the others in normal mode. The
-filter box stays on screen in both modes, so the list doesn't jump when you start or stop typing; the prompt
-shows the mode, as zsh's does: `❯` while typing, `❮` in normal mode, where an empty filter says `/ to filter`
-in grey. The picker's name is on its frame, its own keys at the bottom (`? keys` there in normal mode), and
-the preview is hidden until `ctrl+/`, then sits beside the list on the right, so the list keeps the picker's
-whole height. tmux's pickers open in a popup 80 % of the window wide and only as high as the list (at most 80
-%), so two agents get a small box, not most of the screen; a list that grows while it's open scrolls inside
-it, as tmux can't resize a popup. A picker appears with its list already in and closes as soon as you leave
-it.
+(`cmd+k`), the tree (`cmd+j`), the agents (`cmd+shift+j`), GitHub (`cmd+g`), the infrastructure (`cmd+i`), the
+paste buffers (`C-a P`), what's on the screen (`C-a Y`), `agent_resume`, `mdv`, `zi`, `change_theme`, git's
+`gsw` and `gfix`, kubectl's `kctx`, `kns`, `klo` and `kex`, the shell's history search (`C-r`,
+[zsh](zsh.md#searching-history)), zsh's `;` keys ([zsh](zsh.md#vi-mode)) and nvim's `;` pickers
+([nvim](nvim.md#finding-things)). They have the same keys and work like nvim: a normal mode to move and an
+insert mode to type a filter. The session picker, `change_theme`, the history search and nvim's pickers open
+ready to type, the others in normal mode. The filter box stays on screen in both modes, so the list doesn't
+jump when you start or stop typing; the prompt shows the mode, as zsh's does: `❯` while typing, `❮` in normal
+mode, where an empty filter says `/ to filter` in grey. The picker's name is on its frame, its own keys at the
+bottom (`? keys` there in normal mode), and the preview is hidden until `ctrl+/`, then sits beside the list on
+the right, so the list keeps the picker's whole height. tmux's pickers open in a popup 80 % of the window wide
+and only as high as the list (at most 80 %), so two agents get a small box, not most of the screen; a list
+that grows while it's open scrolls inside it, as tmux can't resize a popup. A picker appears with its list
+already in and closes as soon as you leave it.
+
 
 ### Status bar
 
@@ -225,6 +226,7 @@ sends for you, see [ghostty](ghostty.md).
 | `C-a w` | `cmd+j` | [tree](#tree) of sessions and windows, with previews: the quickest way to switch to any of them; `d` kills, `r` renames, `a` lists the [saved arrangements](#saved-arrangements) to save every session |
 | `C-a a` | `cmd+shift+j` | the coding agents only (Claude Code, Codex), in a popup: most urgent first, each with its state and what it's working on, and a live preview of its screen. Opens in normal mode: `j`/`k` move, `/` filters ([picker keys](#picker-keys)) |
 | `C-a g` | `cmd+g` | your pull requests and GitHub notifications in a popup, most urgent first, with checks or the thread in the preview ([github](github.md#keys)) |
+| `C-a i` | `cmd+i` | what runs on the infrastructure in a popup: teams, their services with health, a service's pods; logs, a shell, Argo CD, metrics ([infra](infra.md#keys)). Replaces tmux's own `prefix i` (the window's info) |
 | `C-a A` | `cmd+shift+space` | the next agent that needs you, in any session: waiting ones first, then done ones; again for the one after; `cmd+0` back, or `cmd+shift+0` from another session |
 | `C-a /` | `cmd+f` | search the scrollback upwards (`n` / `N` for more) |
 | `C-a ,` / `C-a $` | `cmd+r` / `cmd+shift+r` | rename the window / session. The prompt opens in the status bar with the current name; `C-u` clears it |

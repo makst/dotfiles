@@ -1,9 +1,10 @@
-Infrastructure catalog
+Infrastructure
 ===
 
-`catalog` lists every service deployed through Argo CD, with the GitHub team that owns it, its environment,
-health and version, and the Kubernetes and cloud resources it runs on, in one file the shell and pickers can
-read at once.
+What runs on the infrastructure, by team: `cmd+i` opens a picker of the teams, then a team's services in each
+environment with their health, then a service's pods and resources, and from any of them its logs, a shell,
+Argo CD, its metrics, its repo or an agent that looks into it. Behind it, `catalog` lists every service
+deployed through Argo CD with the GitHub team that owns it, in one file the picker reads at once.
 
 What it is
 ---
@@ -16,13 +17,16 @@ What it is
 - **The owner comes from CODEOWNERS.** An application's Helm values live in a GitHub repo (the source with
   `ref: values`, or its only git source); `catalog` reads that repo's CODEOWNERS and takes the last line whose
   pattern matches the values' folder, as GitHub does for a pull request's reviewers. A repo without CODEOWNERS
-  leaves its services with no team.
+  leaves its services with no team; the picker lists them under "no team".
 - **One file, made ahead.** `catalog` writes `~/.local/state/infra/catalog.json` (layout in the script's top
-  comment, `config/infra/catalog`); what reads it opens at once instead of asking the cluster and GitHub each
-  time. A run takes a few seconds; a failed one keeps the last good file and leaves the reason in `error` next
-  to it.
-- **What's this Mac's stays out of the repo**: the kubectl contexts and environment names are in
-  `~/.config/dotfiles/infra.json`, made from `config/machine/infra.json` (empty) by `setup_machine`.
+  comment, `config/infra/catalog`), every 15 minutes from a LaunchAgent (`setup_infra`); the picker opens at
+  once instead of asking the cluster and GitHub each time. A run takes a few seconds; a failed one keeps the
+  last good file and leaves the reason in `error` next to it.
+- **Live where it matters.** A service's pods, the logs and the previews of pods and resources come from
+  kubectl at the time, in the service's own cluster, through the context `infra.json` gives it.
+- **What's this Mac's stays out of the repo**: the kubectl contexts, environment names and the web pages'
+  addresses are in `~/.config/dotfiles/infra.json`, made from `config/machine/infra.json` (empty) by
+  `setup_machine`.
 
 Once per Mac
 ---
@@ -37,18 +41,46 @@ Once per Mac
    {
      "argocd": { "context": "<context of the cluster Argo CD runs in>", "namespace": "argocd" },
      "clusters": {
-       "<Argo CD's name for a cluster>": { "env": "prod", "context": "<its kubectl context>" }
+       "<Argo CD's name for a cluster>": { "env": "prod", "context": "<its kubectl context>", "grafana": "<…>" }
+     },
+     "urls": {
+       "argocd": "https://<argo-cd-host>/applications/argocd/{app}",
+       "metrics": "https://<dashboard-host>/…?cluster={cluster.grafana}&namespace={namespace}"
      }
    }
    ```
-   A cluster Argo CD deploys to that isn't listed keeps its own name as the environment.
-4. `~/dotfiles/config/infra/catalog`, and check the services and teams it lists.
+   A cluster Argo CD deploys to that isn't listed keeps its own name as the environment; Argo CD's own
+   (`in-cluster`) gets `argocd.context`. In `urls`, `{app}`, `{name}`, `{env}`, `{cluster}`, `{namespace}`
+   and `{project}` are the service's; `{cluster.<field>}` is any other field of its cluster's entry, for a
+   dashboard that names clusters its own way.
+4. `setup_infra`: links `~/.config/infra` and starts the LaunchAgent, which builds the catalog right away.
+
+Keys
+---
+In the picker (`cmd+i`, `C-a i`), in normal mode; as in every picker, `/` filters and `jj` stops typing.
+
+| Key | Action |
+|---|---|
+| `l` / `Enter` | into the team or service; on a pod, follow its logs; on another resource, its manifest in nvim |
+| `h` | back out to the team or the teams, on the line you came from |
+| `t` | follow the logs: of every pod of the service's Deployment or Rollout, each line marked with its pod, or of the pod |
+| `s` | a shell in a running pod of the service, or in the pod |
+| `o` | the service in Argo CD's web UI (`urls.argocd`) |
+| `m` | the service's metrics dashboard (`urls.metrics`) |
+| `c` | the tmux session of the repo with its values (its clone among zoxide's directories) |
+| `f` | an agent (`agent`, in that clone) that looks into the service, told where it runs and to change nothing |
+| `R` | run the catalog again, then reload the list |
+| `ctrl+/` | the preview: a team's services; a service's state, resources and pods; a pod's last log lines; a resource as YAML |
+
+`t`, `s`, `c` and `f` act on the line's service anywhere below the teams; `t`, `s` and a resource's manifest
+open a new tmux window in the session the picker opened from.
 
 Commands
 ---
 | Command | What it does |
 |---|---|
-| `catalog` | reads the applications and owners, writes `~/.local/state/infra/catalog.json` and prints its path |
+| `~/.config/infra/infra` | the picker, outside the popup; arguments go to fzf |
+| `~/.config/infra/catalog` | reads the applications and owners now, writes the catalog and prints its path |
 | `jq -r '.services[] \| select(.env == "prod") \| "\(.teams[0] // "-")\t\(.name)\t\(.health)"' ~/.local/state/infra/catalog.json` | what each team runs in prod, and its health |
 
 Config
@@ -56,9 +88,13 @@ Config
 | Part | Where | What it does |
 |---|---|---|
 | `catalog` | `config/infra/catalog` | builds the catalog; its top comment has the file's layout |
-| This Mac's clusters | `~/.config/dotfiles/infra.json`, from `config/machine/infra.json` | the Argo CD cluster's context, and each deploy cluster's environment name and context |
+| `infra` | `config/infra/infra` | the picker; its top comment has the keys and the lines' keys |
+| `setup_infra` | `zsh/functions/infra.zsh` | links `~/.config/infra`; where `infra.json` names Argo CD's cluster, a LaunchAgent that runs the catalog every 15 minutes |
+| `cmd+i` | `config/ghostty/config` → `C-a i` in `config/tmux/tmux.conf` | opens the picker in a popup, at its full height |
+| This Mac's clusters | `~/.config/dotfiles/infra.json`, from `config/machine/infra.json` | the Argo CD cluster's context; each deploy cluster's environment name, context and other names; the web pages' url templates |
 | The catalog | `~/.local/state/infra/catalog.json` | one entry per application: service, env, team, health, sync, version, last deploy, repo and folder, resources |
-| The last failure | `~/.local/state/infra/error` | `<date> <time> <reason>`, there only while the last run failed |
+| The last failure | `~/.local/state/infra/error` | `<date> <time> <reason>`, there only while the last run failed; `check_mac` reports it |
+| The LaunchAgent's errors | `~/.local/state/infra/catalog.log` | what a run printed to stderr |
 
 To look out for
 ---
@@ -67,6 +103,10 @@ To look out for
 - `kubectl auth can-i` may itself be forbidden where reading works: try the `get` instead.
 - A service with no team: its values repo has no CODEOWNERS. Listing a repo's teams instead needs admin
   rights on it, so `catalog` doesn't try.
+- A service with no pods in the list: its cluster has no `context` in `infra.json`, or the login to it ran out
+  (`gcloud auth login`).
+- `s` opens a shell in a production pod as readily as in staging, and what you type there runs for real.
+- `t` on a service without a Deployment or Rollout (only CronJobs) says so: pick one of its pods instead.
 
 Decisions
 ---
@@ -74,3 +114,11 @@ Decisions
   block, while the application objects carry everything the catalog needs.
 - **CODEOWNERS, not Argo CD projects or labels**: projects are often one per service and carry no team; the
   owners in CODEOWNERS are the ones GitHub already asks for reviews.
+- **One picker with levels, not three**: `l` and `h` go in and out as in nvim's file tree and mail's sidebar,
+  so the way back is a key, not reopening the popup.
+- **A line per service and environment**, not one per service with a switch: prod and staging sit next to
+  each other, and each line's keys act on the environment it shows.
+- **kubectl logs, not stern**: `kubectl logs -l … --prefix` follows every pod of a service already.
+- **No database key**: what a service's database is and how to reach it differs from one setup to the next
+  (Cloud SQL through IAM, a proxy, a console); the resource list shows a service's database user, and its
+  manifest names the instance.

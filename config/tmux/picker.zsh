@@ -1,10 +1,10 @@
 # The fzf pickers' shared part, sourced by agents (cmd+shift+j), sessionizer (cmd+k), arrangements (alt-a in
 # it), tree (cmd+j), config/github/inbox (cmd+g), config/aerospace/windows (alt+w), buffers (C-a P), onscreen
-# (C-a Y), agent_resume, agent_lessons, mdv, zi, change_theme, gsw, gfix and kctx/kns/klo/kex
-# (zsh/functions/), the history search (C-r, fzf-history-widget) and the find keys (;f, ;r, ;?, … in zsh's
-# normal mode; find_file, fif and commands-widget in config/fzf/fzf.zsh), zsh's Tab completion list
-# (fzf-tab's fzf-flags in config/fzf/fzf.zsh) and nvim's pickers (;f, ;r, …) for their keys:
-# the agent marks, nvim's keys, and a list and preview that stay current while fzf is open.
+# (C-a Y), config/infra/infra (cmd+i), agent_resume, agent_lessons, mdv, zi, change_theme, gsw, gfix and
+# kctx/kns/klo/kex (zsh/functions/), the history search (C-r, fzf-history-widget) and the find keys (;f, ;r,
+# ;?, … in zsh's normal mode; find_file, fif and commands-widget in config/fzf/fzf.zsh), zsh's Tab completion
+# list (fzf-tab's fzf-flags in config/fzf/fzf.zsh) and nvim's pickers (;f, ;r, …) for their keys: the agent
+# marks, nvim's keys, and a list and preview that stay current while fzf is open.
 
 # an agent's state as its mark, in the colours tmux uses for it (config/tmux/tmux.conf, "agents (Claude Code
 # or another tool)")

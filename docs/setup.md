@@ -151,6 +151,7 @@ check_mac: 2 problems, each with what fixes it:
 | Secretive's agent runs, commits are signed with a key in `config/git/allowed_signers` | [A new Mac](#a-new-mac), step 4 |
 | gh's login is valid; npm accepts each registry token in `~/.npmrc` (not from Claude Code's sandbox, where every login looks invalid) | `gh auth refresh`; `npm_gh_token` for GitHub's registry, the registry's own login for others |
 | the GitHub watcher is loaded and its last run worked | `setup_github`; the error says ([github](github.md#to-look-out-for)) |
+| where `infra.json` names Argo CD's cluster, the catalog's LaunchAgent is loaded and its last run worked | `setup_infra`; the error says ([infra](infra.md#to-look-out-for)) |
 
 Adding a package
 ---
@@ -316,6 +317,7 @@ directory in the link's place (not a link) to the Trash, as `<name>-<time>`, and
 | `setup_claude` | merges `config/claude/settings.json` into Claude Code's own `~/.claude/settings.json` (as the `claude` function does on every start), links the global `CLAUDE.md` and status line, and the shared hooks, `AGENTS.md` and each skill of `config/agent`, into `~/.claude` (see [claude](claude.md#config)) |
 | `setup_codex` | links Codex's `hooks.json`, and the shared hooks, `AGENTS.md` and each skill of `config/agent`, into `~/.codex` and `~/.agents/skills`, and copies `rules/agent.rules` to `~/.codex/rules/` (a copy: Codex skips a symlinked rules file); then `/hooks` in Codex trusts the hooks (see [codex](codex.md#once-per-mac)) |
 | `setup_github` | a LaunchAgent that runs the GitHub watcher every minute: notifications and a tmux mark for your pull requests (see [github](github.md)) |
+| `setup_infra` | links `~/.config/infra` (the picker, `cmd+i`) and, where `infra.json` names Argo CD's cluster, a LaunchAgent that rebuilds the catalog of what runs every 15 minutes (see [infra](infra.md)) |
 | `setup_caps_lock` | Caps Lock → Ctrl, now and at every login (a LaunchAgent) |
 | `setup_macos_defaults` | fastest key repeat; a held key repeats in Ghostty instead of offering accents (log out and in, restart Ghostty) |
 | `setup_vscode` | links VS Code's `settings.json`, installs the extensions in `config/vscode/extensions.txt` that are missing (see [debugging](debugging.md)) |
@@ -381,75 +383,78 @@ flowchart LR
     r11["config/github"]
     r12["config/himalaya"]
     r13["config/ideavim"]
-    r14["config/neverest"]
-    r15["config/nvim"]
-    r16["config/ortie"]
-    r17["config/readline"]
-    r18["config/tmux"]
-    r19["config/vscode"]
-    r20["the whole repo"]
-    r21["zsh/bin"]
+    r14["config/infra"]
+    r15["config/neverest"]
+    r16["config/nvim"]
+    r17["config/ortie"]
+    r18["config/readline"]
+    r19["config/tmux"]
+    r20["config/vscode"]
+    r21["the whole repo"]
+    r22["zsh/bin"]
   end
   subgraph home ["this Mac"]
-    h22["/etc/codex"]
-    h23["~/.atuin"]
-    h24["~/.claude"]
-    h25["~/.codex"]
-    h26["~/.config/aerospace"]
-    h27["~/.config/btop"]
-    h28["~/.config/direnv"]
-    h29["~/.config/ghostty"]
-    h30["~/.config/git"]
-    h31["~/.config/github"]
-    h32["~/.config/himalaya"]
-    h33["~/.config/neverest"]
-    h34["~/.config/nvim"]
-    h35["~/.config/ortie"]
-    h36["~/.config/tmux"]
-    h37["~/.editrc"]
-    h38["~/.gitconfig"]
-    h39["~/.himalayarc"]
-    h40["~/.ideavimrc"]
-    h41["~/.inputrc"]
-    h42["~/.local/bin"]
-    h43["~/.neverestrc"]
-    h44["~/.ortierc"]
-    h45["~/.zshrc"]
-    h46["~/bin"]
-    h47["~/dotfiles"]
-    h48["~/Library/Application Support/Code/User"]
+    h23["/etc/codex"]
+    h24["~/.atuin"]
+    h25["~/.claude"]
+    h26["~/.codex"]
+    h27["~/.config/aerospace"]
+    h28["~/.config/btop"]
+    h29["~/.config/direnv"]
+    h30["~/.config/ghostty"]
+    h31["~/.config/git"]
+    h32["~/.config/github"]
+    h33["~/.config/himalaya"]
+    h34["~/.config/infra"]
+    h35["~/.config/neverest"]
+    h36["~/.config/nvim"]
+    h37["~/.config/ortie"]
+    h38["~/.config/tmux"]
+    h39["~/.editrc"]
+    h40["~/.gitconfig"]
+    h41["~/.himalayarc"]
+    h42["~/.ideavimrc"]
+    h43["~/.inputrc"]
+    h44["~/.local/bin"]
+    h45["~/.neverestrc"]
+    h46["~/.ortierc"]
+    h47["~/.zshrc"]
+    h48["~/bin"]
+    h49["~/dotfiles"]
+    h50["~/Library/Application Support/Code/User"]
   end
-  o49["/opt/homebrew/bin"]
-  o50["~/.config/dotfiles"]
-  r1 --> h45
-  o49 --> h46
-  o50 --> h39
-  o50 --> h43
-  o50 --> h44
-  r2 --> h26
-  r3 --> h24
+  o51["/opt/homebrew/bin"]
+  o52["~/.config/dotfiles"]
+  r1 --> h47
+  o51 --> h48
+  o52 --> h41
+  o52 --> h45
+  o52 --> h46
+  r2 --> h27
   r3 --> h25
-  r4 --> h23
-  r5 --> h27
-  r6 --> h24
-  r7 --> h22
-  r7 --> h25
-  r8 --> h28
-  r9 --> h29
-  r10 --> h30
-  r10 --> h38
-  r11 --> h31
-  r12 --> h32
-  r13 --> h40
-  r14 --> h33
-  r15 --> h34
-  r16 --> h35
+  r3 --> h26
+  r4 --> h24
+  r5 --> h28
+  r6 --> h25
+  r7 --> h23
+  r7 --> h26
+  r8 --> h29
+  r9 --> h30
+  r10 --> h31
+  r10 --> h40
+  r11 --> h32
+  r12 --> h33
+  r13 --> h42
+  r14 --> h34
+  r15 --> h35
+  r16 --> h36
   r17 --> h37
-  r17 --> h41
-  r18 --> h36
-  r19 --> h48
-  r20 --> h47
-  r21 --> h42
+  r18 --> h39
+  r18 --> h43
+  r19 --> h38
+  r20 --> h50
+  r21 --> h49
+  r22 --> h44
 ```
 <!-- end links_diagram -->
 
@@ -471,6 +476,7 @@ flowchart LR
 | `~/.config/git/ignore` | `config/git/ignore` |
 | `~/.config/tmux/` | `config/tmux/` |
 | `~/.config/github/` | `config/github/` |
+| `~/.config/infra/` | `config/infra/` |
 | `~/.config/nvim/` | `config/nvim/` |
 | `~/.config/ghostty/config`, `~/.config/ghostty/themes/` | `config/ghostty/…` |
 | `~/.config/aerospace/aerospace.toml`, `~/.config/aerospace/windows` | `config/aerospace/…` |

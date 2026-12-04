@@ -1,12 +1,12 @@
 #!/usr/bin/env zsh
 # Usage: popup -c <client> [--rows <n>] <picker> [arguments]
 # Opens one of tmux's pickers (config/tmux/tree, agents, sessionizer, buffers, onscreen, config/github/inbox,
-# config/aerospace/windows) in a popup on <client>, 80 % of the window wide and only as high as its list:
-# a line each, plus fzf's frame, the filter line and the line of keys, at least room for ? to list the keys
-# over a line or two, at most 80 % of the window. The popup's size is set when it opens: a list that grows
-# while it's open scrolls inside it. The lines come from `<picker> --list`, or --rows when the caller has
-# counted them. The picker gets --height=100% to fill the popup, then the arguments.
-# Bound to prefix f, w, a, g, P and Y in config/tmux/tmux.conf, through run-shell -b, which gives no client:
+# config/infra/infra, config/aerospace/windows) in a popup on <client>, 80 % of the window wide and only as
+# high as its list: a line each, plus fzf's frame, the filter line and the line of keys, at least room for ?
+# to list the keys over a line or two, at most 80 % of the window. The popup's size is set when it opens: a
+# list that grows while it's open scrolls inside it. The lines come from `<picker> --list`, or --rows when the
+# caller has counted them. The picker gets --height=100% to fill the popup, then the arguments.
+# Bound to prefix f, w, a, g, i, P and Y in config/tmux/tmux.conf, through run-shell -b, which gives no client:
 # hence -c '#{client_name}'. To try it: `popup -c "$(tmux display -p '#{client_name}')" ~/.config/tmux/agents`.
 
 client= rows=
