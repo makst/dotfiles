@@ -1,0 +1,120 @@
+#!/bin/zsh -f
+# Usage: catalog (by hand for now; prints where it wrote the catalog)
+# What runs on the infrastructure, by team (docs/infra.md): every Argo CD application, read as Kubernetes objects
+# from the cluster Argo CD runs in (no Argo CD login needed, only kubectl read access there), joined with the
+# GitHub team that owns it, found the way GitHub finds a pull request's reviewers: the CODEOWNERS of the repo
+# that holds the application's Helm values, matched against the folder they're in. Needs kubectl, gh (logged
+# in) and jq.
+#
+# What it reads: ~/.config/dotfiles/infra.json, this Mac's (made from config/machine/infra.json by setup_machine):
+#   argocd.context    the kubectl context of the cluster Argo CD runs in
+#   argocd.namespace  where its Application objects are (default argocd)
+#   clusters          {<Argo CD's name for a cluster>: {env, context}}: a short name for the environment
+#                     (prod, stg) and the kubectl context that reaches the cluster, for the logs and shells.
+#                     A cluster not listed keeps its own name as env and no context; Argo CD's own cluster
+#                     (in-cluster) gets argocd.context.
+#
+# What it writes, under ${XDG_STATE_HOME:-~/.local/state}/infra/:
+#   catalog.json  {at, services}; at is the run's time in epoch seconds. services: one per application,
+#                 [{app (Argo CD's name), name (the service's, app.kubernetes.io/name), env, cluster, context,
+#                 namespace, project, health Healthy|Degraded|Progressing|Missing|Suspended|Unknown, sync
+#                 Synced|OutOfSync|Unknown, version (the chart's), deployed (ISO time of the last deploy, or ""),
+#                 repo "owner/name" or "", path (the folder of its values in repo, or ""), teams (the owners'
+#                 team slugs, or users without the @), resources [{kind, name, namespace}]}].
+#   error         one line, "<date> <time> <reason>", there only while the last run failed.
+# A failed run keeps the last good catalog.
+
+dir=${XDG_STATE_HOME:-$HOME/.local/state}/infra
+config=$HOME/.config/dotfiles/infra.json
+mkdir -p $dir
+
+# fail <message>: keeps the last good catalog and leaves the reason in $dir/error
+fail() {
+  print -r -- "$(date '+%F %T') $1" > $dir/error
+  print -ru2 -- "catalog: $1"
+  exit 1
+}
+
+(( $+commands[kubectl] && $+commands[gh] && $+commands[jq] )) || fail 'kubectl, gh or jq is missing'
+[[ -r $config ]] || fail "$config is missing: setup_machine"
+context=$(jq -r '.argocd.context // empty' $config)
+[[ -n $context ]] || fail "no argocd.context in $config (docs/infra.md, \"Once per Mac\")"
+namespace=$(jq -r '.argocd.namespace // "argocd"' $config)
+
+tmp=$(mktemp -d) || fail 'no temporary folder'
+# only what this run made: its files, then the empty folders
+trap 'rm -f $tmp/*(N.) $tmp/owners/*(N.); rmdir $tmp/owners(N) $tmp' EXIT
+
+# every application, through the Kubernetes API: Argo CD's own API sits behind the same login as its web UI
+kubectl get applications.argoproj.io -n $namespace --context $context --request-timeout 60s -o json \
+  > $tmp/apps.json 2> $tmp/err || fail "kubectl: $(head -1 $tmp/err)"
+
+# the services, without the owners yet. The repo is the one the "values" source points at (the one a team
+# edits); an application with a single git source (Argo CD's own) uses that one
+jq --slurpfile config $config '
+  ($config[0].clusters // {}) as $clusters
+  | [.items[] | (.spec.sources // [.spec.source]) as $sources
+    | (.spec.destination.name // "in-cluster") as $cluster
+    | ([$sources[] | select(.ref == "values") | .repoURL][0]
+       // ([$sources[] | select(.repoURL | test("^https://github.com/")) | .repoURL][0]) // "") as $url
+    | {app: .metadata.name,
+       name: (.metadata.labels["app.kubernetes.io/name"] // .metadata.name),
+       env: ($clusters[$cluster].env // $cluster),
+       cluster: $cluster,
+       context: ($clusters[$cluster].context // (if $cluster == "in-cluster" then $config[0].argocd.context
+         else "" end)),
+       namespace: (.spec.destination.namespace // ""),
+       project: .spec.project,
+       health: (.status.health.status // "Unknown"),
+       sync: (.status.sync.status // "Unknown"),
+       version: ($sources[0].targetRevision // ""),
+       deployed: ((.status.history // []) | last | .deployedAt // ""),
+       repo: ($url | sub("^https://github.com/"; "") | sub("\\.git$"; "")),
+       path: (([$sources[] | .helm.valueFiles[]? | select(startswith("$values/"))][0]
+               | if . then sub("^\\$values/"; "") | sub("/[^/]*$"; "") else null end)
+              // ([$sources[] | select(.repoURL == $url) | .path][0]) // ""),
+       resources: [.status.resources[]? | {kind, name, namespace: (.namespace // "")}]}]
+' $tmp/apps.json > $tmp/services.json || fail 'jq could not read the applications'
+
+# each repo's CODEOWNERS, from wherever GitHub looks for it, all at once
+mkdir $tmp/owners
+for repo in ${(f)"$(jq -r '[.[].repo | select(. != "")] | unique[]' $tmp/services.json)"}; do
+  {
+    # gh prints GitHub's error to stdout too, so the file is kept only when the request worked. A repo
+    # without one gets no owners: listing a repo's teams instead needs admin rights on it
+    local out=$tmp/owners/${repo//\//:}
+    for file in {.github/,,docs/}CODEOWNERS; do
+      gh api -H 'Accept: application/vnd.github.raw' repos/$repo/contents/$file > $out.part 2> /dev/null &&
+        { mv $out.part $out; break; }
+    done
+    rm -f $out.part
+  } &
+done
+wait
+for file in $tmp/owners/*(N); do
+  jq -Rs --arg repo ${${file:t}/:/\/} '{($repo): .}' $file
+done | jq -s 'add // {}' > $tmp/owners.json
+
+# owners <path>: GitHub's rules, the last line whose pattern matches the folder wins. A pattern is a gitignore
+# pattern: * is anything but /, ** anything, a / anywhere but at the end ties it to the repo's top, and one at
+# the end matches only folders
+jq --slurpfile owners $tmp/owners.json '
+  def pattern_re:
+    (test("/.") ) as $anchored
+    | (endswith("/")) as $folder
+    | sub("^/"; "") | sub("/$"; "")
+    | gsub("(?<c>[.+?()\\[\\]{}^$|\\\\])"; "\\\(.c)")
+    | gsub("\\*\\*"; "\u0000") | gsub("\\*"; "[^/]*") | gsub("\u0000"; ".*")
+    | (if $anchored then "^" else "(^|/)" end) + . + (if $folder then "/" else "(/|$)" end);
+  def lines: split("\n") | map(sub("#.*"; "") | [splits("\\s+")] | map(select(. != "")) | select(length > 1));
+  ($owners[0] | map_values(lines)) as $rules
+  | map(. as $s
+    | ((if $s.path == "" then "" else $s.path + "/" end) + "values.yaml") as $file
+    | . + {teams: ([($rules[$s.repo] // [])[] | select(.[0] as $p | $file | test($p | pattern_re))] | last
+                   | if . then .[1:] | map(sub("^@[^/]*/"; "") | sub("^@"; "")) else [] end)})
+  | {at: now | floor, services: .}
+' $tmp/services.json > $tmp/catalog.json || fail 'jq could not match the owners'
+
+mv $tmp/catalog.json $dir/catalog.json
+rm -f $dir/error
+print -r -- $dir/catalog.json

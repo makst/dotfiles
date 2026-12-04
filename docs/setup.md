@@ -351,6 +351,7 @@ overwrites them:
 | `ortie.toml` | `~/.ortierc`, merged on top of `config/ortie/config.toml` | the OAuth client of a mail account that can't use an app password: its id, where its secret is in the Keychain, the address to sign in with, see [ortie](ortie.md#once-per-mac) |
 | `himalaya-views.lua` | nvim's mail (`;@`, `:Mail`, `gS`) | the saved mail views: a mailbox with a search, under a name, see [himalaya](himalaya.md#saved-views) |
 | `slack-views.lua` | nvim's Slack (`;#`, `:Slack`, `gS`) | the Slack views: what's unread, the DMs, a channel or a search, under a name, see [slack](slack.md#views) |
+| `infra.json` | `config/infra/catalog` | the kubectl context of the cluster Argo CD runs in, and each deploy cluster's environment name and context, see [infra](infra.md#once-per-mac) |
 | `inbox-rules.md` | `inbox_triage` | this Mac's rules for sorting the unread, in plain words: what to mark read, what's a task, see [himalaya](himalaya.md#triage) |
 | `arrangements` | `alt+w`'s `windows --apply` | which apps go on which workspace and display, in what shape, for each number of displays, see [aerospace](aerospace.md#saved-arrangements) |
 | `tmux-arrangements` | the session picker's `alt-a` (`config/tmux/arrangements`) | windows, their splits and what each pane runs, under a name, opened in a project's folder, or every session with its folder (`a` in the tree), see [tmux](tmux.md#saved-arrangements) |
