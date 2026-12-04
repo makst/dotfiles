@@ -26,8 +26,8 @@
 --             terms to a place's search (none twice, an `or` search in parentheses), tests each term it knows on
 --             made-up envelopes (nil for one it doesn't) and recounts the senders' tally under filters
 --   slack filters: user/slack/filters.lua tells a filter by its view's source (dms, channels, mentions), says
---             which lists they narrow, keeps a conversation by the kind rule (dms and channels both on keep every
---             kind) AND-ed with mentions, and keeps a conversation's messages that mention you (all of a DM)
+--             which lists they narrow (the unread and triage ones), keeps a conversation by its kind AND-ed with
+--             mentions, switches dms and channels as one choice, and names the kind an unread list asks Slack for
 local repo = arg[1]
 local files = { unpack(arg, 2) }
 local config = repo .. '/config/nvim'
@@ -562,10 +562,10 @@ end
 count('filters', 1)
 
 -- slack filters: user/slack/filters.lua, the pure part of Slack's filters (the sidebar's switches): a view is a
--- filter by its source (dms, channels, mentions), split keeps the file's order, which lists they narrow, the
--- kind rule (dms or channels alone keeps that kind, both or neither keep every kind) AND-ed with mentions, with
--- leaving its argument alone, and a conversation's messages kept by a mention of you (all of a DM, nil while
--- your id isn't known).
+-- filter by its source (dms, channels, mentions), split keeps the file's order, which lists they narrow (unread
+-- and triage, not a conversation's own), a conversation kept by its kind AND-ed with mentions, flip switching one
+-- on or off with dms and channels as one choice (its argument left alone), and the kind and --types an unread
+-- list asks Slack for.
 do
   local ok, filters = pcall(require, 'user.slack.filters')
   if not ok then
@@ -580,28 +580,28 @@ do
       { name = 'mentions', ws = 'a', source = 'mentions' }, { 'channels', '*', 'channels' } })
     expect('split filters', vim.tbl_map(function(v) return v[1] or v.name end, fs), { 'DMs', 'mentions', 'channels' })
     expect('split views', vim.tbl_map(function(v) return v[1] or v.name end, vs), { 'unread', 'todo' })
-    expect('takes', vim.tbl_map(function(k) return filters.takes(k) or 'none' end, { 'unread', 'triage', 'channel', 'saved', 'search', 'threads' }),
-      { 'conversations', 'conversations', 'messages', 'none', 'none', 'none' })
+    expect('takes', vim.tbl_map(filters.takes, { 'unread', 'triage', 'channel', 'saved', 'search', 'threads' }),
+      { true, true, false, false, false, false })
     local dm, dm_at, ch, ch_at = { dm = true, mentions = 0 }, { dm = true, mentions = 2 }, { dm = false, mentions = 0 }, { dm = false, mentions = 1 }
     local function left(on) return vim.tbl_map(function(c) return filters.passes(c, on) end, { dm, dm_at, ch, ch_at }) end
     expect('passes with none on', left({}), { true, true, true, true })
     expect('passes dms', left({ dms = true }), { true, true, false, false })
     expect('passes channels', left({ channels = true }), { false, false, true, true })
-    expect('passes dms and channels', left({ dms = true, channels = true }), { true, true, true, true })
     expect('passes mentions', left({ mentions = true }), { false, true, false, true })
     expect('passes dms and mentions', left({ dms = true, mentions = true }), { false, true, false, false })
-    expect('passes all three', left({ dms = true, channels = true, mentions = true }), { false, true, false, true })
-    local set = { dms = true }
-    expect('with', filters.with(set, 'channels'), { dms = true, channels = true })
-    expect('with leaves its argument', set, { dms = true })
-    local me = 'U0ME'
-    expect('keeps without mentions on', filters.keeps_message({ text = 'hi' }, { dms = true }, nil, false), true)
-    expect('keeps a mention', filters.keeps_message({ text = 'hey <@U0ME> look' }, { mentions = true }, me, false), true)
-    expect('keeps a named mention', filters.keeps_message({ text = '<@U0ME|max> look' }, { mentions = true }, me, false), true)
-    expect('keeps no other mention', filters.keeps_message({ text = '<@U0MEX> look' }, { mentions = true }, me, false), false)
-    expect('keeps no plain text', filters.keeps_message({ text = 'look' }, { mentions = true }, me, false), false)
-    expect('keeps all of a DM', filters.keeps_message({ text = 'look' }, { mentions = true }, nil, true), true)
-    expect('keeps unknown without your id', filters.keeps_message({ text = 'look' }, { mentions = true }, nil, false), nil)
+    -- a switch: on, off again; DMs and channels are one choice, mentions goes with either
+    local set = { dms = true, mentions = true }
+    expect('flip on', filters.flip({}, 'mentions'), { mentions = true })
+    expect('flip off', filters.flip(set, 'mentions'), { dms = true })
+    expect('flip to the other kind', filters.flip(set, 'channels'), { channels = true, mentions = true })
+    expect('flip back', filters.flip({ channels = true }, 'dms'), { dms = true })
+    expect('flip of nothing', filters.flip(nil, 'dms'), { dms = true })
+    expect('flip leaves its argument', set, { dms = true, mentions = true })
+    -- what an unread list asks Slack for: the kind alone, group DMs with the DMs
+    expect('kind', { filters.kind({ dms = true, mentions = true }) or 'none', filters.kind({ channels = true }) or 'none',
+      filters.kind({ mentions = true }) or 'none', filters.kind(nil) or 'none' }, { 'dms', 'channels', 'none', 'none' })
+    expect('types', { filters.types({ dms = true }) or 'none', filters.types({ channels = true, mentions = true }) or 'none',
+      filters.types({ mentions = true }) or 'none', filters.types(nil) or 'none' }, { 'dms,groups', 'channels', 'none', 'none' })
   end
 end
 count('slack filters', 1)

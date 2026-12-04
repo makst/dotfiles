@@ -4,7 +4,7 @@
 -- triage), the unread threads, a channel, a search or the saved items (Later); everything done from it goes
 -- through that workspace (`--workspace`). A view is a source saved under a name, in this Mac's
 -- ~/.config/dotfiles/slack-views.lua; a view whose source is dms, channels or mentions is a filter instead
--- (user/slack/filters): a switch that narrows the unread, triage and conversation lists in nvim, the set that
+-- (user/slack/filters): a switch that narrows the unread and triage lists in nvim, the set that
 -- is on kept per workspace while nvim runs (on, below). Used by user/slack/keymaps (the keys, which call the M.
 -- functions below) and user/slack/config (:Slack). Relies on `slackcli` on PATH and the JSON its commands print
 -- (each command's --help, "Notes", gives the shape); the rest is plain Lua.
@@ -358,20 +358,36 @@ local function on_of(ws)
   return out
 end
 
--- on_names(ws[, only]): the names of the filters that are on, in the file's order, for the list's bar; only
--- ({ [source] = true }) leaves out the others (a conversation's list, which only mentions narrows)
-local function on_names(ws, only)
+-- on_names(ws): the names of the filters that are on, in the file's order, for the list's bar
+local function on_names(ws)
   local set, out = on[ws] or {}, {}
   for _, f in ipairs(filter_views(ws)) do
-    if set[f.source] and (not only or only[f.source]) and not vim.tbl_contains(out, f.name) then table.insert(out, f.name) end
+    if set[f.source] and not vim.tbl_contains(out, f.name) then table.insert(out, f.name) end
   end
   return out
 end
 
--- narrow(buf): the list's rows from all and the filters that are on (defined below whoami, which it may ask);
+-- narrow(buf): the list's rows from all and the filters that are on (defined with the sidebar's switches);
 -- filtered_more(state): how many unread conversations the filters leave that the list didn't read (below the
 -- summary, which it counts)
 local narrow, filtered_more
+
+-- whole(state): true for a list whose answer is the unread conversations (it fills the summary by itself)
+local function whole(state)
+  local src = sources[state.kind]
+  return src and src.unread
+end
+
+-- stale(state): whether an unread list's answer isn't the one the filters on now want. state.types is what
+-- its answer was asked with (filters.types: a kind alone, nil for every kind). An answer of every kind serves a
+-- kind filter too, unless it left conversations unread (state.more): then that kind's may be among them, and
+-- asking for the kind alone reads its first 15. An answer of one kind serves only that kind's filter.
+local function stale(state)
+  if not whole(state) then return false end
+  local want = filters.types(on_of(state.ws))
+  if state.types == want then return false end
+  return state.types ~= nil or (state.more or 0) > 0
+end
 
 -- list_title(state): what the list's status line calls it: the workspace and the view, source, channel or search
 local function list_title(state)
@@ -480,7 +496,7 @@ local function render(buf)
   end
   -- the filters that are on and narrow this list, by name; a list they don't narrow says they are off here
   local takes = filters.takes(state.kind)
-  local named = on_names(state.ws, takes == 'messages' and { mentions = true } or nil)
+  local named = on_names(state.ws)
   if #lines == 0 and state.loading then
     lines = { 'Asking Slack…' }
   elseif #lines == 0 and takes and #named > 0 and #state.all > 0 then
@@ -534,9 +550,10 @@ local function render(buf)
   local shown = vim.tbl_count(read)
   local more = state.more or 0
   -- narrowed by filters, the conversations not read are those of the summary the filters leave
-  if takes == 'conversations' and #named > 0 then more = filtered_more(state) end
+  if takes and #named > 0 then more = filtered_more(state) end
   -- then the names of the filters that are on, after the place, as mail's bar has them; a list they don't
-  -- narrow (Later, a search, the threads) says so, so a switch left on isn't taken for one that hides tasks
+  -- narrow (a conversation, Later, a search, the threads) says so, so a switch left on isn't taken for one that
+  -- hides messages or tasks
   local names = ''
   if takes and #named > 0 then
     names = ' · ' .. table.concat(named, ' · ')
@@ -650,12 +667,20 @@ local function is_dm(c)
 end
 
 -- absorb(ws, data, partial): takes an unread answer into summary. An answer of every type replaces it; one of
--- some types (partial) only adds and updates, as it can't tell what the others' state is.
+-- some types (partial) can't tell what the others' state is: true only adds and updates, a kind ('dms' or
+-- 'channels', an answer of every unread conversation of that kind) replaces that kind's and leaves the other's.
 local function absorb(ws, data, partial)
   local s = restore(ws) or { convs = {} }
   summary[ws] = s
   local before = s.convs
-  if not partial then s.convs = {} end
+  if not partial then
+    s.convs = {}
+  elseif partial ~= true then
+    s.convs = {}
+    for id, c in pairs(before) do
+      if c.dm ~= (partial == 'dms') then s.convs[id] = c end
+    end
+  end
   for _, c in ipairs(data.unread_channels or {}) do
     local mentions = c.mention_count or 0
     local n = c.unread_count or (c.messages and #c.messages) or nil
@@ -744,16 +769,20 @@ local function last_answer(state)
   return results[key]
 end
 
--- fetch(state, ok, fail, quiet): asks slackcli for the list's source and calls ok(rows, more) with the rows (not
--- sorted) and how many unread conversations weren't read; fail() after a failure, which run shows. It touches
--- no buffer, so reload (a list on screen) and prefetch (nothing on screen) both use it.
-local function fetch(state, ok, fail, quiet)
+-- fetch(state, ok, fail, quiet[, set]): asks slackcli for the list's source and calls ok(rows, more) with the
+-- rows (not sorted) and how many unread conversations weren't read; fail() after a failure, which run shows. It
+-- touches no buffer, so reload (a list on screen) and prefetch (nothing on screen) both use it. set: the filters
+-- on, for an unread list: with a kind filter (filters.types) Slack is asked for that kind alone, so the
+-- conversations read (src.max) are all of that kind.
+local function fetch(state, ok, fail, quiet, set)
   local ws = state.ws
   local src = sources[state.kind]
   if src and src.unread then
     local args = { 'conversations', 'unread', '--messages', '--max-conversations', tostring(src.max), '--limit', '50' }
+    local types = filters.types(set)
+    if types then vim.list_extend(args, { '--types', types }) end
     run(ws, args, function(data)
-      absorb(ws, data)
+      absorb(ws, data, filters.kind(set))
       local rows, more = {}, 0
       for _, c in ipairs(data.unread_channels or {}) do
         if c.messages then
@@ -842,6 +871,9 @@ function M.reload(buf, on_done, quiet)
   end
   state.loading, state.dropped, state.asked = true, {}, os.time()
   render(buf)
+  -- an unread list asks for the kind the filters want; an answer prefetch is bringing (pending) is of every kind
+  local key = result_key(state)
+  local set = whole(state) and not (key and pending[key]) and on_of(state.ws) or nil
   local function fail()
     state.loading, state.want_group = false, nil
     if vim.api.nvim_buf_is_valid(buf) then render(buf) end
@@ -864,9 +896,10 @@ function M.reload(buf, on_done, quiet)
       local row = state.rows[vim.api.nvim_win_get_cursor(w)[1]]
       if row then at[w] = row.channel .. '/' .. row.ts end
     end
-    state.all, state.more = rows, more
+    state.all, state.more, state.types = rows, more, filters.types(set)
     narrow(buf)
-    remember(state, rows, more)
+    -- what is kept for the next time the list opens is the answer of every kind
+    if not state.types then remember(state, rows, more) end
     render(buf)
     state.want_group = nil
     sidebar.refresh()
@@ -878,16 +911,16 @@ function M.reload(buf, on_done, quiet)
     look.paint(buf)
     lookup(state.ws, rows, function() if vim.api.nvim_buf_is_valid(buf) then render(buf) end end)
     if on_done then on_done() end
-    if state.again then
+    -- again: asked for meanwhile; stale: a filter was switched while Slack was asked
+    if state.again or stale(state) then
       state.again = nil
       M.reload(buf, nil, true)
     end
   end
-  local key = result_key(state)
   if key and pending[key] then
     table.insert(pending[key], { done, fail })
   else
-    fetch(state, done, fail, quiet)
+    fetch(state, done, fail, quiet, set)
   end
 end
 
@@ -1039,12 +1072,6 @@ function M.open(ws, kind, arg, title, focus, group)
   end
   local function go_or_page()
     if go() or kind ~= 'channel' or not lists[buf] or #lists[buf].latest > 0 then return end
-    -- the list has it, but a filter hides it: say so rather than page back for it
-    for _, row in ipairs(lists[buf].all) do
-      if row_id(row) == focus then
-        return vim.notify('The message is hidden by the mentions filter: switch it off in the sidebar', vim.log.levels.INFO)
-      end
-    end
     local sec, us = focus:match('/(%d+)%.(%d+)$')
     if not sec then return end
     us = tonumber(us) + 1
@@ -1235,12 +1262,6 @@ local function ask_counts(ws)
     end })
 end
 
--- whole(state): true for a list whose answer is every unread conversation (it fills the summary by itself)
-local function whole(state)
-  local src = sources[state.kind]
-  return src and src.unread
-end
-
 -- ask_missing(): the counts of each workspace nothing has brought yet, unless the list on the right will
 local function ask_missing()
   local _, cur = tab_list()
@@ -1310,27 +1331,35 @@ local function view_badge(s, kind, key, set)
   return tostring(n)
 end
 
--- filter_badge(s, f, set): a filter's count, from the summary s: the unread conversations the filters leave
--- with it on (set as it is when f is on, set with f added when off); in the mentions' colour for mentions. Nil
--- before the summary has come, or for none.
-local function filter_badge(s, f, set)
+-- filter_badge(s, f): a filter's count, from the summary s: the unread conversations it alone leaves (DMs: the
+-- unread DMs), the same whether it or any other is on, so the numbers stay put while you switch; what the
+-- filters on leave together is the unread view's count and the list's bar. In the mentions' colour for
+-- mentions. Nil before the summary has come, or for none.
+local function filter_badge(s, f)
   if not s or not (s.at or s.saved) then return nil end
-  local with = set[f.source] and set or filters.with(set, f.source)
+  local alone = { [f.source] = true }
   local n = 0
   for _, c in pairs(s.convs) do
-    if filters.passes(c, with) then n = n + 1 end
+    if filters.passes(c, alone) then n = n + 1 end
   end
   if n == 0 then return nil end
   return tostring(n), f.source == 'mentions'
 end
 
 -- flip(ws, source), refilter(ws), open_filter(ws, source): the switches. flip is Enter on one in the sidebar:
--- on or off, and every list of the workspace narrowed again from what it has (refilter: nothing is asked of
--- Slack; a reader whose message the filters now hide closes), then the sidebar drawn again. open_filter sets
--- the one filter alone on and opens the unread list.
+-- on or off (DMs and channels: one of the two, filters.flip), and every list of the workspace narrowed again
+-- from what it has (refilter; a reader whose message the filters now hide closes), then the sidebar drawn again.
+-- Slack is asked only by an unread list whose answer doesn't serve the filters on now (stale: it has one kind
+-- and another is wanted, or it left conversations unread and a kind is wanted), quietly, after it is narrowed.
+-- open_filter sets the one filter alone on and opens the unread list.
 local function refilter(ws)
   for buf, st in pairs(lists) do
     if st.ws == ws and vim.api.nvim_buf_is_valid(buf) then
+      -- one that is asking looks again when its answer comes (reload)
+      local ask = not st.loading and stale(st)
+      -- a list of one kind that now wants another shows the last answer of every kind while Slack is asked
+      local last = ask and st.types and last_answer(st)
+      if last then st.all, st.more, st.types = last.rows, last.more, nil end
       narrow(buf)
       local r = st.reader and readers[st.reader]
       if r then
@@ -1339,15 +1368,31 @@ local function refilter(ws)
         if not kept then close_reader(buf) end
       end
       render(buf)
+      if ask then M.reload(buf, nil, true) end
     end
   end
   sidebar.refresh()
 end
 
 local function flip(ws, source)
-  on[ws] = on[ws] or {}
-  on[ws][source] = not on[ws][source] or nil
+  on[ws] = filters.flip(on[ws], source)
   refilter(ws)
+end
+
+-- narrow(buf): state.rows from state.all and the filters that are on, in nvim: in the unread and triage lists
+-- the rows of the conversations filters.passes leaves (a conversation whole or not at all, so e, which marks a
+-- whole conversation read, never touches a row that is hidden), and all of them in every other list or with no
+-- filter on.
+narrow = function(buf)
+  local state = lists[buf]
+  if not state then return end
+  state.all = state.all or state.rows
+  local set = filters.takes(state.kind) and on_of(state.ws) or {}
+  if not next(set) then
+    state.rows = state.all
+  else
+    state.rows = vim.tbl_filter(function(r) return filters.passes(conv_facts(state.ws, r), set) end, state.all)
+  end
 end
 
 open_filter = function(ws, source)
@@ -1386,7 +1431,7 @@ function sidebar.sections()
     local switches = {}
     for _, f in ipairs(fs) do
       local is_on = set[f.source] == true
-      local text, mentions = filter_badge(s, f, set)
+      local text, mentions = filter_badge(s, f)
       table.insert(switches, { id = 'filter\0' .. ws .. '\0' .. f.name, text = (is_on and '● ' or '○ ') .. f.name,
         badge = text, mentions = mentions, unread = is_on, stay = true, open = function() flip(ws, f.source) end })
     end
@@ -1515,38 +1560,6 @@ local function whoami(ws, on_done)
     me[ws or ''], handle[ws or ''] = data.user_id, data.user
     on_done(data.user_id)
   end, { quiet = true })
-end
-
--- narrow(buf): state.rows from state.all and the filters that are on, in nvim: in the unread and triage lists
--- the rows of the conversations filters.passes leaves (a conversation whole or not at all, so e, which marks a
--- whole conversation read, never touches a row that is hidden), in a conversation's own list the messages that
--- mention you (all of a DM), and all of them elsewhere or with no filter on. In a conversation, mentions needs
--- your user id: until whoami has it, every message shows, then the list is narrowed and drawn again.
-narrow = function(buf)
-  local state = lists[buf]
-  if not state then return end
-  state.all = state.all or state.rows
-  local takes = filters.takes(state.kind)
-  local set = takes and on_of(state.ws) or {}
-  if not next(set) then
-    state.rows = state.all
-  elseif takes == 'conversations' then
-    state.rows = vim.tbl_filter(function(r) return filters.passes(conv_facts(state.ws, r), set) end, state.all)
-  else
-    local c = (restore(state.ws) or { convs = {} }).convs[state.channel or '']
-    local dm = (c and c.dm) or (state.channel or ''):match('^D') ~= nil or (state.name or ''):match('^@') ~= nil
-    local mine = me[state.ws or '']
-    if set.mentions and not dm and not mine then
-      state.rows = state.all
-      return whoami(state.ws, function()
-        if lists[buf] == state and vim.api.nvim_buf_is_valid(buf) then
-          narrow(buf)
-          render(buf)
-        end
-      end)
-    end
-    state.rows = vim.tbl_filter(function(r) return filters.keeps_message(r, set, mine, dm) end, state.all)
-  end
 end
 
 -- lookup(ws, rows, on_found): the people a list can't name yet, asked of Slack one at a time and kept with the
@@ -2047,7 +2060,11 @@ local function after(ctx, drop, stay)
   end
   -- what leaves goes from all (the answer) and from rows (what is shown) alike; drop only ever names rows of
   -- the conversation acted on, which the filters show or hide as one
+  -- the answer kept for the next time the list opens (results) is of every kind: when all is one kind's (a
+  -- kind filter asked Slack for it, state.types), what leaves goes from the kept one's own rows
   local before, kept, ids = state.all, nil, {}
+  local key = result_key(state)
+  local had = key and results[key] and state.types and results[key].rows or nil
   if drop then
     for _, r in ipairs(state.all) do
       if drop(r) then
@@ -2059,8 +2076,9 @@ local function after(ctx, drop, stay)
     kept = vim.tbl_filter(function(r) return not drop(r) end, state.all)
     state.all = kept
     state.rows = vim.tbl_filter(function(r) return not drop(r) end, state.rows)
-    local key = result_key(state)
-    if key and results[key] then remember(state, kept, results[key].more) end
+    if key and results[key] then
+      remember(state, had and vim.tbl_filter(function(r) return not drop(r) end, had) or kept, results[key].more)
+    end
   end
   local function settle()
     for _, id in ipairs(ids) do state.acting[id] = nil end
@@ -2073,8 +2091,7 @@ local function after(ctx, drop, stay)
     if drop and state.all == kept then
       state.all = before
       narrow(ctx.list)
-      local key = result_key(state)
-      if key and results[key] then remember(state, before, results[key].more) end
+      if key and results[key] then remember(state, had or before, results[key].more) end
     elseif drop then
       reload_soon(ctx.list)
     end

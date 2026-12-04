@@ -87,21 +87,24 @@ Going through what's unread
    into it, Enter on a view or conversation opens it as the list on the right (the list takes the focus), `R`
    reads the counts again, `,e` hides it.
    The Filters are switches: `○ DMs` is off, `● DMs` on (bold). Enter on one switches it, and the list on the
-   right shows only what the filters leave, staying where it is; nothing is asked of Slack, the rows it has are
-   hidden or shown. The cursor stays in the sidebar, so you can switch several in a row. `DMs` (DMs and group
-   DMs) and `channels` answer one question, so one of them alone keeps that kind and both on is every kind
-   again; `mentions` (conversations that mention you) holds on top of either. In the unread and `triage`
-   lists a conversation is shown whole or not at all, so `e` on a row never marks a hidden one read; in a
-   conversation's own list only `mentions` applies, keeping the messages that mention you by name (`@you`;
-   not `@here`, `@channel` or a group you're in; in a DM every message). Later, a search and `threads` ignore
-   them, and their bar says `(filters off here)`. They stay on when you open another list, until you switch
-   them off, and are off again after a restart; each workspace has its own. The list's bar names the ones that
-   are on (`3 messages · DMs · mentions`), and its `15 of 74 conversations` counts the conversations they
-   leave. A filter's badge is how many unread conversations the filters leave with it on: the ones on now,
-   and for one that is off, what switching it on would leave. The Triage counts, the `unread` view's and the
-   conversations listed follow them too: with `mentions` on only conversations that mention you are listed,
-   and with `DMs` on the Channels section keeps its place with a dim `hidden by the filters` (a `#alert-`
-   section the filters empty goes).
+   right shows only what the filters leave, staying where it is: the rows it has are hidden or shown at once.
+   The cursor stays in the sidebar, so you can switch several in a row. `DMs` (DMs and group DMs) and
+   `channels` are one choice, the kind of conversation: switching one on switches the other off. `mentions`
+   (conversations that mention you, `@channel` and `@here` included, as Slack counts them) holds on top of
+   either. They narrow the unread and `triage` lists, where a conversation is shown whole or not at all, so
+   `e` on a row never marks a hidden one read, and a conversation that mentions you comes with all its unread
+   messages. A conversation's own list, Later, a search and `threads` show everything, and their bar says
+   `(filters off here)`. They stay on when you open another list, until you switch them off, and are off again
+   after a restart; each workspace has its own. The list's bar names the ones that are on
+   (`3 messages · DMs · mentions`), and its `15 of 74 conversations` counts the conversations they leave.
+   An unread list reads 15 conversations. With `DMs` or `channels` on it asks Slack for that kind alone, so
+   the 15 are all of that kind: `R` does, and switching the filter does by itself, in the background, when
+   the list had left conversations unread or holds the other kind (the bar says `refreshing`).
+   A filter's badge is how many unread conversations it leaves by itself (`DMs 1`: one unread DM), the same
+   whichever filters are on; what the ones on leave together is the `unread` view's count. The Triage counts
+   and the conversations listed follow them too: with `mentions` on only conversations that mention you are
+   listed, and with `DMs` on the Channels section keeps its place with a dim `hidden by the filters` (a
+   `#alert-` section the filters empty goes).
    Each section of conversations (a word's channels, Channels, DMs) can be ordered and searched. A dim line under
    its header says how: `by mentions first`. `o` on the header or any line of the section switches to its next
    order and wraps: `mentions first` (then by name), `most unread` (the highest count first, mentions and name
@@ -174,8 +177,8 @@ and `channels`, each of every workspace. A Mac set up before filters has those s
 | `unread` | every unread conversation's unread messages |
 | `triage` | the same, grouped by what `inbox_triage` suggested (mark read, tasks, you decide), a conversation's messages together, its reason at the end of its first row; `vip` selects a group for `e` or `s` ([himalaya](himalaya.md#triage)) |
 | `dms` | a filter: DMs and group DMs only |
-| `channels` | a filter: channels only (with `dms` on as well, every kind) |
-| `mentions` | a filter: the unread conversations that mention you, with all their unread messages; in a conversation, the messages that mention you |
+| `channels` | a filter: channels only (switching it on switches `dms` off, and the other way round) |
+| `mentions` | a filter: the unread conversations that mention you, with all their unread messages |
 | `threads` | the threads you follow with unread replies, one line each (their first message) |
 | `saved` | Later's to-dos (the `todo` view); the end of a row shows triage's title, ✎ your note and ✉ the agent's draft ([himalaya](himalaya.md#working-through-the-tasks)) |
 | `#<channel>`, or a conversation's id | a channel's messages, or a DM's (`gS` saves a DM by its id) |
@@ -268,7 +271,7 @@ Config
 | prefetch | `config/nvim/lua/user/slack/config.lua`, `vim.g.slack_prefetch` | `true` (the default) asks Slack for this Mac's views in the background five seconds after nvim starts or opens its first list (with `slackcli` installed and a workspace logged in), in the nvims that [To look out for](#to-look-out-for) lists; `false` only asks when a list is opened |
 | the logins | the macOS Keychain (service `slackcli`) with `--secret-backend keychain`, else `~/.config/slackcli/workspaces.json` | each workspace's session and which is the default, written by `slackcli auth`; not in the repo, and nothing to link |
 | `slack` | `zsh/functions/slack.zsh` | `nvim +Slack` |
-| nvim's Slack | `config/nvim/lua/user/slack/` | `chat.lua` the lists, reader and writing; `filters.lua` the filters' part that asks nothing: which sources are filters, which lists they narrow, whether a conversation or a message is left; `mrkdwn.lua` Slack's markup as styled text for them; `emoji.lua` Slack's emoji by name, generated from iamcal/emoji-data (its top comment has the command); `keymaps.lua` the keys; `config.lua` `:Slack` and the colours (`SlackReaction`, `SlackReactionMine` for the chips, `SlackLink`, `SlackBold`, `SlackItalic`, `SlackStrike`, `SlackCode`, `SlackQuoteBar` for the reader's text, links to the `Messages*` groups mail's reader uses too, `SlackMention` in the accent, `SlackNew` a channel's new line in the mentions' colour, the rest links to the theme's groups) |
+| nvim's Slack | `config/nvim/lua/user/slack/` | `chat.lua` the lists, reader and writing; `filters.lua` the filters' part that asks nothing: which sources are filters, which lists they narrow, whether a conversation is left, what a switch turns on and off, which kind an unread list asks Slack for; `mrkdwn.lua` Slack's markup as styled text for them; `emoji.lua` Slack's emoji by name, generated from iamcal/emoji-data (its top comment has the command); `keymaps.lua` the keys; `config.lua` `:Slack` and the colours (`SlackReaction`, `SlackReactionMine` for the chips, `SlackLink`, `SlackBold`, `SlackItalic`, `SlackStrike`, `SlackCode`, `SlackQuoteBar` for the reader's text, links to the `Messages*` groups mail's reader uses too, `SlackMention` in the accent, `SlackNew` a channel's new line in the mentions' colour, the rest links to the theme's groups) |
 | how messages look | `config/nvim/lua/user/messages/` | shared with mail: `markdown.lua` mail's Markdown as styled text (mrkdwn.lua's shape); `wrap.lua` lays styled text out in lines of a width, with an indent or a quote's bar on each; `cache.lua` the messages cache (`get`, `put`, `folder`, `clear`; its top comment says what it writes); `files.lua` a message's files in yazi (`gf`); `triage.lua` the `triage` view's groups, `ip` / `ap` and what `e` / `s` tell `inbox_triage` ([himalaya](himalaya.md#config)); `look.lua` the initials, day lines, current-message bar, status line (a lualine extension, listed in `lualine.lua`) and winbar focus; `config.lua` the colours `MessagesAvatar1`–`6` and `MessagesName1`–`6` (made from the theme's red, yellow, green, cyan, blue and magenta), `MessagesQuiet` (times, bots, the day lines' rule: the comment colour without italics), `MessagesBar`, `MessagesBold`, `MessagesItalic`, `MessagesStrike`, `MessagesCode`, `MessagesLink` (underlined in the accent) and `MessagesQuoteBar` for both readers' text, `MessagesDay` (bold, the text colour), `MessagesDayRule`, `MessagesWinBar`, `MessagesStatus*`, `MessagesSide*` and `MessagesBadge*` for the sidebar |
 | the sidebar | `config/nvim/lua/user/messages/sidebar.lua`, `keymaps.lua` | the window on the left (30 columns, manual folds), its keys, and the orders and searches of its sections, shared with mail; Slack's part is at the end of `chat.lua`'s lists: which views and conversations, the counts, and what each order sorts by |
 | the sidebar's orders | `~/.local/state/nvim/messages/sidebar.json` | written by `user/messages/sidebar.lua` when `o` changes a section's order, shared with mail: `{ "slack": { "<section key>": "<order>" } }`, the key naming the workspace and the section; read at first use, a missing or broken file meaning every default. The search text is kept in memory only |
@@ -298,12 +301,11 @@ To look out for
 - `e` in the threads view only takes the thread off the list: Slack keeps it unread (slackcli can't mark a
   thread read), so it's back after `R`.
 - The `mentions` filter keeps a conversation that mentions you with all its unread messages, not only the ones
-  with the mention (in a conversation's own list, only those).
-- The filters narrow what the unread list has read: the first 15 conversations. With `DMs` on, an unread DM
-  slackcli didn't read yet isn't in the list until `R` after `e` reads further; the bar's `of 7
-  conversations` and the sidebar's DMs count every one.
-- `e` in a conversation with `mentions` on marks it read up to that message, the hidden messages before it too:
-  Slack keeps one read cursor per conversation.
+  with the mention.
+- The `mentions` filter narrows what the unread list has read: the first 15 conversations, the ones that
+  mention you first, so more than 15 of those wait for `R` after `e`. `DMs` and `channels` ask Slack for
+  their kind alone; after `R` with one of them on, the sidebar's counts of the other kind are as old as the
+  last answer of every kind (at most 5 minutes with the sidebar open).
 - The sidebar's counts are as old as the last unread list or the last 5-minute ask; only the conversations an
   unread list read (the first 15) have a number, the others a `•`. A number stays when the counts are asked
   without the messages (a channel's or a search's tab), until the conversation is marked read, so it can be
@@ -374,9 +376,13 @@ Decisions
 - **Filters are switches, not views**: a list is a place (the unread or triage list, a conversation) and the
   filters on top of it, as in mail ([himalaya](himalaya.md#decisions)). As views, `DMs` replaced the list;
   as switches, it narrows what you are looking at and stays when you move on. They hide rows nvim already
-  has rather than ask Slack again: an unread list takes 20–30 s to ask, and every row carries what the filters
-  need (its conversation's kind and mentions from the same answer), so a switch is instant; the price is that
-  the list only narrows the 15 conversations it read (the counts still cover every one). A filter is a view
+  has before anything is asked: an unread list takes 20–30 s to ask, and every row carries what the filters
+  need (its conversation's kind and mentions from the same answer), so a switch is instant. Slack is asked
+  again, for the kind alone, only when the 15 conversations read can't hold all of that kind: narrowing them
+  alone showed one DM under a badge of five, and `R` read the same 15 again. `DMs` and `channels` are one
+  choice, not two switches: both on meant every kind, so the second switch widened the list. A conversation's
+  own list ignores the filters: `mentions` there hid a channel's messages, all of them when the mention was
+  an `@channel`. A badge is the filter's own count, so the numbers don't move while you switch. A filter is a view
   whose source is `dms`, `channels` or `mentions`, not a `'*'` mailbox as in mail: Slack's view file has
   already used `'*'` for every workspace, and those three are the only sources that narrow the unread list by
   something each conversation says, so a Mac's own file turned into switches by itself with no edit. Later,
