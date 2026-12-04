@@ -11,6 +11,10 @@ local function colours()
   vim.api.nvim_set_hl(0, 'MailMarks', { link = 'MessagesQuiet', default = true })
   vim.api.nvim_set_hl(0, 'MailDate', { link = 'MessagesQuiet', default = true })
   vim.api.nvim_set_hl(0, 'MailSubject', { bold = true, default = true })
+  -- the • of an unread mail a person sent to your own address, and the line above what you saw last time: the
+  -- colour of Slack's mentions and of its new line
+  vim.api.nvim_set_hl(0, 'MailToMe', { link = 'MessagesBadgeMention', default = true })
+  vim.api.nvim_set_hl(0, 'MailNew', { link = 'MessagesBadgeMention', default = true })
 end
 colours()
 -- a colour scheme clears the groups it doesn't set

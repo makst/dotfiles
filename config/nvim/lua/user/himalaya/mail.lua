@@ -7,7 +7,12 @@
 -- Markdown, macOS's textutil into text when pandoc is missing, and the reader lays it out itself
 -- (user/messages/markdown and user/messages/wrap, as Slack's reader does); the rest is plain Lua.
 --
--- Nothing is kept between sessions: each list asks himalaya again (R). Opening a message marks nothing: it stays
+-- Each list asks himalaya again (R, and every 5 minutes while it is on screen); what it showed last is kept in
+-- the messages cache (user/messages/cache, tool 'mail': `list:<mailbox>:<search>` the first page's envelopes,
+-- `visit:list:…` the newest mail it had shown, `boxes` the sidebar's mailboxes and counts, `me` the account's
+-- address), so a list opens with its last answer at once; a message's text is kept in memory only (msgs).
+-- A list's lines are rows of one or more envelopes (arrange: threads, runs of one sender's mails; za opens
+-- one). u takes the last action back (undos). Opening a message marks nothing: it stays
 -- unread until e (read), s (starred and read) or U (unread) says what was done with it. An action (mark, star,
 -- move, delete) is done in the list and the reader first, which show the next message at once, and then asked of
 -- himalaya; if that fails, the list is reloaded and the error shown. Writing is a buffer of headers and a body; :w asks whether to send it or save it to the drafts, and
@@ -84,7 +89,9 @@ end
 -- after a failure is shown (with its message); opts.relearn is for a list's reload on a store: a mailbox-not-found
 -- the first time for an account (its ids weren't learned, a `mailbox list` at start failed) learns the ids again
 -- and calls opts.relearned() instead of showing the error; opts.stdin is given to the command; opts.raw runs it without --json and calls
--- on_done(stdout), for `message compose` printing the message it built.
+-- on_done(stdout), for `message compose` printing the message it built. A command that failed to get the
+-- login's token (`Secret command error`: the token ran out and several commands renewed it at once) is run
+-- again once, a second or two later.
 local run
 local relearned = {}
 function run(account, args, on_done, opts)
@@ -117,6 +124,12 @@ function run(account, args, on_done, opts)
       if res.code ~= 0 and res.code ~= 3 then
         local msg = type(data) == 'table' and data.error or vim.trim(res.stderr or '')
         msg = msg ~= '' and msg or ('exit ' .. res.code)
+        -- several commands started together each ask for the login's token; when it has just run out they renew
+        -- it at the same time and all but one fail. Once is tried again, a moment later, before it is an error.
+        if msg:find('Secret command error', 1, true) and not opts.again then
+          return vim.defer_fn(function() run(account, args, on_done, vim.tbl_extend('force', opts, { again = true, quiet = true })) end,
+            1500 + math.random(0, 1000))
+        end
         if opts.relearn and stores[account] and not relearned[account] and msg:find('mailbox-not-found', 1, true) then
           relearned[account] = true
           return run(account, { 'mailbox', 'list' }, function(d)
@@ -150,6 +163,13 @@ local function fit(text, width)
     text = text .. '…'
   end
   return text .. string.rep(' ', width - vim.fn.strdisplaywidth(text))
+end
+
+-- unseen(text): text without the characters that take no room and that nvim would draw as <200b>: zero-width
+-- spaces and non-joiners, the byte-order mark, the combining grapheme joiner and soft hyphens, which
+-- newsletters pad their preview lines with (the zero-width joiner stays: emoji are built with it)
+local function unseen(text)
+  return (text:gsub('\226\128[\139\140]', ''):gsub('\239\187\191', ''):gsub('\205\143', ''):gsub('\194\173', ''))
 end
 
 -- stamp(iso): himalaya's date (2026-11-26T10:00:00Z or with an offset) as unix time; nil when it isn't one
@@ -195,59 +215,341 @@ local function has_flag(env, flag)
 end
 
 -- automated(email): true for an address that only sends (no-reply, notifications, mailer-daemon, a calendar's
--- notification): the part before the @ holds one of those words as a whole, with prefixes or suffixes after
--- - . _ or + (no-reply-aws, calendar-notification, donotreply)
+-- notification, a service's or newsletter's sender): the part before the @ holds one of those words as a whole,
+-- with prefixes or suffixes after - . _ or + (no-reply-aws, calendar-notification, donotreply)
 local function automated(email)
   local local_part = (email or ''):match('^([^@]+)@')
   if not local_part then return false end
   local text = '-' .. local_part:lower():gsub('[._+]', '-') .. '-'
-  for _, pattern in ipairs({ '%-no%-?reply%-', '%-do%-?not%-?reply%-', '%-notifications?%-', '%-mailer%-?daemon%-' }) do
+  for _, pattern in ipairs({ '%-no%-?reply%-', '%-do%-?not%-?reply%-', '%-notifications?%-', '%-mailer%-?daemon%-',
+    '%-service%-', '%-alerts?%-', '%-newsletters?%-', '%-digest%-', '%-updates?%-', '%-bounces?%-' }) do
     if text:find(pattern) then return true end
   end
   return false
 end
 
--- render(buf): writes a list buffer's envelopes, one line each: a gutter of 4 columns with • unread (bold, the
--- normal colour), * flagged and  attachment (a paperclip, Nerd Font; quiet) in the first three, the time (ending at column 9 as in
--- Slack's list), the sender (short, 16 columns, with an avatar) and the subject. A sender that only sends
--- (automated) has the whole row quiet, the • still bold. Where a mailbox's days mostly have one message
--- (look.dated) the day goes in the row after the marks, `•* Thu 27 Nov 14:02  ` (left out where the row above has
--- it; four columns wider than Slack's, which has no marks there), else each day has a line above its first message
--- (user/messages/look). The recipient in the sent and drafts mailboxes isn't known here, so always the sender.
--- Columns are computed from the line, as • and  take 3 bytes.
-local function render(buf)
+-- me[account] = the account's own address, lower case (false while it isn't known): what `message compose` puts
+-- in From. Kept in the messages cache, so the first list of an nvim has it at once, and asked once per nvim.
+local me = {}
+local render
+
+-- ask_me(account): finds out the account's address, then draws the account's lists again
+local function ask_me(account)
+  if me[account] ~= nil then return end
+  me[account] = cache.get('mail', account, 'me') or false
+  run(account, { 'message', 'compose', '--body', '' }, function(t)
+    local from = type(t.from) == 'table' and (t.from.email or (t.from[1] and t.from[1].email)) or nil
+    if not from or from:lower() == me[account] then return end
+    me[account] = from:lower()
+    cache.put('mail', account, 'me', me[account])
+    for buf, st in pairs(lists) do
+      if st.account == account and vim.api.nvim_buf_is_valid(buf) then render(buf) end
+    end
+  end, { quiet = true })
+end
+
+local function mine(account, a) return a ~= nil and me[account] and (a.email or ''):lower() == me[account] end
+
+-- to_me(account, env): the mail names the account's own address in To (not a group's, which a list expands)
+local function to_me(account, env)
+  for _, a in ipairs(env.to or {}) do
+    if mine(account, a) then return true end
+  end
+  return false
+end
+
+-- clean_name(name): a sender's name without what mail programs wrap it in: Google Groups' " via <group>", quotes
+-- around it and a bracket at its end ("'App Store Connect' via AppStore" is App Store Connect)
+local function clean_name(name)
+  local out = vim.trim(name or ''):gsub('%s+via%s.*$', '')
+  out = vim.trim(out):gsub('^[\'"]+', ''):gsub('[\'"]+$', '')
+  local bare = vim.trim((out:gsub('%s*%b()%s*$', '')))
+  return bare ~= '' and bare or vim.trim(out)
+end
+
+-- person(name, email): whether the name is a person's rather than a company's or a product's: two to four words
+-- of letters, none of them a word companies sign with (Stripe Support, Northwind Team, App Store Connect), and
+-- either one of them is in the address before the @ (ada.lindqvist@…, alindqvist@…) or each is written as a
+-- name is (Ada Lindqvist, not IT Administrator). A name it takes for a company's is shown whole, which is never
+-- wrong; a company it takes for a person (Northwind Berlin: Northwind B.) still reads.
+local signs = {}
+for word in ('the support team service services customer customers administrator admin notifications notification ' ..
+  'store connect council group sales billing security news newsletter info office payroll accounts account mail ' ..
+  'press legal help community club inc ltd gmbh llc bv ag se app apps cloud bot alerts updates'):gmatch('%S+') do
+  signs[word] = true
+end
+local function person(name, email)
+  local words = vim.split(name, '%s+')
+  if #words < 2 or #words > 4 or automated(email) then return false end
+  local written = true
+  for _, w in ipairs(words) do
+    if not w:match("^[%a\128-\255][%a\128-\255.'%-]*,?$") or signs[vim.fn.tolower(w)] then return false end
+    written = written and w:match("^[%u\128-\255][%l\128-\255.'%-]+,?$") ~= nil
+  end
+  if written then return true end
+  -- a part of the address is one of the words, alone or with an initial or two, not inside a longer word
+  local parts = vim.split(((email or ''):match('^([^@]+)@') or ''):lower(), '[._+-]')
+  for _, w in ipairs(words) do
+    local word = vim.fn.tolower(w):gsub('[.,]', '')
+    for _, part in ipairs(parts) do
+      local from, to = part:find(word, 1, true)
+      if #word >= 3 and from and (from == 1 or to == #part) and #part - #word <= 2 then return true end
+    end
+  end
+  return false
+end
+
+-- sender_name(a): an address as a list's row names it: a person as Slack's list does (look.short: Penelope C.),
+-- a company or product whole (Northwind Traders Council; fit cuts it), and an address without a name by its
+-- handle (ada.lindqvist: Ada L.) or, when it only sends, by where it is from (service@example.com: Example)
+local function sender_name(a)
+  if not a then return '' end
+  local name = clean_name(a.name)
+  if name ~= '' and name ~= a.email then return person(name, a.email) and look.short(name) or name end
+  local local_part, domain = (a.email or ''):match('^([^@]+)@(.+)$')
+  if not local_part then return a.email or '' end
+  if not automated(a.email) then return look.short(local_part) end
+  local parts = vim.split(domain, '.', { plain = true })
+  local label = parts[#parts - 1] or parts[1]
+  if #parts >= 3 and vim.tbl_contains({ 'co', 'com', 'org', 'ac', 'gov' }, label) then label = parts[#parts - 2] end
+  return label:sub(1, 1):upper() .. label:sub(2)
+end
+
+-- subject_key(subject): the subject without its reply and forward marks (Re:, AW:, Sv:, Fwd: …), lower case,
+-- and whether it had one
+local reply_marks = { re = true, aw = true, sv = true, fw = true, fwd = true, wg = true, antw = true, tr = true, rv = true }
+local function subject_key(subject)
+  local s, reply = vim.trim((subject or ''):lower():gsub('%s+', ' ')), false
+  while true do
+    local mark, rest = s:match('^(%a+):%s*(.*)$')
+    if not (mark and reply_marks[mark]) then break end
+    s, reply = rest, true
+  end
+  return s, reply
+end
+
+-- run_subject(envs): one subject for a run of mails from one sender: the words they all start and end with
+-- around a … ("Your invoice … is ready"), the newest's when they share fewer than two
+local function run_subject(envs)
+  local split = {}
+  for i, e in ipairs(envs) do split[i] = vim.split(vim.trim(((e.subject or ''):gsub('%s+', ' '))), ' ') end
+  local first = split[1]
+  local function same(get)
+    local word = get(first)
+    if not word then return false end
+    for i = 2, #split do
+      if get(split[i]) ~= word then return false end
+    end
+    return true
+  end
+  local pre = 0
+  while same(function(w) return w[pre + 1] end) do pre = pre + 1 end
+  local whole = true
+  for i = 2, #split do whole = whole and #split[i] == #first end
+  if pre == #first and whole then return envs[1].subject or '' end
+  local suf = 0
+  while same(function(w) return #w - suf > pre and w[#w - suf] or nil end) do suf = suf + 1 end
+  if pre + suf < 2 then return envs[1].subject or '' end
+  local head = table.concat(vim.list_slice(first, 1, pre), ' ')
+  local tail = table.concat(vim.list_slice(first, #first - suf + 1, #first), ' ')
+  return vim.trim(head .. ' … ' .. tail)
+end
+
+local function refs_of(env)
+  local r = env.inReplyTo
+  return type(r) == 'table' and r or (type(r) == 'string' and r ~= '' and { r } or {})
+end
+
+-- arrange(state): orders state.envelopes for the list and says what each line is, state.rows[line] = { from, to,
+-- group, member }: the envelopes from..to of state.envelopes, more than one for a group shown folded. The
+-- newest comes first; the mails of a thread (one answers another on the page, or they share a subject and one
+-- is a reply) stand together where its newest is, and so do three or more mails of one day from a sender that
+-- only sends (a run). A group is one line until za opens it (state.open[group.key]), then a line per mail,
+-- member counting them. A triage view keeps its own order and has no groups.
+local function arrange(state)
+  local envs, rows = state.envelopes, {}
+  state.rows = rows
+  if state.triage then
+    for i = 1, #envs do rows[i] = { from = i, to = i } end
+    return
+  end
+  local at = {}
+  for i, e in ipairs(envs) do at[e] = { stamp(e.date) or 0, i } end
+  table.sort(envs, function(a, b)
+    if at[a][1] ~= at[b][1] then return at[a][1] > at[b][1] end
+    return at[a][2] < at[b][2]
+  end)
+  -- threads: a union of the mails that answer one another, and of those with one subject when one is a reply
+  local parent, by_mid, by_subject = {}, {}, {}
+  local function find(x)
+    while parent[x] ~= x do
+      parent[x] = parent[parent[x]]
+      x = parent[x]
+    end
+    return x
+  end
+  local function union(a, b)
+    a, b = find(a), find(b)
+    if a ~= b then parent[math.max(a, b)] = math.min(a, b) end
+  end
+  for i, e in ipairs(envs) do
+    parent[i] = i
+    if e.messageId then by_mid[e.messageId] = i end
+  end
+  for i, e in ipairs(envs) do
+    local refs = refs_of(e)
+    for _, r in ipairs(refs) do
+      if by_mid[r] then union(by_mid[r], i) end
+    end
+    local key, reply = subject_key(e.subject)
+    if #key >= 4 then
+      local s = by_subject[key] or { members = {}, reply = false }
+      by_subject[key] = s
+      table.insert(s.members, i)
+      s.reply = s.reply or reply or #refs > 0
+    end
+  end
+  for _, s in pairs(by_subject) do
+    if s.reply then
+      for k = 2, #s.members do union(s.members[1], s.members[k]) end
+    end
+  end
+  local groups, of = {}, {}
+  for i in ipairs(envs) do
+    local root = find(i)
+    groups[root] = groups[root] or { kind = 'thread', members = {} }
+    table.insert(groups[root].members, i)
+  end
+  for root, g in pairs(groups) do
+    if #g.members > 1 then
+      g.key = 't:' .. (subject_key(envs[root].subject))
+      for _, i in ipairs(g.members) do of[i] = g end
+    end
+  end
+  -- runs: the mails left, by sender and day
+  local runs = {}
+  for i, e in ipairs(envs) do
+    local email = e.from and e.from[1] and e.from[1].email
+    if not of[i] and automated(email) then
+      local key = 'r:' .. email:lower() .. ':' .. os.date('%Y-%m-%d', at[e][1])
+      runs[key] = runs[key] or { kind = 'run', key = key, members = {} }
+      table.insert(runs[key].members, i)
+    end
+  end
+  for _, g in pairs(runs) do
+    if #g.members >= 3 then
+      for _, i in ipairs(g.members) do of[i] = g end
+    end
+  end
+  local out, placed = {}, {}
+  for i, e in ipairs(envs) do
+    local g = of[i]
+    if not g then
+      table.insert(out, e)
+      table.insert(rows, { from = #out, to = #out })
+    elseif not placed[g] then
+      placed[g] = true
+      g.n = #g.members
+      local first = #out + 1
+      for _, m in ipairs(g.members) do table.insert(out, envs[m]) end
+      if state.open and state.open[g.key] then
+        for k = 1, g.n do table.insert(rows, { from = first + k - 1, to = first + k - 1, group = g, member = k }) end
+      else
+        table.insert(rows, { from = first, to = #out, group = g })
+      end
+    end
+  end
+  state.envelopes = out
+end
+
+-- line_of(state, index): the line of the list that shows state.envelopes[index]
+local function line_of(state, index)
+  for l, row in ipairs(state.rows or {}) do
+    if index >= row.from and index <= row.to then return l end
+  end
+  return index
+end
+
+-- list_key(state): the list's name in the messages cache: its mailbox and search
+local function list_key(state)
+  return 'list:' .. box(state.account, state.mailbox):lower() .. ':' .. (state.query or '') ..
+      (state.triage and ':triage' or '')
+end
+
+-- render(buf): writes a list buffer's rows (arrange), one line each: a gutter of 4 columns with • unread (bold;
+-- in the mentions' colour when a person wrote to you by address), * flagged and  attachment (a paperclip, Nerd
+-- Font; quiet) in the first three, the time (ending at column 9 as in Slack's list), the sender (sender_name, 16
+-- columns, with an avatar; your own mail says who it went to) and the subject. A folded group is one row, any
+-- unread mail in it making it unread: a thread with ↳ and how many at the end of the sender's column and its
+-- newest mail's sender and subject, a run with × and how many and the subject its mails share (run_subject);
+-- opened (za), its first row has ▾ and the count there, the others ┆. A sender that only sends (automated) has
+-- the whole row quiet, the • still bold. Where a mailbox's days mostly have one message (look.dated) the day
+-- goes in the row after the marks, `•* Thu 27 Nov 14:02  ` (left out where the row above has it; four columns
+-- wider than Slack's, which has no marks there), else each day has a line above its first message
+-- (user/messages/look). A line `▲ new since …` goes under the mails that came since the list was last opened
+-- (state.since). Columns are computed from the line, as • and  take 3 bytes.
+function render(buf)
   local state = lists[buf]
   local lines, rows, stamps = {}, {}, {}
   -- a triage view: grouped by suggestion, each row's reason at its end, the day always in the row
   local function key(env) return triage.key_mail(state.account, env.messageId) end
   state.groups = state.triage and triage.order(state.envelopes, key) or nil
-  for i, env in ipairs(state.envelopes) do stamps[i] = stamp(env.date) end
-  local dated = state.triage or look.dated(stamps, #state.envelopes)
+  arrange(state)
+  local envs = state.envelopes
+  for l, row in ipairs(state.rows) do stamps[l] = stamp(envs[row.from].date) end
+  local dated = state.triage or look.dated(stamps, #state.rows)
   local todo = (state.query or ''):match('is:flagged')
-  local last_day
-  for i, env in ipairs(state.envelopes) do
+  local last_day, new_line
+  for l, row in ipairs(state.rows) do
+    local env, g = envs[row.from], row.group
+    local folded = g ~= nil and row.to > row.from
+    local unread, flagged, attached, direct = false, false, false, false
+    for i = row.from, row.to do
+      local e = envs[i]
+      local from = e.from and e.from[1]
+      local new = not has_flag(e, 'seen')
+      unread, flagged, attached = unread or new, flagged or has_flag(e, 'flagged'), attached or e.hasAttachment
+      direct = direct or (new and to_me(state.account, e) and not mine(state.account, from) and
+        not automated(from and from.email))
+    end
     local from = env.from and env.from[1]
-    local name = from and (from.name or from.email) or ''
-    local unread = not has_flag(env, 'seen')
-    local bullet, flag, attach = unread and '•' or ' ', has_flag(env, 'flagged') and '*' or ' ', env.hasAttachment and '' or ' '
-    local t = stamps[i]
+    local sent = mine(state.account, from) and env.to and env.to[1]
+    local name = sender_name(sent or from)
+    local bullet, flag, attach = unread and '•' or ' ', flagged and '*' or ' ', attached and '' or ' '
+    local t = stamps[l]
     local day = t and os.date('%Y-%m-%d', t)
     local date = (dated and t and day ~= last_day) and look.day(t) or ''
     last_day = day
     local head, c0 = look.head(look.when(t), dated and date or nil, bullet .. flag .. attach)
     local name_col = #head
-    head = head .. fit(look.short(name), 16)
-    table.insert(rows, { unread = unread, quiet = automated(from and from.email), name = name, bullet = #bullet,
-      flag = #bullet, attach = #bullet + #flag, marks_end = #bullet + #flag + #attach, date = c0, date_end = name_col - 2,
-      name_col = name_col, name_end = #head })
-    local line = head .. '  ' .. (env.subject or ''):gsub('[\r\n]', ' ')
+    local tag = folded and ((g.kind == 'run' and '×' or '↳') .. g.n) or g and (row.member == 1 and '▾' .. g.n or '┆') or nil
+    local shown = (sent and 'to ' or '') .. name
+    if tag then
+      head = head .. fit(shown, 15 - vim.fn.strdisplaywidth(tag))
+      rows[l] = { tag = #head + 1 }
+      head = head .. ' ' .. tag
+    else
+      rows[l] = {}
+      head = head .. fit(shown, 16)
+    end
+    local r = rows[l]
+    r.unread, r.direct, r.quiet, r.name = unread, direct, automated(from and from.email), name
+    r.bullet, r.flag, r.marks_end = #bullet, #bullet, #bullet + #flag + #attach
+    r.date, r.date_end, r.name_col, r.name_end = c0, name_col - 2, name_col, #head
+    local subject = folded and g.kind == 'run' and run_subject(vim.list_slice(envs, row.from, row.to)) or env.subject or ''
+    local line = head .. '  ' .. subject:gsub('[\r\n]', ' ')
     local s = state.triage and triage.get(key(env))
     -- in a task list (is:flagged), what's kept about the task: its title, your note, the agent's draft
-    local label = not s and todo and env.messageId and tasks.label(key(env)) or ''
-    rows[#rows].why = (s or label ~= '') and #line or nil
+    local label = not s and todo and not folded and env.messageId and tasks.label(key(env)) or ''
+    r.why = (s or label ~= '') and #line or nil
     if s then line = line .. '  · ' .. (s.kind == 'task' and s.title ~= '' and s.title or s.why or '') end
     if label ~= '' then line = line .. '  · ' .. label end
     table.insert(lines, line)
+    -- the first row that isn't newer than the last visit, with newer ones above it, gets the new line
+    if state.since and not state.triage and not new_line and l > 1 and t and t <= state.since and
+        (stamps[l - 1] or 0) > state.since then
+      new_line = l
+    end
   end
   if #lines == 0 then
     lines = { state.loading and 'Asking mail…' or state.query and 'No message matches ' .. state.query or 'No messages' }
@@ -257,29 +559,50 @@ local function render(buf)
   vim.bo[buf].modifiable = false
   vim.bo[buf].modified = false
   vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+  if new_line then
+    vim.api.nvim_buf_set_extmark(buf, ns, new_line - 1, 0, { virt_lines_above = true, strict = false, virt_lines = { {
+      { '  ▲ new since ' .. look.when(state.since, os.date('%Y-%m-%d', state.since) ~= os.date('%Y-%m-%d')) .. ' ' ..
+        string.rep('─', 400), 'MailNew' } } } })
+  end
   if not dated then look.days(buf, ns, stamps) end
   if state.groups then triage.mark(buf, ns, state.groups) end
-  for i, r in ipairs(rows) do
-    local l = i - 1
-    if r.why then vim.api.nvim_buf_set_extmark(buf, ns, l, r.why, { end_col = #lines[i], hl_group = 'MessagesQuiet', priority = 210 }) end
-    -- the quiet marks: * and @ (the • is the text's colour, bold)
+  for l0, r in ipairs(rows) do
+    local l = l0 - 1
+    if r.why then vim.api.nvim_buf_set_extmark(buf, ns, l, r.why, { end_col = #lines[l0], hl_group = 'MessagesQuiet', priority = 210 }) end
+    -- the quiet marks: * and the paperclip (the • is the text's colour, bold)
     vim.api.nvim_buf_set_extmark(buf, ns, l, r.flag, { end_col = r.marks_end, hl_group = 'MailMarks', priority = 200 })
     vim.api.nvim_buf_set_extmark(buf, ns, l, r.date, { end_col = r.date_end, hl_group = 'MailDate' })
     look.avatar(buf, ns, l, r.name_col, r.name, r.name_end, r.quiet)
+    if r.tag then
+      vim.api.nvim_buf_set_extmark(buf, ns, l, r.tag, { end_col = r.name_end, hl_group = 'MailMarks', priority = 210 })
+    end
     if r.quiet then
-      vim.api.nvim_buf_set_extmark(buf, ns, l, r.name_end, { end_col = #lines[i], hl_group = 'MessagesQuiet' })
+      vim.api.nvim_buf_set_extmark(buf, ns, l, r.name_end, { end_col = #lines[l0], hl_group = 'MessagesQuiet' })
     end
     if r.unread then
       -- bold all through, but an automated row's subject and name stay quiet: only the • stands out
-      vim.api.nvim_buf_set_extmark(buf, ns, l, 0, { end_col = r.quiet and r.bullet or #lines[i], hl_group = 'MailUnread',
+      vim.api.nvim_buf_set_extmark(buf, ns, l, 0, { end_col = r.quiet and r.bullet or #lines[l0], hl_group = 'MailUnread',
         priority = 200 })
     end
+    if r.direct then
+      vim.api.nvim_buf_set_extmark(buf, ns, l, 0, { end_col = r.bullet, hl_group = 'MailToMe', priority = 220 })
+    end
   end
-  local bar = string.format(' page %d  %d of %s%s', state.page, #state.envelopes, state.total or '?',
-    state.query and ('  matching ' .. state.query) or '') .. (state.triage and triage.bar() or '')
+  -- the bar: how many mails are listed, of how many: the mailbox's, or its unread ones in a list of the unread
+  local unread_all = (state.query or ''):match('^%s*is:unread%s*$') and sidebar.unread and sidebar.unread(state.account, state.mailbox)
+  local bar = string.format(' page %d  %d', state.page, #envs)
+  if unread_all then
+    bar = bar .. ' of ' .. math.max(unread_all, #envs) .. ' unread'
+  elseif state.query then
+    bar = bar .. '  matching ' .. state.query
+  else
+    bar = bar .. ' of ' .. (state.total or '?')
+  end
+  if state.cached then bar = bar .. '  as of ' .. look.when(state.cached, os.date('%Y-%m-%d', state.cached) ~= os.date('%Y-%m-%d')) end
+  bar = bar:gsub('%%', '%%%%') .. (state.triage and triage.bar() or '')
   local info = { key = 'mail:' .. state.account, title = function() return state.account .. ': ' .. state.mailbox end,
     busy = function() return state.loading end,
-    span = function(line) if state.envelopes[line] then return line, line end end }
+    span = function(line) if state.rows[line] and #state.envelopes > 0 then return line, line end end }
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do
     look.window(win, 'list', info)
     vim.wo[win].winbar = bar
@@ -314,6 +637,18 @@ function M.reload(buf, page, on_done, quiet)
     if not vim.api.nvim_buf_is_valid(buf) then return end
     state.envelopes = data.envelopes or {}
     state.total = data.total
+    state.cached = nil
+    -- the first page is kept for the next open (M.open shows it while himalaya is asked), and the newest mail
+    -- seen for the next open's new line
+    if state.page == 1 then
+      cache.put('mail', state.account, list_key(state), { envelopes = state.envelopes, total = state.total })
+      local newest = state.seen or 0
+      for _, env in ipairs(state.envelopes) do newest = math.max(newest, stamp(env.date) or 0) end
+      if newest > 0 and newest ~= state.seen then
+        state.seen = newest
+        cache.put('mail', state.account, 'visit:' .. list_key(state), newest)
+      end
+    end
     render(buf)
     sidebar.listed(state.account)
     if on_done then on_done() end
@@ -327,14 +662,14 @@ function M.reload(buf, page, on_done, quiet)
     end })
 end
 
--- is_drafts(account, mailbox, on_done): calls on_done(true) when the mailbox is the account's drafts: named
--- drafts (the role, or Posteo's Drafts) or the one the account marks with the drafts role (Gmail's, in any
--- language). Each account's roles are asked once per nvim.
+-- is_role(account, mailbox, role, on_done): calls on_done(true) when the mailbox is the account's drafts or
+-- trash (role): named so (the role, or Posteo's Drafts) or the one the account marks with that role (Gmail's,
+-- in any language). Each account's roles are asked once per nvim.
 local roles = {}
-local function is_drafts(account, mailbox, on_done)
+local function is_role(account, mailbox, role, on_done)
   local name = mailbox:lower()
-  if name == 'drafts' or name:match('/drafts$') then return on_done(true) end
-  local function check() on_done(roles[account][name] == 'drafts' or roles[account][box(account, mailbox):lower()] == 'drafts') end
+  if name == role or name:match('/' .. role .. '$') then return on_done(true) end
+  local function check() on_done(roles[account][name] == role or roles[account][box(account, mailbox):lower()] == role) end
   if roles[account] then return check() end
   run(account, { 'mailbox', 'list' }, function(data)
     roles[account] = {}
@@ -421,6 +756,34 @@ function M.accounts(on_done)
   end, { quiet = true })
 end
 
+-- close_reader(list): closes the windows showing the list's reader and wipes it
+local function close_reader(list)
+  local state = lists[list]
+  local reader = state and state.reader
+  if reader and vim.api.nvim_buf_is_valid(reader) then vim.api.nvim_buf_delete(reader, { force = true }) end
+  if state then state.reader, state.want = nil, nil end
+end
+
+-- switch(buf, search, kind): the list buffer now lists its mailbox with this search (nil: all of it) and kind
+-- ('triage' or nil). When that isn't what it listed, what it showed goes: the rows (the ones the messages cache
+-- kept for the new search come instead, at once, until himalaya answers), the reader, whose message may not
+-- be in the new list, the open groups. The new line is put where this list's last visit ended.
+local function switch(buf, search, kind)
+  local state = lists[buf]
+  local triaged = kind == 'triage' or nil
+  local changed = not state.listed or state.query ~= search or state.triage ~= triaged
+  state.query, state.triage, state.listed = search, triaged, true
+  if changed then
+    close_reader(buf)
+    local kept, at = cache.get('mail', state.account, list_key(state))
+    state.envelopes, state.total = type(kept) == 'table' and kept.envelopes or {}, type(kept) == 'table' and kept.total or nil
+    state.cached = #state.envelopes > 0 and at or nil
+    state.open, state.page = {}, 1
+  end
+  local seen = cache.get('mail', state.account, 'visit:' .. list_key(state))
+  state.since, state.seen = tonumber(seen), tonumber(seen)
+end
+
 -- open([account, mailbox, search, kind]): the list of an account's mailbox (the default account, the inbox, when
 -- nil) in a tab of its own, or in the window of this tab that already shows a list; with search, only the
 -- messages matching it (a view), else all of them; kind 'triage' (a view's fifth field) groups them by what
@@ -453,13 +816,15 @@ function M.open(account, mailbox, search, kind)
     vim.bo[buf].filetype = 'himalaya'
     vim.bo[buf].bufhidden = 'hide'
     lists[buf] = { account = account, mailbox = mailbox, page = 1, envelopes = {} }
-    is_drafts(account, mailbox, function(drafts) if lists[buf] then lists[buf].drafts = drafts end end)
+    is_role(account, mailbox, 'drafts', function(yes) if lists[buf] then lists[buf].drafts = yes end end)
+    is_role(account, mailbox, 'trash', function(yes) if lists[buf] then lists[buf].trash = yes end end)
     vim.api.nvim_create_autocmd('BufWipeout', { buffer = buf, callback = function() lists[buf] = nil end })
     -- a list hidden while a sync brought something in is read again when it is shown
     vim.api.nvim_create_autocmd('BufWinEnter', { buffer = buf, callback = function()
       local st = lists[buf]
       if not st then return end
       if stores[st.account] then sync.start() end
+      sync.watch()
       if st.stale then vim.schedule(function() sync.reload(buf) end) end
     end })
     require('user.himalaya.keymaps').list_keys(buf)
@@ -471,10 +836,9 @@ function M.open(account, mailbox, search, kind)
     pcall(vim.api.nvim_buf_delete, old, {})
   end
   vim.wo.cursorline, vim.wo.wrap, vim.wo.number, vim.wo.relativenumber = true, false, false, false
-  lists[buf].query = search
   -- a triage view and the plain mailbox share the buffer: the kind of the last open counts
   local was = lists[buf].triage
-  lists[buf].triage = kind == 'triage' or nil
+  switch(buf, search, kind)
   if lists[buf].triage and not was then
     triage.select_keys(buf, function() return lists[buf] and lists[buf].groups end)
   elseif was and not lists[buf].triage then
@@ -483,7 +847,9 @@ function M.open(account, mailbox, search, kind)
     end
   end
   sidebar.show()
+  ask_me(account)
   M.reload(buf, 1)
+  sync.watch()
   -- the minute timer syncs at once when it starts; opening another list of a running one syncs about now
   if stores[account] then
     if ticker then sync.later(account) else sync.start() end
@@ -491,15 +857,16 @@ function M.open(account, mailbox, search, kind)
 end
 
 -- context(): what an action acts on: { list = list buffer, account, mailbox, ids, envelopes, reader = reader
--- buffer or nil }. In a list, the message on the cursor's line or the lines of the visual selection; in a
--- reader, its message.
+-- buffer or nil, folded }. In a list, the message on the cursor's line or the lines of the visual selection,
+-- every mail of a folded group that is on them (folded: the cursor's line alone is such a group, its newest
+-- mail first); in a reader, its message.
 local function context()
   local buf = vim.api.nvim_get_current_buf()
   local reader = readers[buf]
   local list = reader and reader.list or buf
   local state = lists[list]
   if not state then return nil end
-  local envs = {}
+  local envs, folded = {}, false
   if reader then
     for _, env in ipairs(state.envelopes) do
       if env.id == reader.id then envs = { env } end
@@ -511,21 +878,15 @@ local function context()
       first, last = math.min(vim.fn.line('v'), first), math.max(vim.fn.line('v'), last)
       vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes('<Esc>', true, false, true), 'nx', false)
     end
-    for i = first, last do
-      if state.envelopes[i] then table.insert(envs, state.envelopes[i]) end
+    for l = first, last do
+      local row = state.rows and state.rows[l]
+      for i = row and row.from or 1, row and row.to or 0 do table.insert(envs, state.envelopes[i]) end
     end
+    folded = first == last and #envs > 1
   end
   if #envs == 0 then return nil end
-  return { list = list, account = state.account, mailbox = state.mailbox, envelopes = envs, ids = vim.tbl_map(function(e) return e.id end, envs),
+  return { folded = folded, list = list, account = state.account, mailbox = state.mailbox, envelopes = envs, ids = vim.tbl_map(function(e) return e.id end, envs),
     reader = reader and buf or state.reader }
-end
-
--- close_reader(list): closes the windows showing the list's reader and wipes it
-local function close_reader(list)
-  local state = lists[list]
-  local reader = state and state.reader
-  if reader and vim.api.nvim_buf_is_valid(reader) then vim.api.nvim_buf_delete(reader, { force = true }) end
-  if state then state.reader = nil end
 end
 
 -- the pandoc filter that flattens a mail's layout tables and drops its pictures and hidden text
@@ -536,21 +897,21 @@ local html_filter = vim.fn.fnamemodify(vim.uv.fs_realpath(vim.fn.stdpath('config
 -- HTML, a paragraph on one line, so user/messages/markdown reads it simply); without pandoc, plain text through
 -- macOS's textutil (which loads nothing from the web: -noload); without either, the tags removed. Nothing is
 -- fetched from the web.
+local pandoc_cmd = { 'pandoc', '-f', 'html', '-t', 'gfm-raw_html', '--wrap=none', '-L', html_filter }
 local function html_text(html)
   if vim.fn.executable('pandoc') == 1 then
-    local res = vim.system({ 'pandoc', '-f', 'html', '-t', 'gfm-raw_html', '--wrap=none', '-L', html_filter },
-      { stdin = html, text = true }):wait()
-    if res.code == 0 then return res.stdout, false end
+    local res = vim.system(pandoc_cmd, { stdin = html, text = true }):wait()
+    if res.code == 0 then return unseen(res.stdout), false end
   end
   if vim.fn.executable('textutil') == 1 then
     local res = vim.system({ 'textutil', '-convert', 'txt', '-stdin', '-stdout', '-format', 'html', '-noload',
       '-inputencoding', 'UTF-8' }, { stdin = html, text = true }):wait()
-    if res.code == 0 then return res.stdout, true end
+    if res.code == 0 then return unseen(res.stdout), true end
   end
   local text = html:gsub('<[Ss][Tt][Yy][Ll][Ee].-</[Ss][Tt][Yy][Ll][Ee]>', ''):gsub('<[Bb][Rr]%s*/?>', '\n')
       :gsub('</[Pp]>', '\n\n'):gsub('<[^>]+>', ''):gsub('&nbsp;', ' '):gsub('&lt;', '<'):gsub('&gt;', '>')
       :gsub('&amp;', '&')
-  return text, true
+  return unseen(text), true
 end
 
 -- bodies[msg] = { text, plain }: a message's body as html_text gave it (the HTML part, since a mail's plain-text
@@ -560,7 +921,7 @@ local bodies = setmetatable({}, { __mode = 'k' })
 local function body_of(msg)
   if not bodies[msg] then
     local text, plain
-    if msg.html then text, plain = html_text(msg.html) else text, plain = msg.text or '', true end
+    if msg.html then text, plain = html_text(msg.html) else text, plain = unseen(msg.text or ''), true end
     bodies[msg] = { text = text, plain = plain }
   end
   return bodies[msg].text, bodies[msg].plain
@@ -701,8 +1062,52 @@ local function draw(reader, keep)
       (index > 0 and index or '?') .. ' of ' .. #state.envelopes .. ' '
 end
 
--- read([env, list]): the message on the cursor's line (or env of list) in the reader below the list, marked as
--- read, laid out by layout. In the drafts, the message opens for writing instead (edit).
+-- msgs[key] = a message as `message read` gave it, for the 30 read last (keep_msg), in memory only: a mail's text
+-- never changes, so one read once is shown at once the next time. key: account, mailbox and id (msg_key).
+-- fetching[key] = the callbacks waiting for a read that is going.
+local msgs, msg_order, fetching = {}, {}, {}
+
+local function msg_key(state, id) return state.account .. '\0' .. box(state.account, state.mailbox):lower() .. '\0' .. id end
+
+local function keep_msg(key, msg)
+  if not msgs[key] then
+    table.insert(msg_order, key)
+    if #msg_order > 30 then msgs[table.remove(msg_order, 1)] = nil end
+  end
+  msgs[key] = msg
+end
+
+-- fetch(state, env, on_done[, quiet]): the list's message env as himalaya reads it (without --seen: opening
+-- marks nothing; a message stays unread until e, s or U says what was done with it), from msgs when it was
+-- read before; one read per message at a time
+local function fetch(state, env, on_done, quiet)
+  local key = msg_key(state, env.id)
+  if msgs[key] then return on_done(msgs[key]) end
+  if fetching[key] then return table.insert(fetching[key], on_done) end
+  fetching[key] = { on_done }
+  run(state.account, { 'message', 'read', '-m', box(state.account, state.mailbox), env.id }, function(msg)
+    keep_msg(key, msg)
+    local waiting = fetching[key] or {}
+    fetching[key] = nil
+    for _, cb in ipairs(waiting) do cb(msg) end
+  end, { quiet = quiet, on_fail = function() fetching[key] = nil end })
+end
+
+-- warm(msg): a message fetched ahead has its HTML turned into Markdown ahead too, off the main loop, so showing
+-- it doesn't wait for pandoc either
+local function warm(msg)
+  if bodies[msg] or not msg.html or vim.fn.executable('pandoc') == 0 then return end
+  vim.system(pandoc_cmd, { stdin = msg.html, text = true }, function(res)
+    if res.code ~= 0 then return end
+    vim.schedule(function()
+      if not bodies[msg] then bodies[msg] = { text = unseen(res.stdout or ''), plain = false } end
+    end)
+  end)
+end
+
+-- read([env, list]): the message on the cursor's line (or env of list) in the reader below the list, laid out
+-- by layout; nothing is marked. In the drafts, the message opens for writing instead (edit). The message after
+-- it in the list is fetched meanwhile (fetch, warm), so ]] and the keys that go on to it show it at once.
 function M.read(env, list)
   if not list then
     local ctx = context()
@@ -711,9 +1116,10 @@ function M.read(env, list)
   end
   local state = lists[list]
   if state.drafts then return M.edit(list, env) end
-  -- no --seen: opening marks nothing; a message stays unread until e, s or U says what was done with it
-  run(state.account, { 'message', 'read', '-m', box(state.account, state.mailbox), env.id }, function(msg)
-    if not vim.api.nvim_buf_is_valid(list) then return end
+  -- the reader shows the message asked for last: an answer that comes after a newer ask is dropped
+  state.want = env.id
+  fetch(state, env, function(msg)
+    if not vim.api.nvim_buf_is_valid(list) or state.want ~= env.id then return end
     local reader = state.reader
     if not (reader and vim.api.nvim_buf_is_valid(reader)) then
       reader = vim.api.nvim_create_buf(false, true)
@@ -735,6 +1141,9 @@ function M.read(env, list)
     end
     draw(reader)
     look.paint(list)
+    for i, e in ipairs(state.envelopes) do
+      if e.id == env.id and state.envelopes[i + 1] then fetch(state, state.envelopes[i + 1], warm, true) end
+    end
   end)
 end
 
@@ -755,6 +1164,13 @@ function M.link()
   if word:match('^%a[%w+.-]*:') then vim.ui.open(word) end
 end
 
+-- to_line(list, index): the cursor of the list's windows on the line of state.envelopes[index]
+local function to_line(list, index)
+  local line = line_of(lists[list], index)
+  for _, w in ipairs(vim.fn.win_findbuf(list)) do pcall(vim.api.nvim_win_set_cursor, w, { line, 0 }) end
+  look.paint(list)
+end
+
 -- step(delta): in a reader, the next (1) or previous (-1) message of its list
 function M.step(delta)
   local ctx = context()
@@ -762,24 +1178,61 @@ function M.step(delta)
   local state = lists[ctx.list]
   for i, env in ipairs(state.envelopes) do
     if env.id == ctx.ids[1] and state.envelopes[i + delta] then
-      for _, w in ipairs(vim.fn.win_findbuf(ctx.list)) do vim.api.nvim_win_set_cursor(w, { i + delta, 0 }) end
-      return M.read(state.envelopes[i + delta])
+      to_line(ctx.list, i + delta)
+      return M.read(state.envelopes[i + delta], ctx.list)
     end
   end
 end
 
--- act(ctx, removes, args, apply): an action on ctx's messages (delete, move: removes; star, mark: apply
+-- fold(): za in a list: opens the group on the cursor's line (a thread, a run of one sender's mails) into a
+-- line per mail, or folds the group the line belongs to; the cursor stays on the group's first mail
+function M.fold()
+  local list = vim.api.nvim_get_current_buf()
+  local state = lists[list]
+  local row = state and state.rows and state.rows[vim.fn.line('.')]
+  if not (row and row.group) then return end
+  local first = state.envelopes[row.from - (row.member and row.member - 1 or 0)]
+  state.open[row.group.key] = not state.open[row.group.key] or nil
+  render(list)
+  for i, env in ipairs(state.envelopes) do
+    if env == first then to_line(list, i) end
+  end
+end
+
+-- fold_all(open): zR (open) and zM in a list: every group opened, or folded
+function M.fold_all(open)
+  local list = vim.api.nvim_get_current_buf()
+  local state = lists[list]
+  if not state then return end
+  local here = state.rows[vim.fn.line('.')]
+  local first = here and state.envelopes[here.from]
+  state.open = {}
+  if open then
+    for _, row in ipairs(state.rows) do
+      if row.group then state.open[row.group.key] = true end
+    end
+  end
+  render(list)
+  for i, env in ipairs(state.envelopes) do
+    if env == first then to_line(list, i) end
+  end
+end
+
+-- act(ctx, removes, args, apply[, step]): an action on ctx's messages (delete, move: removes; star, mark: apply
 -- changes each envelope), done in the list first and then asked of himalaya with args, so the key doesn't wait
 -- for it. When it was on the message the reader shows (in the reader, or on its line of the list), the reader
--- shows the list's next one at once, found by id, so a mailbox is gone through one decision per message.
--- Without a next one (the end of the page, or the action was on other messages), a message moved or deleted
--- closes the reader, and one starred or marked stays in it. When the last action in flight on the list has
--- finished, or one failed (himalaya's error is shown), the list is asked again so it is what the mailbox is.
+-- shows the list's next one at once, found by id, so a mailbox is gone through one decision per message; else
+-- the list's cursor goes on to the row after the ones acted on (a row that left the list makes room for it).
+-- Without a next one (the end of the page), a message moved or deleted closes the reader that showed it, and
+-- one starred or marked stays in it. When the last action in flight on the list has finished, or one failed
+-- (himalaya's error is shown), the list is asked again so it is what the mailbox is. step, when the action can
+-- be taken back: { text, inverse, side } (see undos); it is remembered for u and its text shown.
 local inflight = {}
 
--- queues[account] = { items = { { args, done, failed } }, running }: the commands of an account's actions, one
--- at a time in the order of the keys (`s` then `e` on a message must not race: the server, or the store's
--- queue, would see them in either order). The screen doesn't wait for them.
+-- queues[account] = { items = { { args | fn, done, failed } }, running }: the commands of an account's actions,
+-- one at a time in the order of the keys (`s` then `e` on a message must not race: the server, or the store's
+-- queue, would see them in either order). An item is a himalaya command (args) or a function fn(done, failed)
+-- that runs several (an undone move). The screen doesn't wait for them.
 local queues = {}
 local function queue_of(account)
   queues[account] = queues[account] or { items = {} }
@@ -790,62 +1243,200 @@ local function pump(account)
   if q.running or #q.items == 0 then return end
   local item = table.remove(q.items, 1)
   q.running = true
-  run(account, item.args, function()
+  local function done()
     q.running = false
     item.done()
     pump(account)
-  end, { quiet = true, on_fail = function()
+  end
+  local function failed()
     q.running = false
     item.failed()
     pump(account)
-  end })
+  end
+  if item.fn then return item.fn(done, failed) end
+  run(account, item.args, done, { quiet = true, on_fail = failed })
 end
 
-local function act(ctx, removes, args, apply)
-  local list, state = ctx.list, lists[ctx.list]
-  local shown = ctx.reader and readers[ctx.reader]
-  local next_id
-  if shown and #ctx.ids == 1 and shown.id == ctx.ids[1] then
-    for i, env in ipairs(state.envelopes) do
-      if env.id == ctx.ids[1] and state.envelopes[i + 1] then next_id = state.envelopes[i + 1].id end
+-- settled(list): one of the list's actions has ended; after the last one the list is read again
+local function settled(list)
+  inflight[list] = (inflight[list] or 1) - 1
+  if inflight[list] == 0 and lists[list] then sync.reload(list) end
+end
+
+-- undos: what u takes back, the newest last, at most 10 (per nvim): each step { text, account, list, before,
+-- removed, inverse, side }: text what was done, before the envelopes as they were, removed whether they left
+-- the list, inverse the queue items that put the mailbox back (flag_back, move_back), side() what puts back
+-- what was kept beside the mailbox (triage's suggestion, the task's title and note)
+local undos = {}
+
+-- flag_back(ctx, changes): the commands that put ctx's messages' flags back after changes, { { name, on } }:
+-- only for the messages a change changed, so an undone e on a selection leaves the ones read before as read
+local function flag_back(ctx, changes)
+  local items = {}
+  for _, c in ipairs(changes) do
+    local ids = {}
+    for _, env in ipairs(ctx.envelopes) do
+      if has_flag(env, c[1]) ~= c[2] then table.insert(ids, env.id) end
+    end
+    if #ids > 0 then
+      table.insert(items, { args = vim.list_extend({ 'flag', c[2] and 'remove' or 'add', '-m', box(ctx.account, ctx.mailbox),
+        '-f', c[1] }, ids) })
     end
   end
+  return items
+end
+
+-- move_back(ctx, dest): the queue item that moves ctx's messages back from dest. A moved message has a new id
+-- there, so they are found again by their Message-ID (`envelope search mid:`), then moved.
+local function move_back(ctx, dest)
+  local mids = {}
+  for _, env in ipairs(ctx.envelopes) do
+    if env.messageId then table.insert(mids, env.messageId) end
+  end
+  return { { fn = function(done, failed)
+    if #mids == 0 then
+      vim.notify('Not moved back: no Message-ID to find it by', vim.log.levels.WARN)
+      return failed()
+    end
+    local query = {}
+    for i, mid in ipairs(mids) do
+      if i > 1 then table.insert(query, 'or') end
+      table.insert(query, 'mid:' .. mid)
+    end
+    run(ctx.account, vim.list_extend({ 'envelope', 'search', '-m', box(ctx.account, dest) }, query), function(data)
+      local ids = vim.tbl_map(function(e) return e.id end, data.envelopes or {})
+      if #ids == 0 then
+        vim.notify('Not moved back: not found in ' .. dest .. ' any more', vim.log.levels.WARN)
+        return failed()
+      end
+      run(ctx.account, vim.list_extend({ 'message', 'move', '--from', box(ctx.account, dest), '--to',
+        box(ctx.account, ctx.mailbox) }, ids), done, { quiet = true, on_fail = failed })
+    end, { quiet = true, on_fail = failed })
+  end } }
+end
+
+-- side(ctx): a function that puts back what is kept beside the mailbox about ctx's messages as it is now:
+-- triage's suggestion and the task's title, ask and note (the agent's draft of a finished task is gone)
+local function side(ctx)
+  local kept = {}
+  for _, env in ipairs(ctx.envelopes) do
+    local key = triage.key_mail(ctx.account, env.messageId)
+    kept[key] = { suggestion = vim.deepcopy(triage.get(key)), task = vim.deepcopy(tasks.get(key)) }
+  end
+  return function()
+    for key, k in pairs(kept) do
+      triage.restore(key, k.suggestion)
+      tasks.restore(key, k.task)
+    end
+  end
+end
+
+local function act(ctx, removes, args, apply, step)
+  local list, state = ctx.list, lists[ctx.list]
+  local acted, before = {}, vim.deepcopy(ctx.envelopes)
+  for _, id in ipairs(ctx.ids) do acted[id] = true end
+  local shown = ctx.reader and readers[ctx.reader]
+  local last
+  for i, env in ipairs(state.envelopes) do
+    if acted[env.id] then last = i end
+  end
+  local after = last and state.envelopes[last + 1]
+  local reading = shown ~= nil and acted[shown.id] == true
   if removes then
-    local gone = {}
-    for _, id in ipairs(ctx.ids) do gone[id] = true end
-    state.envelopes = vim.tbl_filter(function(e) return not gone[e.id] end, state.envelopes)
+    state.envelopes = vim.tbl_filter(function(e) return not acted[e.id] end, state.envelopes)
     if type(state.total) == 'number' then state.total = math.max(0, state.total - #ctx.ids) end
   else
     for _, env in ipairs(ctx.envelopes) do apply(env) end
   end
   render(list)
-  if next_id then
-    for i, env in ipairs(state.envelopes) do
-      if env.id == next_id then
-        for _, w in ipairs(vim.fn.win_findbuf(list)) do vim.api.nvim_win_set_cursor(w, { i, 0 }) end
-        M.read(env, list)
-      end
-    end
-  elseif removes and ctx.reader then
+  local index
+  for i, env in ipairs(state.envelopes) do
+    if after and env.id == after.id then index = i end
+  end
+  if index and (reading or not removes) then to_line(list, index) end
+  if index and reading then
+    M.read(state.envelopes[index], list)
+  elseif removes and reading then
     close_reader(list)
   end
   inflight[list] = (inflight[list] or 0) + 1
-  local function settled()
-    inflight[list] = inflight[list] - 1
-    if inflight[list] == 0 and lists[list] then sync.reload(list) end
-  end
   table.insert(queue_of(ctx.account).items, { args = args, done = function()
     sync.later(ctx.account)
-    settled()
-  end, failed = settled })
+    settled(list)
+  end, failed = function()
+    -- what didn't happen can't be taken back
+    for i, s in ipairs(undos) do
+      if s == step then table.remove(undos, i) break end
+    end
+    settled(list)
+  end })
   pump(ctx.account)
+  if not step then return end
+  step.account, step.list, step.before, step.removed = ctx.account, list, before, removes
+  table.insert(undos, step)
+  if #undos > 10 then table.remove(undos, 1) end
+  vim.notify(step.text .. '  ·  u undoes', vim.log.levels.INFO)
 end
 
--- delete(): moves the messages to the trash (deletes them for good when they're in it already)
+-- undo(): u, the last e, s, U, M or dd taken back: the list shows the messages as they were at once, then
+-- himalaya is asked to put them back (the flags as they were; a moved or deleted message moved back from where
+-- it went), and what was kept about them beside the mailbox comes back too
+function M.undo()
+  local step = table.remove(undos)
+  if not step then return vim.notify('Nothing to undo', vim.log.levels.INFO) end
+  local list, state = step.list, lists[step.list]
+  if state and vim.api.nvim_buf_is_valid(list) then
+    local have = {}
+    for _, env in ipairs(state.envelopes) do have[env.id] = env end
+    for _, env in ipairs(step.before) do
+      if have[env.id] then
+        have[env.id].flags = vim.deepcopy(env.flags)
+      elseif step.removed then
+        table.insert(state.envelopes, vim.deepcopy(env))
+        if type(state.total) == 'number' then state.total = state.total + 1 end
+      end
+    end
+    render(list)
+    for i, env in ipairs(state.envelopes) do
+      if env.id == step.before[1].id then to_line(list, i) end
+    end
+    inflight[list] = (inflight[list] or 0) + 1
+  else
+    state = nil
+  end
+  if step.side then step.side() end
+  if state then render(list) end
+  local left = #step.inverse
+  local function one()
+    left = left - 1
+    if left > 0 then return end
+    sync.later(step.account)
+    if state then settled(list) end
+  end
+  if left == 0 then
+    left = 1
+    one()
+  end
+  for _, item in ipairs(step.inverse) do
+    item.done, item.failed = one, one
+    table.insert(queue_of(step.account).items, item)
+  end
+  pump(step.account)
+  vim.notify('Undone: ' .. step.text:gsub('^✓ ', ''):gsub('^★ ', ''), vim.log.levels.INFO)
+end
+
+-- count(n, one, many): "Read" for one message, "3 read" for several
+local function count(n, one, many) return n == 1 and one or (n .. ' ' .. many) end
+
+-- delete(): moves the messages to the trash (deletes them for good when they're in it already, which u can't
+-- take back)
 function M.delete()
   local ctx = context()
   if not ctx then return end
-  act(ctx, true, vim.list_extend({ 'message', 'delete', '-m', box(ctx.account, ctx.mailbox) }, ctx.ids))
+  local gone = lists[ctx.list].trash
+  if gone then vim.notify(count(#ctx.ids, 'Deleted', 'deleted') .. ' for good', vim.log.levels.INFO) end
+  act(ctx, true, vim.list_extend({ 'message', 'delete', '-m', box(ctx.account, ctx.mailbox) }, ctx.ids), nil,
+    not gone and { text = count(#ctx.ids, 'Deleted', 'deleted'), inverse = move_back(ctx, 'trash') } or nil)
 end
 
 -- move([to]): moves the messages to a mailbox of their account: to, or the one picked from its mailboxes
@@ -854,23 +1445,29 @@ function M.move(to)
   if not ctx then return end
   local function go(dest)
     act(ctx, true, vim.list_extend({ 'message', 'move', '--from', box(ctx.account, ctx.mailbox), '--to',
-      box(ctx.account, dest) }, ctx.ids))
+      box(ctx.account, dest) }, ctx.ids), nil,
+      { text = count(#ctx.ids, 'Moved', 'moved') .. ' to ' .. dest, inverse = move_back(ctx, dest) })
   end
   if to then go(to) else M.pick_mailbox('move to', function(_, mailbox) go(mailbox) end, ctx.account) end
 end
 
--- set(ctx, names, on): adds (on) or removes the flags on ctx's messages, in the list at once and then through
--- himalaya. In a list that only shows unread mail (a search with is:unread), messages marked read leave it.
-local function set(ctx, names, on)
+-- set(ctx, names, on[, step]): adds (on) or removes the flags on ctx's messages, in the list at once and then
+-- through himalaya. In a list that only shows unread mail (a search with is:unread), messages marked read leave
+-- it. step: its text and side for u; nothing is remembered when no message's flags change.
+local function set(ctx, names, on, step)
   local args = { 'flag', on and 'add' or 'remove', '-m', box(ctx.account, ctx.mailbox) }
   for _, name in ipairs(names) do vim.list_extend(args, { '-f', name }) end
   vim.list_extend(args, ctx.ids)
+  if step then
+    step.inverse = flag_back(ctx, vim.tbl_map(function(name) return { name, on } end, names))
+    if #step.inverse == 0 then step = nil end
+  end
   local query = lists[ctx.list].query or ''
-  if on and vim.tbl_contains(names, 'seen') and query:match('is:unread') then return act(ctx, true, args) end
+  if on and vim.tbl_contains(names, 'seen') and query:match('is:unread') then return act(ctx, true, args, nil, step) end
   act(ctx, false, args, function(env)
     env.flags = vim.tbl_filter(function(f) return not vim.tbl_contains(names, f.iana) end, env.flags or {})
     if on then for _, name in ipairs(names) do table.insert(env.flags, { iana = name }) end end
-  end)
+  end, step)
 end
 
 -- mark(read): e (read) and U (unread): marks the messages read or unread, one way only, so a selection of both
@@ -894,31 +1491,52 @@ end
 function M.mark(read)
   local ctx = context()
   if not ctx then return end
+  local n, back = #ctx.ids, side(ctx)
   if read then handled(ctx, 'read') end
   if read and (lists[ctx.list].query or ''):match('is:flagged') then
     handled(ctx, 'finished')
     local function flag(op, name)
       return vim.list_extend({ 'flag', op, '-m', box(ctx.account, ctx.mailbox), '-f', name }, vim.deepcopy(ctx.ids))
     end
+    local step = { text = '✓ ' .. count(n, 'Task finished', 'tasks finished'), side = back,
+      inverse = flag_back(ctx, { { 'flagged', false }, { 'seen', true } }) }
     table.insert(queue_of(ctx.account).items, { args = flag('add', 'seen'), done = function() end, failed = function() end })
-    return act(ctx, true, flag('remove', 'flagged'))
+    return act(ctx, true, flag('remove', 'flagged'), nil, step)
   end
-  set(ctx, { 'seen' }, read)
+  set(ctx, { 'seen' }, read, { text = read and ('✓ ' .. count(n, 'Read', 'read')) or count(n, 'Unread', 'unread'),
+    side = back })
 end
 
 -- star(): s: stars the messages and marks them read, as a task is handled (it lives in the starred view, not
--- among the unread); when they're all starred already, takes the star away and leaves them read
+-- among the unread); when they're all starred already, takes the star away and leaves them read. On a folded
+-- thread or run the newest mail alone gets the star, so it is one task, and all its mails are read.
 function M.star()
   local ctx = context()
   if not ctx then return end
+  local n, back = #ctx.ids, side(ctx)
   local all = true
   for _, env in ipairs(ctx.envelopes) do all = all and has_flag(env, 'flagged') end
   if all then
     handled(ctx, 'finished')
-    return set(ctx, { 'flagged' }, false)
+    return set(ctx, { 'flagged' }, false, { text = count(n, 'Star taken away', 'stars taken away'), side = back })
   end
   handled(ctx, 'task')
-  set(ctx, { 'flagged', 'seen' }, true)
+  if not ctx.folded then
+    return set(ctx, { 'flagged', 'seen' }, true, { text = '★ ' .. count(n, 'A task', 'tasks'), side = back })
+  end
+  -- a folded thread or run is one task: its newest mail gets the star, all of them are read
+  local head = ctx.envelopes[1]
+  local newest = { account = ctx.account, mailbox = ctx.mailbox, envelopes = { head } }
+  local step = { text = '★ A task, ' .. n .. ' read', side = back,
+    inverse = vim.list_extend(flag_back(newest, { { 'flagged', true } }), flag_back(ctx, { { 'seen', true } })) }
+  table.insert(queue_of(ctx.account).items, { args = { 'flag', 'add', '-m', box(ctx.account, ctx.mailbox), '-f', 'flagged',
+    head.id }, done = function() end, failed = function() end })
+  local args = vim.list_extend({ 'flag', 'add', '-m', box(ctx.account, ctx.mailbox), '-f', 'seen' }, vim.deepcopy(ctx.ids))
+  act(ctx, (lists[ctx.list].query or ''):match('is:unread') ~= nil, args, function(env)
+    env.flags = vim.tbl_filter(function(f) return f.iana ~= 'seen' and (env ~= head or f.iana ~= 'flagged') end, env.flags or {})
+    table.insert(env.flags, { iana = 'seen' })
+    if env == head then table.insert(env.flags, { iana = 'flagged' }) end
+  end, step)
 end
 
 -- a draft from the inbox agent shows its ✉ in the open task lists at once (user/messages/tasks)
@@ -1016,7 +1634,7 @@ function M.search()
   if not state then return end
   vim.ui.input({ prompt = 'Search ' .. state.mailbox .. ': ', default = state.query or '' }, function(query)
     if query == nil then return end
-    state.query = vim.trim(query) ~= '' and vim.trim(query) or nil
+    switch(list, vim.trim(query) ~= '' and vim.trim(query) or nil, state.triage and 'triage' or nil)
     M.reload(list, 1)
   end)
 end
@@ -1098,22 +1716,24 @@ function M.files()
   end)
 end
 
--- browser(): opens the reader's HTML in the browser, from a file in nvim's temp directory
+-- browser(): go: opens the HTML of the message the cursor is on (in the reader: the one it shows) in the
+-- browser, from a file in nvim's temp directory
 function M.browser()
-  local reader = readers[vim.api.nvim_get_current_buf()]
-  if not (reader and reader.html) then
-    vim.notify('This message has no HTML', vim.log.levels.WARN)
-    return
-  end
-  local file = vim.fn.tempname() .. '.html'
-  vim.fn.writefile(vim.split(reader.html, '\n', { plain = true }), file)
-  vim.ui.open(file)
+  local ctx = context()
+  if not ctx then return end
+  fetch(lists[ctx.list], ctx.envelopes[1], function(msg)
+    if not msg.html then return vim.notify('This message has no HTML', vim.log.levels.WARN) end
+    local file = vim.fn.tempname() .. '.html'
+    vim.fn.writefile(vim.split(msg.html, '\n', { plain = true }), file)
+    vim.ui.open(file)
+  end)
 end
 
 local header_names = { 'To', 'Cc', 'Bcc', 'Subject', 'Attach' }
 
 -- open_write(lines, state, split, cursor): a write buffer holding lines, in a window opened with split (an Ex
--- command), the cursor at cursor; state is its writes[] entry, and :w hands it to finish
+-- command), the cursor at cursor; state is its writes[] entry, and :w hands it to finish. Its winbar and status
+-- line say which account it goes out from and what it is (state.title: "reply to Ada L."), as Slack's do.
 local function open_write(lines, state, split, cursor)
   vim.cmd(split)
   local buf = vim.api.nvim_create_buf(true, false)
@@ -1124,7 +1744,12 @@ local function open_write(lines, state, split, cursor)
   vim.bo[buf].swapfile = false
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
   vim.bo[buf].modified = false
-  vim.bo[buf].filetype = 'mail'
+  -- mail for its headers' highlighting, himalaya for the lists' status line (lualine)
+  vim.bo[buf].filetype = 'mail.himalaya'
+  local where = state.account .. ' · ' .. (state.title or 'new message')
+  look.window(vim.api.nvim_get_current_win(), 'write', { key = 'mail:' .. state.account,
+    title = function() return state.account .. ': ' .. (state.title or 'new message') end, span = function() end })
+  vim.wo.winbar = ' ' .. where:gsub('%%', '%%%%') .. '   %#MessagesQuiet#:w sends or saves · :q! drops it'
   writes[buf] = state
   vim.api.nvim_create_autocmd('BufWipeout', { buffer = buf, callback = function() writes[buf] = nil end })
   vim.api.nvim_create_autocmd('BufWriteCmd', { buffer = buf, callback = function() M.finish(buf) end })
@@ -1161,7 +1786,7 @@ function M.write(kind, all, account)
       'To: ' .. addresses(t.to), 'Cc: ' .. addresses(t.cc), 'Bcc: ' .. addresses(t.bcc),
       'Subject: ' .. (t.subject or ''), 'Attach: ', '',
     }
-    local body = vim.split(((t.body or ''):gsub('\n+$', '')), '\n', { plain = true })
+    local body = vim.split((unseen(t.body or ''):gsub('\n+$', '')), '\n', { plain = true })
     -- a reply or forward: a line to write on, then one between it and the quote; a reply to a task the inbox
     -- agent drafted an answer to starts from the draft (user/messages/tasks)
     local env = ctx and ctx.envelopes[1]
@@ -1173,7 +1798,10 @@ function M.write(kind, all, account)
       vim.list_extend(lines, { '', '' })
     end
     vim.list_extend(lines, body)
-    open_write(lines, { kind = kind, account = account, mailbox = ctx and ctx.mailbox, id = ctx and ctx.ids[1],
+    local to = env and sender_name(env.from and env.from[1]) or ''
+    local title = kind == 'compose' and 'new message' or kind == 'forward' and ('forward of ' .. to .. "'s") or
+        (all and 'reply to everyone, ' or 'reply to ') .. to
+    open_write(lines, { kind = kind, title = title, account = account, mailbox = ctx and ctx.mailbox, id = ctx and ctx.ids[1],
       list = ctx and ctx.list }, ctx and 'belowright split' or 'tabnew', kind == 'reply' and { 7, 0 } or { 1, #lines[1] })
   end)
 end
@@ -1193,7 +1821,7 @@ function M.edit(list, env)
       local start = #lines + 1
       local body = msg.html and (html_text(msg.html)) or msg.text or ''
       vim.list_extend(lines, vim.split((body:gsub('\r\n', '\n'):gsub('\n+$', '')), '\n', { plain = true }))
-      open_write(lines, { kind = 'draft', account = account, mailbox = mailbox, id = env.id, list = list,
+      open_write(lines, { kind = 'draft', title = 'draft', account = account, mailbox = mailbox, id = env.id, list = list,
         thread = { reply = h.inReplyTo or {}, refs = h.references or {} } }, 'belowright split', { math.min(start, #lines), 0 })
     end
     local has_files = false
@@ -1356,8 +1984,24 @@ local boxes = {}
 local counts_every = 60
 
 local function box_of(account)
-  boxes[account] = boxes[account] or { unread = {} }
+  if not boxes[account] then
+    -- the names and counts the last nvim saw, shown until this one has asked (ask_names, ask_counts)
+    local kept = cache.get('mail', account, 'boxes')
+    boxes[account] = { names = type(kept) == 'table' and kept.names or nil, unread = type(kept) == 'table' and kept.unread or {} }
+  end
   return boxes[account]
+end
+
+local function keep_boxes(account)
+  local b = box_of(account)
+  cache.put('mail', account, 'boxes', { names = b.names, unread = b.unread })
+end
+
+-- unread(account, mailbox): how many of the mailbox's messages are unread, as the last counts said; nil when
+-- none were asked yet (the list's bar: render)
+function sidebar.unread(account, mailbox)
+  local unread = box_of(account).unread
+  return unread[box(account, mailbox):lower()] or unread[mailbox:lower()]
 end
 
 -- ask_counts(account[, force]): `mailbox list --counts`, unless asked less than a minute ago (force: R)
@@ -1374,7 +2018,12 @@ local function ask_counts(account, force)
       b.unread[(mb.name or ''):lower()] = tonumber(mb.unread) or 0
       if mb.id then b.unread[mb.id:lower()] = tonumber(mb.unread) or 0 end
     end
+    keep_boxes(account)
     sidebar.refresh()
+    -- a list of the unread says how many there are in its bar
+    for buf, st in pairs(lists) do
+      if st.account == account and vim.api.nvim_buf_is_valid(buf) and (st.query or ''):match('^%s*is:unread%s*$') then render(buf) end
+    end
   end, { quiet = true, on_fail = function()
     b.counting = false
     sidebar.refresh()
@@ -1384,10 +2033,10 @@ end
 -- ask_names(account): the account's mailboxes, at once, then their counts
 local function ask_names(account)
   local b = box_of(account)
-  if b.asking or b.names then return end
+  if b.asking or b.asked then return end
   b.asking = true
   run(account, { 'mailbox', 'list' }, function(data)
-    b.asking, b.names = false, {}
+    b.asking, b.asked, b.names = false, true, {}
     learn(account, data.mailboxes)
     for _, mb in ipairs(data.mailboxes or {}) do
       if mb.role == 'inbox' then table.insert(b.names, 1, mb.name) else table.insert(b.names, mb.name) end
@@ -1440,7 +2089,8 @@ function sidebar.sections()
   local function same(account, a, b) return box(account, a or ''):lower() == box(account, b or ''):lower() end
   local entries = {}
   for _, v in ipairs(views(names)) do
-    local count = (v[4] or ''):match('^%s*is:unread%s*$') and box_of(v[2]).unread[box(v[2], v[3] or ''):lower()] or box_of(v[2]).unread[(v[3] or ''):lower()] or nil
+    -- only a view of the unread has its mailbox's count: any other search finds some other number of them
+    local count = (v[4] or ''):match('^%s*is:unread%s*$') and sidebar.unread(v[2], v[3] or '') or nil
     table.insert(entries, { id = 'view\0' .. v[2] .. '\0' .. v[1], text = #names > 1 and (v[2] .. '  ' .. v[1]) or v[1],
       badge = count and count > 0 and tostring(count) or nil, unread = count ~= nil and count > 0,
       open = function() M.open(v[2], v[3], v[4], v[5]) end,
@@ -1452,9 +2102,23 @@ function sidebar.sections()
     local b = box_of(account)
     local section = { name = account, entries = {},
       note = not b.names and (b.failed and 'not loaded: R tries again' or 'loading…') or nil }
+    -- a mailbox below another (Gmail's nested labels: notifications/jira) is indented under it without the
+    -- part they share; a first part that is no mailbox itself ([Gmail]/) is left out
+    local known, depth = {}, {}
+    for _, box in ipairs(b.names or {}) do known[box] = true end
     for _, box in ipairs(b.names or {}) do
       local count = b.unread[box:lower()]
-      table.insert(section.entries, { id = 'box\0' .. account .. '\0' .. box, text = box,
+      local text, parent = box, nil
+      for cut in box:gmatch('()/') do
+        if known[box:sub(1, cut - 1)] then parent = box:sub(1, cut - 1) end
+      end
+      if parent then
+        depth[box] = (depth[parent] or 0) + 1
+        text = string.rep('  ', depth[box]) .. box:sub(#parent + 2)
+      else
+        text = box:gsub('^%[[^%]/]+%]/', '')
+      end
+      table.insert(section.entries, { id = 'box\0' .. account .. '\0' .. box, text = text,
         badge = count and count > 0 and tostring(count) or nil, unread = count ~= nil and count > 0,
         open = function() M.open(account, box) end,
         current = cur ~= nil and cur.account == account and same(account, cur.mailbox, box) and not cur.query })
@@ -1672,6 +2336,27 @@ function sync.start()
       return
     end
     for account in pairs(open) do sync.now(account) end
+  end))
+end
+
+-- sync.watch(): a timer that asks again, every 5 minutes, for each list that is on screen (as Slack's lists
+-- do), the cursor staying on its message; a hidden one is marked stale and read when it is shown. An account on
+-- a store is left to its own minute timer (sync.start). It stops itself when no list is shown.
+local watcher
+function sync.watch()
+  if watcher then return end
+  watcher = vim.uv.new_timer()
+  watcher:start(300000, 300000, vim.schedule_wrap(function()
+    local any = false
+    for buf, st in pairs(lists) do
+      any = any or shown(buf)
+      if not stores[st.account] then sync.reload(buf) end
+    end
+    if not any then
+      watcher:stop()
+      watcher:close()
+      watcher = nil
+    end
   end))
 end
 

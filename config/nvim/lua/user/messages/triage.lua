@@ -20,6 +20,9 @@
 --                         about: a short description (sender, subject) for that line. A task suggestion you
 --                         accept with s is kept by user/messages/tasks under task_key (default key), so the todo
 --                         view shows its title and the agent gets its ask
+--   triage.restore(key, suggestion)
+--                         the action was undone (mail's u): the suggestion triage.get gave before it is put
+--                         back (nil: nothing to put back); the line it left in overrides.log stays
 --   triage.bar()          for the list's bar: when inbox_triage last ran, '' when never
 --
 -- State: ${XDG_STATE_HOME:-~/.local/state}/inbox-tasks/triage/, described in zsh/bin/inbox_triage.
@@ -113,6 +116,14 @@ function M.handled(key, did, about, task_key)
     f:write(line, '\n')
     f:close()
   end
+end
+
+function M.restore(key, suggestion)
+  if not suggestion then return end
+  local path = dir .. '/' .. key .. '.json'
+  vim.fn.mkdir(dir, 'p', tonumber('700', 8))
+  vim.fn.writefile({ vim.json.encode(suggestion) }, path)
+  cache[path] = nil
 end
 
 function M.bar()

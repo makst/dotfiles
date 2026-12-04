@@ -13,24 +13,42 @@ What it is
 - **nvim is where you read and write.** `:Mail`, `inbox` in the shell or `;@` opens a mailbox as a list in a
   tab of its own (`;@` lists every account's mailboxes); Enter opens a message in the reader below it, and
   `r`, `a` or `f` open a buffer to write the reply in. `config/nvim/lua/user/himalaya` is a thin layer: every
-  list, message and action is a `himalaya --json` command, so nvim shows whatever the CLI sees and keeps no
-  copy of its own. A row starts with a gutter of three marks (`•` for unread in bold, `*` flagged, `` (a
-  paperclip) an attachment,
-  the last two dim), then the time, the sender (`Penelope C.`, as in Slack's list) and the subject; unread rows
-  are bold. Each sender has two initials in a colour picked from the name, the name in the same colour; a sender
-  that only sends (`no-reply`, `notifications`, `calendar-notification`, `mailer-daemon`, also with a prefix or
-  suffix) has the whole row dim, its `•` still bold. Each day has a bold line with a dim rule above its first
+  list, message and action is a `himalaya --json` command, so nvim shows whatever the CLI sees; it only keeps
+  each list's last answer, to show at once the next time ([the cache](#config)). A row starts with a gutter of
+  three marks (`•` for unread in bold, `*` flagged, `` (a paperclip) an attachment,
+  the last two dim), then the time, the sender and the subject; unread rows are bold. The `•` is orange, the
+  colour of a mention in Slack, when a person wrote to your own address and not to a group you are in. A
+  person is named as in Slack's list (`Penelope C.`), a company or a product whole (`Northwind Traders…`, without
+  the quotes and the `via <group>` mail programs add), an address without a name by where it is from
+  (`service@example.com`: `Example`), and mail you sent by who it went to (`to Ada L.`).
+  Each sender has two initials in a colour picked from the name, the name in the same colour; a sender
+  that only sends (`no-reply`, `notifications`, `service`, `mailer-daemon`, also with a prefix or
+  suffix) has the whole row dim, its `•` still bold.
+  **Mails that belong together are one row.** A thread (mails that answer one another, or share a subject of
+  which one is a reply) stands where its newest mail is, with `↳3` at the end of the sender's column; three or
+  more mails of one day from a sender that only sends are a run, `×24`, with the words their subjects share
+  (`Your invoice … is ready`). The row is unread when any of its mails is, and a key on
+  it acts on all of them (`s` stars the newest one only, so it is one task, and marks them all read); `za`
+  opens it into a line per mail (`▾24` on the first, `┆` on the others) and folds it again, `zR` / `zM` open /
+  fold every one.
+  An orange `▲ new since 14:45` line stands under the mail that came since you last opened the list.
+  Each day has a bold line with a dim rule above its first
   message, after a blank line (`Today`, `Yesterday`, then `Thu 27 Nov`); in a mailbox where most days have one
   message the day goes in the row instead, after the marks, and is left out where the row above has it.
   The message under the cursor has a green bar in the sign column, the status line shows the mode, the
   mailbox and `● ok`, `refreshing…` or himalaya's last error, and the focused window's bar is in the accent,
-  the other one dim. The reader reads like Slack's: the subject in bold, then the sender's initials and name
+  the other one dim. The list's bar says how much it shows, `50 of 58782`, `50 of 304 unread` in a list of
+  the unread, and `as of 17:44` while the rows are still the last answer. The reader reads like Slack's: the
+  subject in bold, then the sender's initials and name
   in its colour with the address and the day and time dim (`Fri 28 Nov 23:10`), then `to` and `cc` dim under
   the name; no block behind them. The winbar says the account and mailbox, and `7 of 50` on the right. A
   sidebar on the left of the tab lists this Mac's views and each account's mailboxes with their unread
-  counts; `,e` shows and hides it.
+  counts, a mailbox below another (Gmail's nested labels, `notifications/jira`) indented under it without the
+  part they share, and `[Gmail]/` left out; `,e` shows and hides it.
 - **Writing is a buffer.** It starts with `To`, `Cc`, `Bcc`, `Subject` and `Attach` lines, then the body (a
-  reply's quote under it). `:w` asks Send, Draft or Cancel. himalaya builds the message: the encoding, the
+  reply's quote under it); the bar above it and its status line say which account it goes out from and what
+  it is (`gmail · reply to Ada L.`), as Slack's do. `:w` asks Send, Draft or Cancel. himalaya builds the
+  message: the encoding, the
   thread's headers, the answered flag and a forward's attachments. It goes out from the account of the list
   you started it in; `,@` outside a list asks which account. Gmail files the sent copy itself, for Posteo
   himalaya saves it to Sent.
@@ -73,14 +91,20 @@ Reading mail
    pick any account's mailbox (Gmail's labels are mailboxes too).
 2. `j`/`k` and Enter: the message opens below the list; `]]` / `[[` in it go to the next / previous one.
    Opening marks nothing: a message stays unread until you say what was done with it, so unread means not
-   handled yet, as in Slack.
+   handled yet, as in Slack. The message after the one you read is fetched meanwhile, so the next one shows at
+   once. On a thread or a run Enter opens its newest mail and `]]` goes through the others; `za` shows them
+   as rows.
 3. `e` done: marks it read and leaves it in the mailbox. `s` a task: stars it and marks it read (on a starred
    one: unstars it). `U` not done after all: marks it unread. `M` moves it to another mailbox, the archive
    (Gmail's All Mail) too. `dd` deletes. `e` and `U` only ever mark one way, so a selection of read and unread
    messages doesn't flip. Done on the message
-   the reader shows (in the reader, or on its line of the list), the reader then shows the next one. The list
-   and the reader change first and himalaya is asked after, so a key never waits for the server; if it fails,
-   the list is read again and the error shown. In the list, `V` selects several messages for the same keys.
+   the reader shows (in the reader, or on its line of the list), the reader then shows the next one; done on
+   another row, the cursor goes on to the row below, so `e` `e` `s` `e` goes down a list by its subjects. The
+   list and the reader change first and himalaya is asked after, so a key never waits for the server; if it
+   fails, the list is read again and the error shown. In the list, `V` selects several messages for the same
+   keys, and a folded thread or run counts as all its mails.
+   `u` takes the last of these back, ten deep: the flags as they were, a moved or deleted message back in its
+   mailbox, and what triage or you kept about it; the message line after each says `u undoes`.
 4. `g/` searches the mailbox: `from:alice is:unread has:attachment date:2w "a phrase"`; an empty search lists
    everything again.
 
@@ -219,6 +243,8 @@ In a list and in the reader (`;?` lists them):
 | `U` | not done: mark unread; then the next message |
 | `g/` | search the mailbox |
 | `gS` | save the search as a view, for `;@`, `:Mail` and `inbox` |
+| `u` | undo the last `e`, `s`, `U`, `M` or `dd` (ten deep, while nvim runs): the flags go back to what each message had, a moved or deleted one is found in the mailbox it went to by its Message-ID and moved back, and triage's suggestion and the task's title and note come back; not a message deleted from the trash |
+| `za` / `zR` / `zM` | open or fold the thread or run under the cursor / open every one / fold every one (list) |
 | `R` | reload the list |
 | `,e` | show / hide the sidebar (and move into it when showing) |
 | `,n` | in the `todo` view (any list searched with `is:flagged`) or its reader: your note on the task, what to do and how to go about it, in a window of its own (`:w` saves, `q` closes, saved empty it goes); its first line shows at the end of the row (✎ next to triage's title), until `e` finishes the task |
@@ -226,7 +252,8 @@ In a list and in the reader (`;?` lists them):
 | `P` | in the `todo` view or its reader: tell the inbox agent something about this task: its window, with `About <task>: ` in the prompt for you to finish; a task it doesn't have yet (or no agent running) is handed over as with `p` |
 | `r` on a task with ✉ | the reply starts from the agent's draft (the newest: close an open reply and `r` again after asking for a change) |
 | `gf` | the attachments in yazi, in a tmux window of its own: `j`/`k` go from one to the next with a preview (images and PDF pages drawn), Enter opens one in its app, Space marks several, `q` comes back |
-| `ga` / `go` | save the attachments to `~/Downloads` / open the HTML in the browser (reader) |
+| `ga` | save the attachments to `~/Downloads` (reader) |
+| `go` | open the message's HTML in the browser, from the list too, as `go` opens a Slack message in Slack |
 | `gx` | open the link under the cursor, else the nearest on the line (reader; the text shows only its label) |
 | `q` | close the reader, or the list and its tab |
 | `vip` / `vap` | in the `triage` view: select the group under the cursor (mark read, tasks, you decide), for `e` or `s` on all of it |
@@ -263,7 +290,8 @@ Config
 | this Mac's triage rules | `~/.config/dotfiles/inbox-rules.md` (from `config/machine/inbox-rules.md`) | plain-word rules put before the batch |
 | triage in nvim | `config/nvim/lua/user/messages/triage.lua` | shared with Slack: reads the suggestions, orders a list into groups with a heading each, `ip` / `ap` select a group, and on `e` / `s` removes the suggestion and logs a disagreement to `overrides.log` |
 | the tasks in nvim | `config/nvim/lua/user/messages/tasks.lua` | shared with Slack: what's kept about a task (triage's title and ask, your `,n` note) in `~/.local/state/inbox-tasks/tasks/`, the agent's drafts in `~/.local/state/inbox-tasks/agent/drafts/`, a row's label, and `p`'s prompt file for `agent_inbox`; its top comment describes the files |
-| nvim's mail | `config/nvim/lua/user/himalaya/` | `mail.lua` the lists, reader and writing; `keymaps.lua` the keys; `config.lua` `:Mail` and the colours (`MailSubject` bold, `MailUnread`, the rest links to the theme's groups) |
+| nvim's mail | `config/nvim/lua/user/himalaya/` | `mail.lua` the lists, reader and writing; `keymaps.lua` the keys; `config.lua` `:Mail` and the colours (`MailSubject` bold, `MailUnread`, `MailToMe` and `MailNew` in the mentions' colour, the rest links to the theme's groups) |
+| what nvim keeps of mail | the messages cache, `~/.cache/nvim/messages/mail/<account>/` | written by `mail.lua` through `user/messages/cache.lua` (directories mode 700, files 600), one file per key: `list:<mailbox>:<search>` (the first page of each list's last answer: senders, subjects, flags, no bodies), `visit:list:…` (the newest mail the list had shown, for the new line), `boxes` (the sidebar's mailboxes and counts), `me` (the account's own address); and `files/` with the attachments `gf` downloaded. A message's text is kept in memory only, for the 30 read last. `:Messages clear-cache mail` empties it |
 | how messages look | `config/nvim/lua/user/messages/` | shared with Slack ([slack](slack.md#config)): `markdown.lua` a mail's Markdown (or plain text) as styled text for the reader, `wrap.lua` lays it out in lines of a width; `look.lua` the initials, day lines, current-message bar, status line and winbar focus; `sidebar.lua` and `keymaps.lua` the sidebar and its keys (mail's part is at the end of `mail.lua`: views, mailboxes, counts); `config.lua` their colours, made from the theme's |
 | this Mac's views | `~/.config/dotfiles/himalaya-views.lua` (from `config/machine/himalaya-views.lua`) | the saved views, one `{ name, account, mailbox, search[, 'triage'] }` per line, read by nvim's mail each time and added to by `gS`; a view of an account this Mac doesn't have is left out |
 
@@ -298,9 +326,29 @@ To look out for
 - The HTML part is shown even when a message has a plain-text one, since a newsletter's text part is often a
   wall of links. A mail laid out in columns reads top to bottom, column after column, and a table of figures
   loses its grid: `go` opens the original in the browser.
-- A list doesn't update by itself: `R` asks again. The sidebar's counts are asked when it opens, on `R` in it
+- A list on screen asks again by itself every 5 minutes, the cursor staying on its message, as Slack's do;
+  `R` asks at once. The sidebar's counts are asked when it opens, on `R` in it
   and after a list reloads, at most once a minute per account. On a store account the list reloads after each
   sync that changed something (a minute at most after mail arrives) and the counts with it.
+- **A list opens with its last answer**, with `as of 17:44` in its bar and `refreshing…` in the status line
+  until himalaya's comes (0.3 s instead of 8 s over IMAP); the sidebar's counts are the last ones too. A key
+  pressed in those seconds on a mail that has gone since fails, and the list is read again.
+- **The lists are kept on disk**: each list's last first page (who wrote, the subject, the flags; never a
+  mail's text) is a plain file in the cache directory, private to you (mode 700 and 600), until
+  `:Messages clear-cache mail`, which deletes for good as it does for Slack
+  ([slack](slack.md#to-look-out-for)).
+- **What `u` can't take back**: a message deleted from the trash (gone for good, and it says so), a message
+  without a Message-ID (it is found by that in the mailbox it went to), the agent's draft of a task that `e`
+  finished, and the line a disagreement with triage left in `overrides.log`. A message moved back has a new
+  id, so the list is read again after it. Undo for `M` and `dd` asks the server twice (find, then move), a few
+  seconds each over IMAP.
+- **Threads and runs are made from the page**: only the 50 mails listed are grouped, so a thread's older mails
+  on the next page aren't counted, and a run is one day's. Mail from a group's address (`appstore@…`) isn't a
+  run: only a sender whose address says it only sends is. The `triage` view has its own groups and no threads.
+- **The orange `•`** needs the mail's `To` to name the account's own address: mail sent to an alias of yours,
+  or with you in `Cc`, isn't marked.
+- **A login that just ran out**: several commands started together each renew the token, and all but one
+  fail (`Secret command error`); each is tried once more a second or two later before it is shown.
 - On a store, search reads the index a sync builds, under a time limit: right after the first sync of a big
   account, `g/` and the views can miss older messages until a few more syncs (or `neverest sync --index-only -a
   posteo`) have finished it.
@@ -368,7 +416,23 @@ Decisions
   account (one IMAP STATUS per mailbox is slow); the list itself isn't refreshed by a timer, so the counts
   aren't either.
 - **The next message after an action**: going through a mailbox is one decision per message, so an action on
-  the message being read shows the next one instead of leaving you in the list.
+  the message being read shows the next one instead of leaving you in the list, and one in the list moves the
+  cursor on.
+- **Threads and runs folded, by rule, not by a setting**: more than half of an inbox can be one sender's
+  notices, so the rows that need reading were pages apart. A run is only made of a sender that only sends, so
+  a person's mails are never hidden behind a count; a thread shows its newest mail, which is the one to answer.
+  The count goes at the end of the sender's column, so the subjects stay in line.
+- **`u` from what the list knew**: flags are put back per message (only where the key changed them), and a
+  moved message, which has a new id in the other mailbox, is found by its Message-ID (`envelope search mid:`).
+  Slower than Slack's `u` for a move, but exact.
+- **The last list on disk, bodies only in memory**: the wait was the list (8 s) and each next message (2 s).
+  The list's rows are kept as Slack's are; a mail's text isn't written to disk, the next one is fetched while
+  you read instead.
+- **A person's name shortened, a company's whole**: `Penelope C.` reads as in Slack, but the same rule made
+  `App S.` of App Store Connect. A name is a person's when its words are written as names and none is a word
+  companies sign with, or the address holds one of them.
+- **Orange for mail to you**: as in Slack, the one colour that stands out is the one that names you; a mark of
+  its own would have widened the gutter the two lists share.
 - **Act first, ask after**, for every account: over IMAP an action takes seconds, and the next message is
   known without the answer (it is the one below, found by its id). So the key changes the list and shows the
   next message, then runs the command; a failure reloads the list, which shows what the mailbox really holds,

@@ -14,6 +14,9 @@
 --   tasks.label(key)      the end of the task's row: its title, else its ask, else your note's first line; ✎ when
 --                         a title has a note beside it, ✉ when a draft waits; '' when nothing is kept
 --   tasks.finished(key)   e: the task is done; what was kept and its draft go
+--   tasks.restore(key, task)
+--                         the action was undone (mail's u): the kept task as tasks.get gave it before, put back;
+--                         nil: there was none, so what the action kept goes. A draft finished() removed is gone.
 --   tasks.hand_over(items)
 --                         p: the tasks to the inbox agent (agent_inbox, zsh/functions/agent.zsh), which drafts an
 --                         answer to each into its drafts/ folder and sends nothing. items: { { key, source, from,
@@ -93,6 +96,12 @@ function M.label(key)
   if note and text ~= note then text = text .. '  ✎' end
   if vim.uv.fs_stat(agent .. '/drafts/' .. key .. '.md') then text = vim.trim(text .. '  ✉') end
   return text
+end
+
+function M.restore(key, task)
+  if task then return write(key, task) end
+  os.remove(dir .. '/' .. key .. '.json')
+  cache[dir .. '/' .. key .. '.json'] = nil
 end
 
 function M.finished(key)

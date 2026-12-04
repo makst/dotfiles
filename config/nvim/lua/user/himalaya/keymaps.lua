@@ -26,6 +26,8 @@ local function shared(buf)
   map({ 'n', 'x' }, 'U', function() mail().mark(false) end, 'not done: mark unread')
   map('n', 'dd', function() mail().delete() end, 'delete (to the trash)')
   map('x', 'd', function() mail().delete() end, 'delete the selected (to the trash)')
+  map('n', 'u', function() mail().undo() end, 'undo the last e, s, U, M or dd')
+  map('n', 'go', function() mail().browser() end, 'open the HTML in the browser')
   map('n', 'R', function() mail().reload() end, 'reload the list')
   map('n', 'g/', function() mail().search() end, 'search (from:, is:unread, has:attachment, date:2w …)')
   map('n', 'gS', function() mail().save_view() end, 'save the search as a view, for ;@ and :Mail')
@@ -43,6 +45,10 @@ function M.list_keys(buf)
   vim.keymap.set('n', '<CR>', function() mail().read() end, { buffer = buf, nowait = true, desc = 'Mail: read the message (in the drafts: write it)' })
   vim.keymap.set('n', ']]', function() mail().page(1) end, { buffer = buf, nowait = true, desc = 'Mail: next page' })
   vim.keymap.set('n', '[[', function() mail().page(-1) end, { buffer = buf, nowait = true, desc = 'Mail: previous page' })
+  vim.keymap.set('n', 'za', function() mail().fold() end,
+    { buffer = buf, nowait = true, desc = 'Mail: open or fold the thread or the run of one sender\'s mails' })
+  vim.keymap.set('n', 'zR', function() mail().fold_all(true) end, { buffer = buf, nowait = true, desc = 'Mail: open every group' })
+  vim.keymap.set('n', 'zM', function() mail().fold_all(false) end, { buffer = buf, nowait = true, desc = 'Mail: fold every group' })
 end
 
 -- read_keys(buf): the keys of a reader buffer
@@ -52,7 +58,6 @@ function M.read_keys(buf)
   vim.keymap.set('n', '[[', function() mail().step(-1) end, { buffer = buf, nowait = true, desc = 'Mail: previous message' })
   vim.keymap.set('n', 'ga', function() mail().attachments() end,
     { buffer = buf, nowait = true, desc = 'Mail: save the attachments to ~/Downloads' })
-  vim.keymap.set('n', 'go', function() mail().browser() end, { buffer = buf, nowait = true, desc = 'Mail: open the HTML in the browser' })
   vim.keymap.set('n', 'gx', function() mail().link() end,
     { buffer = buf, nowait = true, desc = 'Mail: open the link under the cursor (else the nearest on the line)' })
 end

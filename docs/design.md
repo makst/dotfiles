@@ -291,8 +291,9 @@ in mail's or Slack's `todo` writes your note on it), `,g…` / `;g` act through 
 files, `,@` / `;@` write a message / list a mailbox (mail, [himalaya](himalaya.md)), `,#` / `;#` write a
 message / list a channel (Slack, [slack](slack.md)), in which mail's keys do the same: one verb each, `e` done
 (read), `U` not done (unread), `s` a task (starred or saved for later, and read), and opening marks nothing,
-so unread means not handled yet; `u` takes the last `e`, `s` or `U` back, as vim's `u` undoes (Slack's lists;
-mail's don't have it yet). The lessons reader (`:Lessons`, [agent](agent.md#lessons-from-a-session))
+so unread means not handled yet; `u` takes the last `e`, `s` or `U` back, as vim's `u` undoes (in mail also
+`M` and `dd`), and `za` opens and folds what a row holds (a sidebar's section, a thread or a run of mails in
+mail's list), as vim's folds. The lessons reader (`:Lessons`, [agent](agent.md#lessons-from-a-session))
 has the same shape and vim's verbs: `a` adds a lesson, `cc` rewords it first, `dd` drops it as it deletes a
 message, `u` takes the last one back, `q` closes. `,e` shows the tree of the place you are in: the file tree
 in nvim, yazi in zsh and, in the tab of mail or Slack, the sidebar of views and unread conversations (`l`

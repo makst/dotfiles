@@ -4,7 +4,8 @@
 -- Mail is laid out with tables, so a table's cells become plain blocks one after another (a real table of data
 -- loses its grid, which a reader in a split couldn't show anyway). Pictures become their alt text, tracking
 -- pixels and links around nothing go, text hidden with display:none (the preview line of a newsletter) goes,
--- and paragraphs of nothing but spaces (spacers) go. Divs and spans are unwrapped.
+-- and paragraphs of nothing but spaces (spacers) go. Divs and spans are unwrapped; a span the mail sets apart
+-- with a border or a gap on its right gets a | or a space after it, so a row of links doesn't run together.
 
 local function hidden(el)
   local style = (el.attributes and el.attributes.style or ''):lower():gsub('%s', '')
@@ -18,7 +19,18 @@ end
 
 return {
   {
-    Span = function(el) if hidden(el) then return {} end return el.content end,
+    Span = function(el)
+      if hidden(el) then return {} end
+      -- a span set apart from the next by a border or a gap (a footer's links in a row) keeps apart as text
+      local style = (el.attributes and el.attributes.style or ''):lower():gsub('%s', '')
+      local out = el.content
+      if style:find('border%-right:') then
+        out:extend({ pandoc.Space(), pandoc.Str('|'), pandoc.Space() })
+      elseif style:find('margin%-right:') or style:find('padding%-right:') then
+        out:insert(pandoc.Space())
+      end
+      return out
+    end,
     Image = function(el)
       local alt = pandoc.utils.stringify(el.caption)
       if alt == '' or alt:lower():match('^image') or alt:lower():match('logo$') then return {} end

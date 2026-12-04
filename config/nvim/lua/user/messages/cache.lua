@@ -1,6 +1,7 @@
 -- The messages cache of mail and Slack: what a list or thread last showed, kept on disk so the first open after
 -- starting nvim shows it at once while the tool asks again (docs/slack.md, "Config"). Used by user/slack/chat
--- (lists, threads, names, the conversations ;# lists, the prefetch's lock) and meant for user/himalaya/mail;
+-- (lists, threads, names, the conversations ;# lists, the prefetch's lock) and user/himalaya/mail (lists, the
+-- sidebar's counts; its top comment names the keys);
 -- :Messages clear-cache [tool] (user/messages/config) empties it. These are work messages in plain files, so the
 -- directories are mode 700 and the files 600, and nothing leaves the cache directory.
 --
