@@ -1,16 +1,19 @@
 -- Slack in nvim over the slackcli CLI (docs/slack.md): a list of messages, the thread of one below it and a
 -- buffer to write in, all from `slackcli … --json`, so whatever workspaces `slackcli auth` logged in to are what
--- nvim shows. A list holds one source of one workspace: what's unread (all of it, in channels, in DMs, mentioning
--- you), the unread threads, a channel, a search or the saved items (Later); everything done from it goes through
--- that workspace (`--workspace`). A view is a source saved under a name, in this Mac's
--- ~/.config/dotfiles/slack-views.lua. Used by user/slack/keymaps (the keys, which call the M. functions below)
--- and user/slack/config (:Slack). Relies on `slackcli` on PATH and the JSON its commands print (each command's
--- --help, "Notes", gives the shape); the rest is plain Lua.
+-- nvim shows. A list holds one source of one workspace (its place): what's unread (all of it, or grouped by
+-- triage), the unread threads, a channel, a search or the saved items (Later); everything done from it goes
+-- through that workspace (`--workspace`). A view is a source saved under a name, in this Mac's
+-- ~/.config/dotfiles/slack-views.lua; a view whose source is dms, channels or mentions is a filter instead
+-- (user/slack/filters): a switch that narrows the unread, triage and conversation lists in nvim, the set that
+-- is on kept per workspace while nvim runs (on, below). Used by user/slack/keymaps (the keys, which call the M.
+-- functions below) and user/slack/config (:Slack). Relies on `slackcli` on PATH and the JSON its commands print
+-- (each command's --help, "Notes", gives the shape); the rest is plain Lua.
 --
--- A sidebar on the left of the tab (user/messages/sidebar) lists, top to bottom, the Filters (this Mac's views but
--- triage and the one named todo), a Triage section (what inbox_triage left, counted by group from the unread
--- conversations, and the todo view) and the conversations with unread messages; its counts are the last answer of any unread list (summary), asked in a call of its own
--- (conversations unread, without --messages) only when no list has brought one.
+-- A sidebar on the left of the tab (user/messages/sidebar) lists, top to bottom, the Filters (the views that are
+-- filters, each a switch), a Triage section (what inbox_triage left, counted by group from the unread
+-- conversations, and the todo view), the Views (the other views but triage's) and the conversations with
+-- unread messages, all following the filters; its counts are the last answer of any unread list (summary),
+-- asked in a call of its own (conversations unread, without --messages) only when no list has brought one.
 --
 -- The messages cache (user/messages/cache) keeps between sessions the conversations ;# lists (pick), each list's
 -- last answer and the names it shows, and each thread read; a list asks slackcli again (R).
@@ -24,6 +27,7 @@ local look = require('user.messages.look')
 local wrap = require('user.messages.wrap')
 local files = require('user.messages.files')
 local mrkdwn = require('user.slack.mrkdwn')
+local filters = require('user.slack.filters')
 
 -- lists[buf] = { ws, kind, title, channel, name, query, page, latest, rows, reader, more, loading, dropped, acting }: a
 -- list buffer's state. kind is one of sources (below), channel (channel is its id, name how it's shown) or
@@ -33,8 +37,13 @@ local mrkdwn = require('user.slack.mrkdwn')
 -- reload began, acting the ones an action took out whose slackcli call hasn't returned (a reload keeps them out
 -- of its answer too), again true when a reload is wanted after the one running, stayed the row e or s took out
 -- while the reader stayed on it (after), want_group the triage group the cursor goes to once the list has rows
--- (go_group).
--- A row is a message: { channel, cname, ts, thread_ts, user, text, replies, permalink }.
+-- (go_group). all is every row the list has (its answer, less what actions took out); rows is what it shows: all
+-- narrowed by the filters that are on (narrow), the same table when none apply. Everything that goes by line
+-- (the cursor, a selection, ]], the triage groups, the bar) reads rows; what the answer was (the cache, a
+-- channel's older page) reads all.
+-- A row is a message: { channel, cname, ts, thread_ts, user, text, replies, permalink }; an unread list's row
+-- also has dm and conv_mentions, its conversation's kind and mentions of you when it was read (the summary's,
+-- fresher, come first).
 -- readers[buf] = { list, row, msgs, at }: a reader's state: the thread of the list's row, its messages, and at[line]
 -- the message shown on each line
 -- writes[buf] = { ws, channel, thread_ts, list, reader }: a write buffer's state, thread_ts nil for a new message
@@ -315,23 +324,54 @@ local function channel_name(ws, id)
 end
 
 -- sources[kind]: the lists that are neither a channel nor a search, by the name :Slack and a view give them:
--- label (in the bar), empty (shown when there's nothing) and, for the unread ones (unread = true), types
--- (slackcli's --types), keep(c) (which unread conversations are listed) and max (how many conversations' messages
--- are read: each costs Slack calls for the messages and every author's and channel's name, which slackcli looks
--- up again each time, 200 ms apart; the rest wait for R). slackcli reads the ones mentioning you first, so
--- mentions needs fewer. threads is the threads with unread
--- replies (Slack's Threads view), saved Later's to-dos.
+-- label (in the bar), empty (shown when there's nothing) and, for the unread ones (unread = true), max (how many
+-- conversations' messages are read: each costs Slack calls for the messages and every author's and channel's
+-- name, which slackcli looks up again each time, 200 ms apart; the rest wait for R). slackcli reads the ones
+-- mentioning you first. threads is the threads with unread replies (Slack's Threads view), saved Later's to-dos.
+-- dms, channels and mentions aren't lists: they are filters (user/slack/filters) over the unread one.
 local sources = {
   unread = { label = 'unread', empty = 'All caught up', unread = true, max = 15 },
-  channels = { label = 'unread in channels', empty = 'No unread channels', unread = true, types = 'channels', max = 15 },
-  dms = { label = 'unread DMs', empty = 'No unread DMs', unread = true, types = 'dms,groups', max = 15 },
-  mentions = { label = 'unread, mentioning you', empty = 'No unread mentions', unread = true, max = 10,
-    keep = function(c) return (c.mention_count or 0) > 0 end },
   threads = { label = 'unread threads', empty = 'No unread thread replies' },
   saved = { label = 'saved for later', empty = 'Nothing saved for later' },
   -- what's unread, grouped by what inbox_triage suggested (user/messages/triage), a conversation's rows together
   triage = { label = 'unread, sorted', empty = 'All caught up', unread = true, max = 15, triage = true },
 }
+
+-- A list is a place (its kind and key: the unread or triage list, a channel, a search, saved, threads) and the
+-- filters that are on, which narrow what it shows in nvim (narrow, below) without asking Slack anything else:
+-- what the list asks, its cache key, its sidebar entry and what a key does go by the place alone.
+-- on[ws] = { [source] = true }: the workspace's filters that are on (dms, channels, mentions), shared by the
+-- tabs, kept while nvim runs; a source no view of the views file is a filter for any more is ignored
+local on = {}
+-- views(found): the views file's lines (defined below, with the file)
+local views
+
+-- filter_views(ws): the workspace's views that are filters, { name, ws, source }, in the file's order
+local function filter_views(ws) return (filters.split(views({ ws }))) end
+
+-- on_of(ws): the filters that are on in the workspace, { [source] = true }, only those a view still makes
+local function on_of(ws)
+  local set, out = on[ws] or {}, {}
+  for _, f in ipairs(filter_views(ws)) do
+    if set[f.source] then out[f.source] = true end
+  end
+  return out
+end
+
+-- on_names(ws[, only]): the names of the filters that are on, in the file's order, for the list's bar; only
+-- ({ [source] = true }) leaves out the others (a conversation's list, which only mentions narrows)
+local function on_names(ws, only)
+  local set, out = on[ws] or {}, {}
+  for _, f in ipairs(filter_views(ws)) do
+    if set[f.source] and (not only or only[f.source]) and not vim.tbl_contains(out, f.name) then table.insert(out, f.name) end
+  end
+  return out
+end
+
+-- narrow(buf): the list's rows from all and the filters that are on (defined below whoami, which it may ask);
+-- filtered_more(state): how many unread conversations the filters leave that the list didn't read (below the
+-- summary, which it counts)
+local narrow, filtered_more
 
 -- list_title(state): what the list's status line calls it: the workspace and the view, source, channel or search
 local function list_title(state)
@@ -438,8 +478,13 @@ local function render(buf)
       why ~= '' and #head + #body or nil })
     table.insert(lines, head .. body .. why)
   end
+  -- the filters that are on and narrow this list, by name; a list they don't narrow says they are off here
+  local takes = filters.takes(state.kind)
+  local named = on_names(state.ws, takes == 'messages' and { mentions = true } or nil)
   if #lines == 0 and state.loading then
     lines = { 'Asking Slack…' }
+  elseif #lines == 0 and takes and #named > 0 and #state.all > 0 then
+    lines = { 'Nothing here with ' .. table.concat(named, ' · ') .. ' on: Enter on one in the sidebar switches it off' }
   elseif #lines == 0 then
     lines = { src and src.empty or state.kind == 'search' and 'Nothing matches ' .. (state.query or '') or 'No messages' }
   end
@@ -488,10 +533,20 @@ local function render(buf)
   for _, row in ipairs(state.rows) do read[row.channel] = true end
   local shown = vim.tbl_count(read)
   local more = state.more or 0
+  -- narrowed by filters, the conversations not read are those of the summary the filters leave
+  if takes == 'conversations' and #named > 0 then more = filtered_more(state) end
+  -- then the names of the filters that are on, after the place, as mail's bar has them; a list they don't
+  -- narrow (Later, a search, the threads) says so, so a switch left on isn't taken for one that hides tasks
+  local names = ''
+  if takes and #named > 0 then
+    names = ' · ' .. table.concat(named, ' · ')
+  elseif #named > 0 then
+    names = '  (filters off here)'
+  end
   local bar = string.format(' %s%s%s%s', state.kind == 'channel' and (state.name or '') .. '  ' ..
     (new > 0 and ('%#SlackNew#' .. new .. ' new%*  ') or '') or '',
     more > 0 and (shown .. ' of ' .. count(shown + more, 'conversation') .. ' · ') or '',
-    count(#state.rows, 'message'),
+    count(#state.rows, 'message') .. names:gsub('%%', '%%%%'),
     state.page and ('  page ' .. state.page .. ' of ' .. (state.pages or '?')) or '') ..
     (state.groups and triage.bar() or '') ..
     (more > 0 and ('%=%#MessagesQuiet#' .. more .. ' more: e some, then R ') or '')
@@ -589,6 +644,11 @@ end
 -- sidebar: the sidebar's provider (user/messages/sidebar), made below, once views and open_source exist
 local sidebar = {}
 
+-- is_dm(c): whether a conversation of slackcli's answer is a DM or a group DM (the filters' dms), not a channel
+local function is_dm(c)
+  return (c.is_im or c.is_mpim or (c.name or ''):match('^mpdm%-')) and true or false
+end
+
 -- absorb(ws, data, partial): takes an unread answer into summary. An answer of every type replaces it; one of
 -- some types (partial) only adds and updates, as it can't tell what the others' state is.
 local function absorb(ws, data, partial)
@@ -606,9 +666,8 @@ local function absorb(ws, data, partial)
     if n == nil and old and old.count then n, more = old.count, old.more end
     local last_read = c.last_read or (old and old.last_read)
     if c.has_unreads ~= false or mentions > 0 or (n or 0) > 0 then
-      s.convs[c.id] = { id = c.id, name = conversation_name(ws, c), dm = (c.is_im or c.is_mpim or
-        (c.name or ''):match('^mpdm%-')) and true or false, mentions = mentions, count = n, more = more,
-        unread = true, last_read = last_read }
+      s.convs[c.id] = { id = c.id, name = conversation_name(ws, c), dm = is_dm(c), mentions = mentions, count = n,
+        more = more, unread = true, last_read = last_read }
     end
   end
   if data.threads then s.threads = data.threads end
@@ -633,6 +692,27 @@ local function forget(ws, channel)
     save_summary(ws)
     sidebar.refresh()
   end
+end
+
+-- conv_facts(ws, row): what the filters read of a row's conversation, { dm, mentions }: the summary's (the
+-- newest unread answer), else what the row kept from the answer it came in, else its name (@ for a DM)
+local function conv_facts(ws, row)
+  local s = restore(ws)
+  local c = s and s.convs[row.channel]
+  if c then return c end
+  local dm = row.dm
+  if dm == nil then dm = (row.cname or ''):match('^@') ~= nil or row.channel:match('^D') ~= nil end
+  return { dm = dm, mentions = row.conv_mentions or 0 }
+end
+
+filtered_more = function(state)
+  local s, had, n = restore(state.ws), {}, 0
+  for _, row in ipairs(state.all) do had[row.channel] = true end
+  local set = on_of(state.ws)
+  for _, c in pairs(s and s.convs or {}) do
+    if not had[c.id] and filters.passes(c, set) then n = n + 1 end
+  end
+  return n
 end
 
 local function result_key(state)
@@ -672,14 +752,17 @@ local function fetch(state, ok, fail, quiet)
   local src = sources[state.kind]
   if src and src.unread then
     local args = { 'conversations', 'unread', '--messages', '--max-conversations', tostring(src.max), '--limit', '50' }
-    if src.types then vim.list_extend(args, { '--types', src.types }) end
     run(ws, args, function(data)
-      absorb(ws, data, src.types ~= nil)
+      absorb(ws, data)
       local rows, more = {}, 0
       for _, c in ipairs(data.unread_channels or {}) do
-        if src.keep and not src.keep(c) then -- not this list's
-        elseif c.messages then
-          for _, msg in ipairs(c.messages) do table.insert(rows, row_of(msg, c.id, conversation_name(ws, c))) end
+        if c.messages then
+          -- each row keeps its conversation's kind and mentions, for the filters (conv_facts)
+          for _, msg in ipairs(c.messages) do
+            local row = row_of(msg, c.id, conversation_name(ws, c))
+            row.dm, row.conv_mentions = is_dm(c), c.mention_count or 0
+            table.insert(rows, row)
+          end
         else
           more = more + 1
         end
@@ -781,13 +864,14 @@ function M.reload(buf, on_done, quiet)
       local row = state.rows[vim.api.nvim_win_get_cursor(w)[1]]
       if row then at[w] = row.channel .. '/' .. row.ts end
     end
-    state.rows, state.more = rows, more
+    state.all, state.more = rows, more
+    narrow(buf)
     remember(state, rows, more)
     render(buf)
     state.want_group = nil
     sidebar.refresh()
     for w, id in pairs(at) do
-      for i, row in ipairs(rows) do
+      for i, row in ipairs(state.rows) do
         if row.channel .. '/' .. row.ts == id then vim.api.nvim_win_set_cursor(w, { i, 0 }) end
       end
     end
@@ -866,7 +950,7 @@ local prefetch_wanted = false
 
 -- blank(ws, kind, arg): the state of a list that holds nothing yet; kind and arg as open takes them
 local function blank(ws, kind, arg)
-  return { ws = ws, kind = kind, key = kind == 'channel' and arg.id or kind == 'search' and arg or kind, rows = {},
+  return { ws = ws, kind = kind, key = kind == 'channel' and arg.id or kind == 'search' and arg or kind, rows = {}, all = {},
     latest = {}, dropped = {}, acting = {}, channel = kind == 'channel' and arg.id or nil,
     name = kind == 'channel' and arg.name or nil, query = kind == 'search' and arg or nil,
     page = kind == 'search' and 1 or nil }
@@ -922,8 +1006,10 @@ function M.open(ws, kind, arg, title, focus, group)
   end
   lists[buf].title = title
   lists[buf].want_group = sources[kind] and sources[kind].triage and group or nil
-  local last = #lists[buf].rows == 0 and last_answer(lists[buf])
-  if last then lists[buf].rows, lists[buf].more = last.rows, last.more end
+  local last = #lists[buf].all == 0 and last_answer(lists[buf])
+  if last then lists[buf].all, lists[buf].more = last.rows, last.more end
+  -- the filters may have changed while the list was out of sight
+  narrow(buf)
   local old = vim.api.nvim_get_current_buf()
   -- the list this window showed takes its reader with it; a jump to a message leaves a mark, so Ctrl-o comes
   -- back to that list
@@ -953,6 +1039,12 @@ function M.open(ws, kind, arg, title, focus, group)
   end
   local function go_or_page()
     if go() or kind ~= 'channel' or not lists[buf] or #lists[buf].latest > 0 then return end
+    -- the list has it, but a filter hides it: say so rather than page back for it
+    for _, row in ipairs(lists[buf].all) do
+      if row_id(row) == focus then
+        return vim.notify('The message is hidden by the mentions filter: switch it off in the sidebar', vim.log.levels.INFO)
+      end
+    end
     local sec, us = focus:match('/(%d+)%.(%d+)$')
     if not sec then return end
     us = tonumber(us) + 1
@@ -974,8 +1066,9 @@ local starting_views = vim.fn.fnamemodify(vim.fn.resolve(debug.getinfo(1, 'S').s
 
 -- views(found): the saved views of the workspaces in found, each { name, ws, source }, one per workspace for a
 -- view of every workspace ('*'), in the file's order; read each time, so gS's and a hand edit show at once. A
--- file that doesn't load is reported and gives none.
-local function views(found)
+-- file that doesn't load is reported and gives none. The ones whose source is a filter (filters.split) are
+-- the sidebar's switches, not lists.
+views = function(found)
   local file = vim.fn.filereadable(views_file) == 1 and views_file or starting_views
   local ok, all = pcall(dofile, file)
   if not ok or type(all) ~= 'table' then
@@ -991,11 +1084,17 @@ local function views(found)
   return out
 end
 
+-- open_filter(ws, source): :Slack DMs, `slack DMs`, ;# on a filter: the unread list with that filter alone on
+-- (defined with the sidebar's switches, below)
+local open_filter
+
 -- open_source(ws, source[, title]): the list a source names, as :Slack and a view take it: one of sources
--- (unread without one), a #channel, a conversation's id (C…, D…, G…), else a search; group: see M.open
+-- (unread without one), a filter's source (dms, channels, mentions: the unread list with it alone on), a
+-- #channel, a conversation's id (C…, D…, G…), else a search; group: see M.open
 local function open_source(ws, source, title, group)
   source = vim.trim(source or '')
   if source == '' then source = 'unread' end
+  if filters.is_filter(source) then return open_filter(ws, source) end
   if sources[source] then return M.open(ws, source, nil, title, nil, group) end
   if source:match('^#[^%s]+$') then return M.open(ws, 'channel', { id = source, name = source }, title) end
   if source:match('^[CDG][A-Z0-9]+$') then
@@ -1005,8 +1104,8 @@ local function open_source(ws, source, title, group)
 end
 
 -- command(args): :Slack's arguments, [<workspace>] [<view> | <source>]: the workspace when the first one names
--- one; then one of its views by name, else a source (open_source): unread (without more), channels, dms,
--- mentions, threads, saved, a #channel or a search
+-- one; then one of its views by name (a filter's: the unread list with that filter alone on), else a source
+-- (open_source): unread (without more), channels, dms, mentions, threads, saved, a #channel or a search
 function M.command(args)
   M.workspaces(function(found)
     local ws = (args[1] and vim.tbl_contains(found, args[1])) and table.remove(args, 1) or found[1]
@@ -1018,11 +1117,13 @@ function M.command(args)
   end)
 end
 
--- The sidebar's provider (user/messages/sidebar). Its Filters are this Mac's views (but triage and the one named
--- todo), each with the number of unread conversations it would list where the summary says (unread, channels,
--- dms, mentions, a channel's own); its Triage is the unread conversations by what inbox_triage suggested (the
--- summary's, keyed as the triage list keys them) and the todo view; then the unread channels and DMs, each with
--- its count (@n: mentions of you). Nothing here asks Slack for a
+-- The sidebar's provider (user/messages/sidebar). Its Filters are the views whose source is a filter, each a
+-- switch (● on, ○ off; Enter flips it, the focus stays) with the number of unread conversations it leaves (on)
+-- or would leave (off); its Triage is the unread conversations by what inbox_triage suggested (the summary's,
+-- keyed as the triage list keys them) and the todo view; Views the other views (but triage's and todo), each
+-- with the number of unread conversations it would list where the summary says (unread, a channel's own); then
+-- the unread channels and DMs, each with its count (@n: mentions of you). The Triage counts, the unread view's
+-- and the conversations listed follow the filters that are on. Nothing here asks Slack for a
 -- list: the counts are the last unread answer, any list's (absorb), and when none has come (the list is a
 -- channel, a search) one cheap call without the messages asks for it, again every 5 minutes (tick) and on R.
 
@@ -1034,10 +1135,11 @@ local function tab_list()
   end
 end
 
--- target(source): the kind and key open makes the list of a source with, to tell which view is the one shown
+-- target(source): the kind and key open makes the list of a source with, to tell which view is the one shown;
+-- a filter's source opens the unread list
 local function target(source)
   source = vim.trim(source or '')
-  if source == '' then source = 'unread' end
+  if source == '' or filters.is_filter(source) then source = 'unread' end
   if sources[source] then return source, source end
   if source:match('^#[^%s]+$') or source:match('^[CDG][A-Z0-9]+$') then return 'channel', source end
   return 'search', source
@@ -1136,7 +1238,7 @@ end
 -- whole(state): true for a list whose answer is every unread conversation (it fills the summary by itself)
 local function whole(state)
   local src = sources[state.kind]
-  return src and src.unread and not src.types
+  return src and src.unread
 end
 
 -- ask_missing(): the counts of each workspace nothing has brought yet, unless the list on the right will
@@ -1188,31 +1290,80 @@ local function badge(c)
   return text or '•'
 end
 
--- view_badge(s, kind, key): the unread count of a view, from the summary s (fresh or cached): the conversations
--- it would list; nil where it isn't known (a search, saved) or is none
-local function view_badge(s, kind, key)
+-- view_badge(s, kind, key, set): the unread count of a view, from the summary s (fresh or cached): the
+-- conversations it would list, the unread list's under the filters on (set); nil where it isn't known (a
+-- search, saved) or is none
+local function view_badge(s, kind, key, set)
   if not s or not (s.at or s.saved) then return nil end
   if kind == 'threads' then
     local t = s.threads or {}
     if (t.mention_count or 0) > 0 then return '@' .. t.mention_count, true end
     return t.has_unreads and '•' or nil
   end
-  local n, mentions = 0, false
+  local n = 0
   for _, c in pairs(s.convs) do
-    if kind == 'unread' or (kind == 'dms' and c.dm) or (kind == 'channels' and not c.dm) or
-        (kind == 'mentions' and c.mentions > 0) or (kind == 'channel' and (c.id == key or c.name == key)) then
+    if (kind == 'unread' and filters.passes(c, set)) or (kind == 'channel' and (c.id == key or c.name == key)) then
       n = n + 1
-      mentions = mentions or c.mentions > 0
     end
   end
   if n == 0 then return nil end
-  return tostring(n), kind == 'mentions'
+  return tostring(n)
 end
 
--- sections(): the sidebar's sections: every workspace's Filters and Triage first, then each workspace's channel
--- groups, Channels and DMs (a workspace's name prefixes the sections' names when there are several). Those
--- have orders and a search (sidebar.view): mentions first (then by name), most unread, name; a search matches
--- the conversation's full name. No `newest`: a conversation of the summary carries no time of its newest message.
+-- filter_badge(s, f, set): a filter's count, from the summary s: the unread conversations the filters leave
+-- with it on (set as it is when f is on, set with f added when off); in the mentions' colour for mentions. Nil
+-- before the summary has come, or for none.
+local function filter_badge(s, f, set)
+  if not s or not (s.at or s.saved) then return nil end
+  local with = set[f.source] and set or filters.with(set, f.source)
+  local n = 0
+  for _, c in pairs(s.convs) do
+    if filters.passes(c, with) then n = n + 1 end
+  end
+  if n == 0 then return nil end
+  return tostring(n), f.source == 'mentions'
+end
+
+-- flip(ws, source), refilter(ws), open_filter(ws, source): the switches. flip is Enter on one in the sidebar:
+-- on or off, and every list of the workspace narrowed again from what it has (refilter: nothing is asked of
+-- Slack; a reader whose message the filters now hide closes), then the sidebar drawn again. open_filter sets
+-- the one filter alone on and opens the unread list.
+local function refilter(ws)
+  for buf, st in pairs(lists) do
+    if st.ws == ws and vim.api.nvim_buf_is_valid(buf) then
+      narrow(buf)
+      local r = st.reader and readers[st.reader]
+      if r then
+        local id, kept = row_id(r.row), false
+        for _, row in ipairs(st.rows) do kept = kept or row_id(row) == id end
+        if not kept then close_reader(buf) end
+      end
+      render(buf)
+    end
+  end
+  sidebar.refresh()
+end
+
+local function flip(ws, source)
+  on[ws] = on[ws] or {}
+  on[ws][source] = not on[ws][source] or nil
+  refilter(ws)
+end
+
+open_filter = function(ws, source)
+  on[ws] = { [source] = true }
+  M.open(ws, 'unread')
+  refilter(ws)
+end
+
+-- sections(): the sidebar's sections: every workspace's Filters, Triage and Views first, then each workspace's
+-- channel groups, Channels and DMs (a workspace's name prefixes the sections' names when there are several).
+-- Those have orders and a search (sidebar.view): mentions first (then by name), most unread, name; a search
+-- matches the conversation's full name. No `newest`: a conversation of the summary carries no time of its newest
+-- message. With filters on, they list only the conversations the filters leave (filters.passes), the word
+-- groups made from every unread channel first, so a group doesn't split or merge when a filter changes: a word's
+-- section the filters empty goes, Channels and DMs stay with a dim note (`hidden by the filters` when the kind
+-- filter leaves the other kind, else `none left by the filters`), so the sidebar keeps its shape.
 function sidebar.sections()
   local _, cur = tab_list()
   local found = ws_names or (cur and { cur.ws }) or {}
@@ -1221,17 +1372,29 @@ function sidebar.sections()
   local function name(ws, n) return #found > 1 and (ws .. ': ' .. n) or n end
   for _, ws in ipairs(found) do
     local s = restore(ws)
+    local set = on_of(ws)
     -- view_entry(v): a view's entry, marked current when its list is the one on the right
     local function view_entry(v)
       local kind, key = target(v.source)
-      local text, mentions = view_badge(s, kind, key)
+      local text, mentions = view_badge(s, kind, key, set)
       return { id = 'view\0' .. ws .. '\0' .. v.name, text = v.name, badge = text, mentions = mentions,
         unread = text ~= nil, open = function() open_source(ws, v.source, v.name) end,
         current = cur ~= nil and cur.ws == ws and cur.kind == kind and cur.key == key and
             (cur.title == nil or cur.title == v.name) }
     end
+    local fs, rest = filters.split(views({ ws }))
+    local switches = {}
+    for _, f in ipairs(fs) do
+      local is_on = set[f.source] == true
+      local text, mentions = filter_badge(s, f, set)
+      table.insert(switches, { id = 'filter\0' .. ws .. '\0' .. f.name, text = (is_on and '● ' or '○ ') .. f.name,
+        badge = text, mentions = mentions, unread = is_on, stay = true, open = function() flip(ws, f.source) end })
+    end
+    -- without a filter's view there is nothing to switch: the note says where one comes from (docs: "Views")
+    table.insert(out, { name = name(ws, 'Filters'), entries = switches,
+      note = #fs == 0 and 'none: a dms or mentions view' or nil })
     local entries, todo, tview = {}, nil, nil
-    for _, v in ipairs(views({ ws })) do
+    for _, v in ipairs(rest) do
       if target(v.source) == 'triage' then
         tview = tview or v
       elseif v.name == 'todo' then
@@ -1240,17 +1403,20 @@ function sidebar.sections()
         table.insert(entries, view_entry(v))
       end
     end
-    table.insert(out, { name = name(ws, 'Filters'), entries = entries })
     local keys = {}
-    for _, c in pairs(s and s.convs or {}) do table.insert(keys, triage.key_slack(ws, c.id)) end
+    for _, c in pairs(s and s.convs or {}) do
+      if filters.passes(c, set) then table.insert(keys, triage.key_slack(ws, c.id)) end
+    end
     local group_entries = triage.entries(triage.counts(keys),
       function(kind) return 'triage\0' .. ws .. '\0' .. kind end,
       function(kind) open_source(ws, 'triage', tview and tview.name or 'triage', kind) end)
     if todo then table.insert(group_entries, view_entry(todo)) end
     table.insert(out, { name = name(ws, 'Triage'), note = triage.note(), entries = group_entries })
+    if #entries > 0 then table.insert(out, { name = name(ws, 'Views'), entries = entries }) end
   end
   for _, ws in ipairs(found) do
     local s = restore(ws)
+    local set = on_of(ws)
     local function name(n) return #found > 1 and (ws .. ': ' .. n) or n end
     local lists_of = { channels = {}, dms = {} }
     for _, c in pairs(s and s.convs or {}) do table.insert(lists_of[c.dm and 'dms' or 'channels'], c) end
@@ -1278,31 +1444,40 @@ function sidebar.sections()
       local word = c.name:match('^(#[^-]+%-)[^-]')
       return not (word and grouped[word])
     end, lists_of.channels), 'Channels' })
-    table.insert(parts, { lists_of.dms, 'DMs' })
+    table.insert(parts, { lists_of.dms, 'DMs', nil, true })
+    -- the kind filter on alone leaves only one kind of conversation
+    local only_dms, only_channels = set.dms and not set.channels, set.channels and not set.dms
     for _, part in ipairs(parts) do
-      local cs, prefix = part[1], part[3]
-      local orders = { 'mentions first', 'most unread', 'name' }
-      local key = 'convs\0' .. ws .. '\0' .. part[2]
-      local v = bars.view('slack', key, orders)
-      local by_name = bars.by(function(c) return c.name:lower() end)
-      local by_mentions = bars.by(function(c) return c.mentions > 0 and 1 or 0 end, true)
-      local comparators = ({
-        ['mentions first'] = { by_mentions, by_name },
-        ['most unread'] = { bars.by(function(c) return c.count or 0 end, true), by_mentions, by_name },
-        ['name'] = { by_name },
-      })[v.order]
-      local total = #cs
-      cs = bars.narrow(bars.sort(cs, comparators), v.search, function(c) return c.name end)
-      local section = { name = name(part[2]), key = key, orders = orders,
-        note = note or (total == 0 and 'nothing unread' or nil), entries = {} }
-      for _, c in ipairs(cs) do
-        local text = prefix and c.name:sub(#prefix + 1) or c.name
-        table.insert(section.entries, { id = 'conv\0' .. ws .. '\0' .. c.id, text = text, badge = badge(c),
-          mentions = c.mentions > 0, unread = true,
-          open = function() M.open(ws, 'channel', { id = c.id, name = c.name }) end,
-          current = cur ~= nil and cur.ws == ws and cur.kind == 'channel' and cur.key == c.id })
+      local prefix, is_dms = part[3], part[4]
+      local cs = vim.tbl_filter(function(c) return filters.passes(c, set) end, part[1])
+      local unfiltered = #part[1]
+      local hidden = (is_dms and only_channels) or (not is_dms and only_dms)
+      local filtered_note = unfiltered > 0 and #cs == 0 and
+          (hidden and 'hidden by the filters' or 'none left by the filters') or nil
+      -- a word's section the filters empty goes; Channels and DMs stay, with the note
+      if not (prefix and filtered_note) then
+        local orders = { 'mentions first', 'most unread', 'name' }
+        local key = 'convs\0' .. ws .. '\0' .. part[2]
+        local v = bars.view('slack', key, orders)
+        local by_name = bars.by(function(c) return c.name:lower() end)
+        local by_mentions = bars.by(function(c) return c.mentions > 0 and 1 or 0 end, true)
+        local comparators = ({
+          ['mentions first'] = { by_mentions, by_name },
+          ['most unread'] = { bars.by(function(c) return c.count or 0 end, true), by_mentions, by_name },
+          ['name'] = { by_name },
+        })[v.order]
+        cs = bars.narrow(bars.sort(cs, comparators), v.search, function(c) return c.name end)
+        local section = { name = name(part[2]), key = key, orders = orders,
+          note = note or (unfiltered == 0 and 'nothing unread' or nil) or filtered_note, entries = {} }
+        for _, c in ipairs(cs) do
+          local text = prefix and c.name:sub(#prefix + 1) or c.name
+          table.insert(section.entries, { id = 'conv\0' .. ws .. '\0' .. c.id, text = text, badge = badge(c),
+            mentions = c.mentions > 0, unread = true,
+            open = function() M.open(ws, 'channel', { id = c.id, name = c.name }) end,
+            current = cur ~= nil and cur.ws == ws and cur.kind == 'channel' and cur.key == c.id })
+        end
+        table.insert(out, section)
       end
-      table.insert(out, section)
     end
   end
   return out
@@ -1340,6 +1515,38 @@ local function whoami(ws, on_done)
     me[ws or ''], handle[ws or ''] = data.user_id, data.user
     on_done(data.user_id)
   end, { quiet = true })
+end
+
+-- narrow(buf): state.rows from state.all and the filters that are on, in nvim: in the unread and triage lists
+-- the rows of the conversations filters.passes leaves (a conversation whole or not at all, so e, which marks a
+-- whole conversation read, never touches a row that is hidden), in a conversation's own list the messages that
+-- mention you (all of a DM), and all of them elsewhere or with no filter on. In a conversation, mentions needs
+-- your user id: until whoami has it, every message shows, then the list is narrowed and drawn again.
+narrow = function(buf)
+  local state = lists[buf]
+  if not state then return end
+  state.all = state.all or state.rows
+  local takes = filters.takes(state.kind)
+  local set = takes and on_of(state.ws) or {}
+  if not next(set) then
+    state.rows = state.all
+  elseif takes == 'conversations' then
+    state.rows = vim.tbl_filter(function(r) return filters.passes(conv_facts(state.ws, r), set) end, state.all)
+  else
+    local c = (restore(state.ws) or { convs = {} }).convs[state.channel or '']
+    local dm = (c and c.dm) or (state.channel or ''):match('^D') ~= nil or (state.name or ''):match('^@') ~= nil
+    local mine = me[state.ws or '']
+    if set.mentions and not dm and not mine then
+      state.rows = state.all
+      return whoami(state.ws, function()
+        if lists[buf] == state and vim.api.nvim_buf_is_valid(buf) then
+          narrow(buf)
+          render(buf)
+        end
+      end)
+    end
+    state.rows = vim.tbl_filter(function(r) return filters.keeps_message(r, set, mine, dm) end, state.all)
+  end
 end
 
 -- lookup(ws, rows, on_found): the people a list can't name yet, asked of Slack one at a time and kept with the
@@ -1838,17 +2045,20 @@ local function after(ctx, drop, stay)
       end
     end
   end
-  local before, kept, ids = state.rows, nil, {}
+  -- what leaves goes from all (the answer) and from rows (what is shown) alike; drop only ever names rows of
+  -- the conversation acted on, which the filters show or hide as one
+  local before, kept, ids = state.all, nil, {}
   if drop then
-    for _, r in ipairs(state.rows) do
+    for _, r in ipairs(state.all) do
       if drop(r) then
         local id = row_id(r)
         table.insert(ids, id)
         state.dropped[id], state.acting[id] = true, true
       end
     end
-    kept = vim.tbl_filter(function(r) return not drop(r) end, state.rows)
-    state.rows = kept
+    kept = vim.tbl_filter(function(r) return not drop(r) end, state.all)
+    state.all = kept
+    state.rows = vim.tbl_filter(function(r) return not drop(r) end, state.rows)
     local key = result_key(state)
     if key and results[key] then remember(state, kept, results[key].more) end
   end
@@ -1859,8 +2069,10 @@ local function after(ctx, drop, stay)
     settle()
     if lists[ctx.list] ~= state then return end
     for _, id in ipairs(ids) do state.dropped[id] = nil end
-    if drop and state.rows == kept then
-      state.rows = before
+    -- back into the answer, then shown as the filters on now say (they may have changed since)
+    if drop and state.all == kept then
+      state.all = before
+      narrow(ctx.list)
       local key = result_key(state)
       if key and results[key] then remember(state, before, results[key].more) end
     elseif drop then
@@ -1980,7 +2192,7 @@ function M.done(ctx)
   local ts = row.ts
   local inbox = sources[state.kind] and sources[state.kind].unread
   if inbox then
-    for _, r in ipairs(state.rows) do
+    for _, r in ipairs(state.all) do
       if r.channel == row.channel and tonumber(r.ts) > tonumber(ts) then ts = r.ts end
     end
   end
@@ -2295,9 +2507,10 @@ function M.page(delta)
     if state.page + delta < 1 or (delta > 0 and state.pages and state.page >= state.pages) then return end
     state.page = state.page + delta
   elseif state.kind == 'channel' then
+    -- the page ends with the oldest message the list has, shown or hidden by a filter
     if delta > 0 then
-      if not state.rows[#state.rows] then return end
-      table.insert(state.latest, state.rows[#state.rows].ts)
+      if not state.all[#state.all] then return end
+      table.insert(state.latest, state.all[#state.all].ts)
     else
       if #state.latest == 0 then return end
       table.remove(state.latest)
@@ -2311,14 +2524,17 @@ end
 
 -- save_view(): gS, the list saved as a view of its workspace under a name it asks for, so ;#, :Slack and `slack`
 -- open it: a line added to this Mac's views_file, its source what the list shows (a source's name, a #channel or
--- a conversation's id, or the search)
+-- a conversation's id, or the search). It saves the place: a source has no way to hold the filters that are on,
+-- which the prompt says
 function M.save_view()
   local ctx = context()
   local state = lists[ctx and ctx.list or vim.api.nvim_get_current_buf()]
   if not state then return end
   local source = sources[state.kind] and state.kind or state.kind == 'search' and state.query or
       (state.name or ''):match('^#') and state.name or state.channel
-  vim.ui.input({ prompt = 'Save ' .. label(state.ws) .. ' ' .. source .. ' as: ' }, function(name)
+  local named = filters.takes(state.kind) and on_names(state.ws) or {}
+  local without = #named > 0 and (' (without ' .. table.concat(named, ', ') .. ')') or ''
+  vim.ui.input({ prompt = 'Save ' .. label(state.ws) .. ' ' .. source .. without .. ' as: ' }, function(name)
     name = name and vim.trim(name)
     if not name or name == '' then return end
     for _, v in ipairs(views({ state.ws })) do
@@ -2444,11 +2660,15 @@ local function show_sent(state, body)
   local list = state.list and lists[state.list]
   if not state.thread_ts and list and list.kind == 'channel' and list.channel == state.channel and #list.latest == 0 then
     local row = row_of(sent, state.channel, list.name)
-    table.insert(list.rows, 1, row)
+    table.insert(list.all, 1, row)
+    narrow(state.list)
     render(state.list)
     return function()
-      for i, r in ipairs(list.rows) do if r == row then table.remove(list.rows, i) break end end
-      if vim.api.nvim_buf_is_valid(state.list) then render(state.list) end
+      for i, r in ipairs(list.all) do if r == row then table.remove(list.all, i) break end end
+      if vim.api.nvim_buf_is_valid(state.list) then
+        narrow(state.list)
+        render(state.list)
+      end
     end
   end
   return function() end
@@ -2557,19 +2777,24 @@ local function load(ws, on_done)
   list_all(ws, 'im,mpim', function() return me[ws] end, part(2), fail)
 end
 
--- pick([title, on_pick]): every workspace's saved views (views: ★ unread, DMs, …) and the conversations
--- you're in (#channels, @DMs and @group DMs: @ narrows to DMs) in a picker, as "workspace  #channel"; Enter opens
--- the one picked as a list, or calls on_pick(ws, { id, name }) with a conversation (,# writes to it). The
--- workspaces are asked at once.
+-- pick([title, on_pick]): every workspace's saved views (views: ★ unread, threads, …), then its filters (○ DMs,
+-- each the unread list with that filter alone on) and the conversations you're in (#channels, @DMs and @group
+-- DMs: @ narrows to DMs) in a picker, as "workspace  #channel"; Enter opens the one picked as a list, or calls
+-- on_pick(ws, { id, name }) with a conversation (,# writes to it). The workspaces are asked at once.
 function M.pick(title, on_pick)
   M.workspaces(function(found)
     local per, left = {}, #found
     local function show()
       local entries, picked = {}, {}
       if not on_pick then
-        for _, v in ipairs(views(found)) do
+        local fs, vs = filters.split(views(found))
+        for _, v in ipairs(vs) do
           table.insert(picked, { v.ws, 'view', v })
           table.insert(entries, string.format('%d\t★ %s  %s', #picked, v.ws, v.name))
+        end
+        for _, v in ipairs(fs) do
+          table.insert(picked, { v.ws, 'view', v })
+          table.insert(entries, string.format('%d\t○ %s  %s', #picked, v.ws, v.name))
         end
       end
       for i, ws in ipairs(found) do

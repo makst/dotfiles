@@ -1,6 +1,7 @@
 -- Slack's command and colours: :Slack [workspace] [view | source] lists what's unread (without arguments), one of
--- this Mac's views (~/.config/dotfiles/slack-views.lua) or a source (unread, channels, dms, mentions, threads,
--- saved, #channel, search), which the shell's `slack` (zsh/functions/slack.zsh) opens
+-- this Mac's views (~/.config/dotfiles/slack-views.lua) or a source (unread, threads, saved, #channel, search;
+-- dms, channels or mentions: the unread list with that filter alone on), which the shell's `slack`
+-- (zsh/functions/slack.zsh) opens
 -- nvim with. The colours are links to the theme's groups (the reaction chips made from them), for the list and
 -- reader in user/slack/chat; the avatars', the bar's and the status line's are in user/messages/config. The
 -- vim.g.slack_prefetch setting (below) turns the background refresh of the views at start-up off. Loaded by

@@ -14,7 +14,7 @@
 --                                      (loading…), badge the count as text, mentions true to colour it as a
 --                                      mention, unread true to make the entry bold, current true for the list
 --                                      on the right, open() what Enter does (it opens the list in the right
---                                      window); stay true for an entry that is a switch (mail's filters): open()
+--                                      window); stay true for an entry that is a switch (the filters): open()
 --                                      changes the list on the right without opening another, and the focus
 --                                      stays in the sidebar, on the entry, so several can be flipped in a row
 --                                      (the provider draws the switch's state in its text). key and orders make a section a list you can order and
