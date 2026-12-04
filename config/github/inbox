@@ -63,17 +63,8 @@ key() {
 }
 [[ -n $2 ]] && key $2
 
-# clone: sets dir to the clone of $repo among zoxide's directories (its origin is that GitHub repo), or says
-# there's none in tmux's message line and fails
-clone() {
-  local d
-  for d in ${(f)"$(zoxide query --list 2> /dev/null)"}; do
-    [[ $(git -C $d remote get-url origin 2> /dev/null) == *[:/]$repo(|.git) &&
-      $(git -C $d rev-parse --show-toplevel 2> /dev/null) == $d ]] && { dir=$d; return }
-  done
-  tmux display-message "no clone of $repo among zoxide's directories: clone it and cd there once"
-  return 1
-}
+# clone: sets dir to the clone of $repo (clone_of, config/tmux/picker.zsh), or fails
+clone() { dir=$(clone_of $repo) }
 
 case $1 in
   --label)

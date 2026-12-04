@@ -29,6 +29,19 @@ both     Enter pick · Esc clear the filter, then quit
 # in it (config/github/inbox).
 function session_for() { print -r -- ${${1:t}//[.:]/_} }
 
+# clone_of <owner/repo>: the top of a clone of that GitHub repo among zoxide's directories (its origin is that
+# repo), or fails saying there's none in tmux's message line. For the pickers that open a repo's session
+# (config/github/inbox, config/infra/infra).
+function clone_of() {
+  local d
+  for d in ${(f)"$(zoxide query --list 2> /dev/null)"}; do
+    [[ $(git -C $d remote get-url origin 2> /dev/null) == *[:/]$1(|.git) &&
+      $(git -C $d rev-parse --show-toplevel 2> /dev/null) == $d ]] && { print -r -- $d; return }
+  done
+  tmux display-message "no clone of $1 among zoxide's directories: clone it and cd there once"
+  return 1
+}
+
 # picker <name> [--insert] [--live <command>] [--keys <key:presses,…>] [fzf options…]: fzf over the lines on
 # stdin, each "key<tab>what fzf shows", printing the chosen line, with the two modes of picker_modes (below),
 # its name on the frame and its --header <keys>, the line of keys, as the footer at the bottom, in grey,
