@@ -136,7 +136,7 @@ check_mac: 2 problems, each with what fixes it:
 | Checks | Fixed by |
 |---|---|
 | every link in [Symlinks](#symlinks) points into this clone | the setup step that makes it |
-| the files in `~/.config/dotfiles` exist, `kind` is `home` or `work`, `claude.json` and `gitconfig` parse, `himalaya-views.lua` and `slack-views.lua` load | `setup_machine`, or by hand |
+| the files in `~/.config/dotfiles` exist, `kind` is `home` or `work`, `claude.json` and `gitconfig` parse, `himalaya-views.lua`, `slack-views.lua` and `mail-kinds.lua` load | `setup_machine`, or by hand |
 | `brew bundle check`: every Brewfile package is installed | `setup_brew` |
 | nvim's plugins are at the commits in `lazy-lock.json`, tmux's plugins are installed | `setup_nvim`, `setup_tmux` |
 | fnm's default node has typescript, `~/.local/bin/python` exists, VS Code has the extensions | `setup_node`, `setup_python`, `setup_vscode` |
@@ -352,6 +352,7 @@ overwrites them:
 | `neverest.toml` | `~/.neverestrc`, merged on top of `config/neverest/config.toml` | the logins of the mail accounts that are synced to this Mac (Posteo): addresses and where the passwords are in the Keychain, see [neverest](neverest.md#once-per-mac) |
 | `ortie.toml` | `~/.ortierc`, merged on top of `config/ortie/config.toml` | the OAuth client of a mail account that can't use an app password: its id, where its secret is in the Keychain, the address to sign in with, see [ortie](ortie.md#once-per-mac) |
 | `himalaya-views.lua` | nvim's mail (`;@`, `:Mail`, `gS`) | the saved mail views: a mailbox with a search, under a name, see [himalaya](himalaya.md#saved-views) |
+| `mail-kinds.lua` | nvim's mail (`M`'s first three entries) | which senders' mail is Feed, Paper trail or inbox on this Mac, over the rule nvim reads from the subject, see [himalaya](himalaya.md#going-through-a-mailbox) |
 | `slack-views.lua` | nvim's Slack (`;#`, `:Slack`, `gS`) | the Slack views: what's unread, the DMs, a channel or a search, under a name, see [slack](slack.md#views) |
 | `infra.json` | `config/infra/catalog` | the kubectl context of the cluster Argo CD runs in, and each deploy cluster's environment name and context, see [infra](infra.md#once-per-mac) |
 | `inbox-rules.md` | `inbox_triage` | this Mac's rules for sorting the unread, in plain words: what to mark read, what's a task, see [himalaya](himalaya.md#triage) |

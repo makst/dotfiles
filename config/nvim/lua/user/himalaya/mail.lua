@@ -33,7 +33,10 @@
 -- something). The Senders are the inbox's newest 200 envelopes tallied by sender (user/himalaya/senders), asked
 -- at the same moments but at most every 5 minutes, kept in the cache as `senders` (each mail's sender, date and
 -- flags, so the tally can follow the filters); Enter on one opens a sender list, the inbox searched
--- from:<address> and grouped by the kind of mail (senders.types).
+-- from:<address> and grouped by the kind of mail (senders.types). The same 200 mails make the Set aside
+-- section: how many unread are Feed and how many Paper trail (senders.kind, with this Mac's overrides by sender
+-- in ~/.config/dotfiles/mail-kinds.lua, which M's picker adds to); Enter lists them from those 200 (aside), the
+-- Feed grouped by sender.
 --
 -- Accounts that read a store (an account whose `account list` backends include pimdir: config/himalaya/config.toml
 -- and the machine file, docs/himalaya.md "Reading from a store") are kept level with the server by neverest
@@ -60,7 +63,8 @@ local filters = require('user.himalaya.filters')
 local stamp = filters.stamp
 
 -- lists[buf] = { account, mailbox, page, query, kind, envelopes, reader, drafts, loading, stayed }: a list buffer's state; kind
--- is 'triage' (grouped by triage's suggestions), 'sender' (one sender's mail grouped by type) or nil (see switch),
+-- is 'triage' (grouped by triage's suggestions), 'sender' (one sender's mail grouped by type), 'feed' (the inbox's
+-- Feed, grouped by sender), 'paper' (its Paper trail) or nil (see switch),
 -- groups the triage or sender list's groups (render); reader is its reader, stayed the message e or s took out of the list while the reader stayed on it (act), want_group the
 -- triage group the cursor goes to once the list has rows (go_group), loading true while himalaya is asked (reload), drafts true when the mailbox is the account's drafts (Enter writes a message there instead of reading it)
 -- readers[buf] = { list, id, envs, got, open, quotes, links, ranges, quote_at, quote_first, earlier }: a reader
@@ -75,6 +79,9 @@ local lists, readers, writes = {}, {}, {}
 
 -- sidebar: the sidebar's provider (user/messages/sidebar), made at the end, once views and open exist
 local sidebar = {}
+-- aside: the Feed and Paper trail lists (kind 'feed', 'paper'), made from the Senders' listing (functions at the
+-- end, next to it)
+local aside = { name = { feed = 'Feed', paper = 'Paper trail' } }
 
 -- stores[account] = true for an account that reads a neverest store (set by M.accounts, the one place that
 -- decides it); ids[account][lower-case name | id | 'inbox'] = the mailbox's id in the store; sync: the neverest
@@ -410,8 +417,9 @@ end
 -- list_key(state): the list's name in the messages cache: its mailbox and full search (a sender list shares it
 -- with the same from: search, the mails being the same)
 local function list_key(state)
+  local kind = state.kind
   return 'list:' .. box(state.account, state.mailbox):lower() .. ':' .. (full(state) or '') ..
-      (state.kind == 'triage' and ':triage' or '')
+      ((kind == 'triage' or kind == 'feed' or kind == 'paper') and (':' .. kind) or '')
 end
 
 -- sender_of(state): the address a sender list is of (its search's from:), nil for any other list
@@ -452,11 +460,19 @@ function render(buf)
   local lines, rows, stamps = {}, {}, {}
   local function key(env) return triage.key_mail(state.account, env.messageId) end
   local sender = sender_of(state)
+  -- a list whose rows are all one sender's, or grouped under a heading naming the sender, has no sender column
+  local nameless = sender ~= nil or state.kind == 'feed'
   if state.kind == 'triage' then
     state.groups = triage.order(state.envelopes, key)
   elseif state.kind == 'sender' then
     newest_first(state.envelopes)
     state.groups = senders.types(state.envelopes)
+  elseif state.kind == 'feed' then
+    newest_first(state.envelopes)
+    state.groups = senders.by_sender(state.envelopes)
+  elseif state.kind == 'paper' then
+    newest_first(state.envelopes)
+    state.groups = nil
   else
     state.groups = nil
   end
@@ -496,15 +512,16 @@ function render(buf)
       head = head .. ' ' .. tag
     else
       rows[l] = {}
-      -- a sender list is all one sender's: the bar says whose, the rows leave the column out
-      if not sender then head = head .. fit(shown, 16) end
+      -- a sender list is all one sender's: the bar says whose, the rows leave the column out (the Feed: its
+      -- headings say whose)
+      if not nameless then head = head .. fit(shown, 16) end
     end
     local r = rows[l]
-    r.unread, r.direct, r.quiet, r.name = unread, direct, automated(from and from.email), not sender and name or nil
+    r.unread, r.direct, r.quiet, r.name = unread, direct, automated(from and from.email), not nameless and name or nil
     r.bullet, r.flag, r.marks_end = #bullet, #bullet, #bullet + #flag + #attach
     r.date, r.date_end, r.name_col, r.name_end = c0, name_col - 2, name_col, #head
     local subject = folded and g.kind == 'run' and run_subject(vim.list_slice(envs, row.from, row.to)) or env.subject or ''
-    local line = head .. (sender and '' or '  ') .. subject:gsub('[\r\n]', ' ')
+    local line = head .. (nameless and '' or '  ') .. subject:gsub('[\r\n]', ' ')
     local s = state.kind == 'triage' and triage.get(key(env))
     -- in a task list (is:flagged), what's kept about the task: its title, your note, the agent's draft
     local label = not s and todo and not folded and env.messageId and tasks.label(key(env)) or ''
@@ -564,7 +581,14 @@ function render(buf)
   local unread_all = (search or ''):match('^%s*is:unread%s*$') and sidebar.unread and sidebar.unread(state.account, state.mailbox)
   local named = takes_filters(state) and vim.tbl_map(function(f) return f[1] end, on_filters(state.account)) or {}
   local bar = string.format(' page %d  %d', state.page, #envs)
-  if unread_all then
+  if aside.name[state.kind] then
+    -- the Feed or Paper trail: its name and how many of it are unread
+    local n = 0
+    for _, e in ipairs(envs) do
+      if not has_flag(e, 'seen') then n = n + 1 end
+    end
+    bar = ' ' .. aside.name[state.kind] .. ' · ' .. n .. ' unread'
+  elseif unread_all then
     bar = bar .. ' of ' .. math.max(unread_all, #envs) .. (state.query and ' unread' or '')
   end
   if sender then
@@ -574,7 +598,7 @@ function render(buf)
     bar = bar .. '  from ' .. (from and sender_name(from) or sender) .. (rest ~= '' and ('  matching ' .. rest) or '')
   elseif state.query and not unread_all then
     bar = bar .. '  matching ' .. state.query
-  elseif not state.query and #named == 0 then
+  elseif not state.query and #named == 0 and not aside.name[state.kind] then
     bar = bar .. ' of ' .. (state.total or '?')
   end
   if #named > 0 then
@@ -599,6 +623,7 @@ function M.reload(buf, page, on_done, quiet)
   buf = buf or vim.api.nvim_get_current_buf()
   local state = lists[buf]
   if not state then return end
+  if aside.name[state.kind] then return aside.reload(buf, on_done, quiet) end
   state.page = page or state.page
   local search = full(state)
   local args = search and { 'envelope', 'search', '--sort', 'newest-first' } or { 'envelope', 'list' }
@@ -758,7 +783,8 @@ local function close_reader(list)
 end
 
 -- switch(buf, search, kind): the list buffer now lists its mailbox with this search (the place's own, nil: all
--- of it), the filters that are on, and kind ('triage', 'sender' or nil; any other, a view's 'todo', is nil).
+-- of it), the filters that are on, and kind ('triage', 'sender', 'feed', 'paper' or nil; any other, a view's
+-- 'todo', is nil). The Feed and Paper trail come from the Senders' listing (aside.of) instead of the cache.
 -- When that isn't what it listed (its full search or kind changed: also after a filter was switched), what it
 -- showed goes: the rows (the ones the messages cache kept for the new search come instead, at once, until
 -- himalaya answers), the reader, whose message may not be in the new list, the open groups. The new line is put
@@ -766,7 +792,7 @@ end
 -- (a group) are bound here while the list has a kind and taken away when it has none. Returns whether it changed.
 local function switch(buf, search, kind)
   local state = lists[buf]
-  kind = (kind == 'triage' or kind == 'sender') and kind or nil
+  kind = (kind == 'triage' or kind == 'sender' or kind == 'feed' or kind == 'paper') and kind or nil
   local key = list_key({ account = state.account, mailbox = state.mailbox, query = search, kind = kind })
   local changed = not state.listed or state.key ~= key or state.kind ~= kind
   if kind and not state.kind then
@@ -782,6 +808,7 @@ local function switch(buf, search, kind)
     local kept, at = cache.get('mail', state.account, list_key(state))
     state.envelopes, state.total = type(kept) == 'table' and kept.envelopes or {}, type(kept) == 'table' and kept.total or nil
     state.cached = #state.envelopes > 0 and at or nil
+    if aside.name[kind] then state.envelopes, state.total, state.cached = aside.of(state), nil, nil end
     state.open, state.page = {}, 1
   end
   local seen = cache.get('mail', state.account, 'visit:' .. list_key(state))
@@ -1534,9 +1561,20 @@ local function side(ctx)
   end
 end
 
+-- remember(step, ctx, removes): step (see undos) kept for u, from ctx's messages as they are now, and its text
+-- shown with "u undoes"
+local function remember(step, ctx, removes)
+  step.account, step.list, step.before, step.removed, step.key = ctx.account, ctx.list, vim.deepcopy(ctx.envelopes),
+      removes, list_key(lists[ctx.list])
+  table.insert(undos, step)
+  if #undos > 10 then table.remove(undos, 1) end
+  vim.notify(step.text .. '  ·  u undoes', vim.log.levels.INFO)
+end
+
 local function act(ctx, removes, args, apply, step)
   local list, state = ctx.list, lists[ctx.list]
   local acted, before = {}, vim.deepcopy(ctx.envelopes)
+  local key = list_key(state)
   for _, id in ipairs(ctx.ids) do acted[id] = true end
   local shown = ctx.reader and readers[ctx.reader]
   local last
@@ -1581,10 +1619,8 @@ local function act(ctx, removes, args, apply, step)
   end })
   pump(ctx.account)
   if not step then return end
-  step.account, step.list, step.before, step.removed, step.key = ctx.account, list, before, removes, list_key(state)
-  table.insert(undos, step)
-  if #undos > 10 then table.remove(undos, 1) end
-  vim.notify(step.text .. '  ·  u undoes', vim.log.levels.INFO)
+  remember(step, { account = ctx.account, list = list, envelopes = before }, removes)
+  step.key = key
 end
 
 -- undo(): u, the last e, s, U, M or dd taken back: the list shows the messages as they were at once, then
@@ -1654,7 +1690,9 @@ function M.delete()
     not gone and { text = count(#ctx.ids, 'Deleted', 'deleted'), inverse = move_back(ctx, 'trash') } or nil)
 end
 
--- move([to]): moves the messages to a mailbox of their account: to, or the one picked from its mailboxes
+-- move([to]): moves the messages to a mailbox of their account: to, or the one picked from its mailboxes. The
+-- picker starts with where the first message's sender's mail goes from now on: Feed, Paper trail or the inbox
+-- (aside.choices), which moves nothing on the server.
 function M.move(to)
   local ctx = context(true)
   if not ctx then return end
@@ -1663,7 +1701,8 @@ function M.move(to)
       box(ctx.account, dest) }, ctx.ids), nil,
       { text = count(#ctx.ids, 'Moved', 'moved') .. ' to ' .. dest, inverse = move_back(ctx, dest) })
   end
-  if to then go(to) else M.pick_mailbox('move to', function(_, mailbox) go(mailbox) end, ctx.account) end
+  if to then return go(to) end
+  M.pick_mailbox('move to', function(_, mailbox) go(mailbox) end, ctx.account, aside.choices(ctx))
 end
 
 -- set(ctx, names, on[, step]): adds (on) or removes the flags on ctx's messages, in the list at once and then
@@ -2273,12 +2312,12 @@ function M.finish(buf)
     ' in ' .. (send_delay / 1000) .. ' s  ·  u unsends', vim.log.levels.INFO)
 end
 
--- pick_mailbox([title, on_pick, account]): the mailboxes of every account (or of one) in a picker, as
+-- pick_mailbox([title, on_pick, account, extra]): the mailboxes of every account (or of one) in a picker, as
 -- "account  mailbox", each account's inbox first; Enter opens the one picked as a list, or calls
--- on_pick(account, mailbox). Opening (no on_pick), the saved views come first, as "★ account  view", then the
+-- on_pick(account, mailbox). extra: entries before them all, { { text, pick } }, Enter calling pick(). Opening (no on_pick), the saved views come first, as "★ account  view", then the
 -- filters, as "○ account  filter", each opening the inbox with that filter alone on (open_filter). The
 -- accounts are asked at the same time.
-function M.pick_mailbox(title, on_pick, account)
+function M.pick_mailbox(title, on_pick, account, extra)
   local function show(names)
     local found, left = {}, #names
     for i, name in ipairs(names) do
@@ -2291,6 +2330,10 @@ function M.pick_mailbox(title, on_pick, account)
         left = left - 1
         if left > 0 then return end
         local entries, picked = {}, {}
+        for _, x in ipairs(extra or {}) do
+          table.insert(picked, { pick = x.pick })
+          table.insert(entries, string.format('%d\t%s', #picked, x.text))
+        end
         if not on_pick then
           local fs, vs = filters.split(views(names))
           for _, v in ipairs(vs) do
@@ -2313,7 +2356,9 @@ function M.pick_mailbox(title, on_pick, account)
           actions = {
             enter = function(selected)
               local p = selected[1] and picked[tonumber(selected[1]:match('^(%d+)'))]
-              if p and p.filter then
+              if p and p.pick then
+                p.pick()
+              elseif p and p.filter then
                 open_filter(p[1], p.filter)
               elseif p then
                 (on_pick or M.open)(p[1], p[2], p[3], p[4])
@@ -2402,10 +2447,12 @@ local function ask_names(account)
   end })
 end
 
--- whom[account] = { mails, tally, at, asking, failed }: who sent the account's newest inbox mail (the sidebar's
--- Senders section): mails what senders.facts keeps of each (sender, date, flags), tally as senders.tally gives
--- it, at when it was asked last. Kept in the messages cache ('senders': { mails = … }), so a new nvim shows the
--- last one at once; an entry of the shape before (the tally alone, without the mails) is dropped and asked again.
+-- whom[account] = { mails, tally, at, asking, failed, waiting }: who sent the account's newest inbox mail (the
+-- sidebar's Senders and Set aside sections, the Feed and Paper trail lists): mails what senders.facts keeps of
+-- each (id, sender, To, subject, date, flags), tally as senders.tally gives it, at when it was asked last,
+-- waiting the callbacks of a list waiting for the answer. Kept in the messages cache ('senders': { mails = … }),
+-- so a new nvim shows the last one at once; an entry of a shape before (the tally alone, or mails without their
+-- ids and subjects) is dropped and asked again.
 local whom = {}
 local senders_every, senders_page, senders_shown = 300, 200, 12
 
@@ -2413,7 +2460,8 @@ local function whom_of(account)
   if not whom[account] then
     local kept = cache.get('mail', account, 'senders')
     local mails = type(kept) == 'table' and type(kept.mails) == 'table' and kept.mails or nil
-    whom[account] = { mails = mails, tally = mails and senders.tally(mails) or nil }
+    if mails and mails[1] and not mails[1].id then mails = nil end
+    whom[account] = { mails = mails, tally = mails and senders.tally(mails) or nil, waiting = {} }
   end
   return whom[account]
 end
@@ -2433,11 +2481,19 @@ function M.write_book(buf)
   return require('user.himalaya.complete').book(groups, me[state.account] or nil)
 end
 
--- ask_senders(account[, force]): the inbox's newest senders_page envelopes, tallied by sender, unless asked
--- less than senders_every seconds ago (force: R); a failure leaves the last tally
-local function ask_senders(account, force)
+-- ask_senders(account[, force, on_done]): the inbox's newest senders_page envelopes, tallied by sender, unless
+-- asked less than senders_every seconds ago (force: R, a Feed or Paper trail list's reload); a failure leaves
+-- the last tally. on_done() is called when the answer (or the failure) is in, at once when nothing is asked.
+local function ask_senders(account, force, on_done)
   local w = whom_of(account)
-  if w.asking or (not force and os.time() - (w.at or 0) < senders_every) then return end
+  if on_done then table.insert(w.waiting, on_done) end
+  local function flush()
+    local waiting = w.waiting
+    w.waiting = {}
+    for _, cb in ipairs(waiting) do cb() end
+  end
+  if w.asking then return end
+  if not force and os.time() - (w.at or 0) < senders_every then return flush() end
   w.asking, w.at = true, os.time()
   run(account, { 'envelope', 'list', '-m', box(account, 'inbox'), '--page-size', tostring(senders_page) }, function(data)
     w.asking, w.failed = false, nil
@@ -2445,10 +2501,151 @@ local function ask_senders(account, force)
     w.tally = senders.tally(w.mails)
     cache.put('mail', account, 'senders', { mails = w.mails })
     sidebar.refresh()
+    flush()
   end, { quiet = true, on_fail = function()
     w.asking, w.failed = false, true
     sidebar.refresh()
+    flush()
   end })
+end
+
+-- kinds_file: this Mac's overrides of senders.kind by sender, { { address, 'feed' | 'paper' | 'inbox' } }
+-- (setup_machine makes it from config/machine), read again when it changed (overrides) and added to by M's
+-- first three entries (aside.choices, write_kind)
+local kinds_file = vim.fn.expand('~/.config/dotfiles/mail-kinds.lua')
+local kinds_read = {}
+
+-- overrides(): kinds_file as { [address lower case] = kind }, the last line of an address winning; read again
+-- when its time changed. A file that doesn't load is reported and gives none.
+local function overrides()
+  local st = vim.uv.fs_stat(kinds_file)
+  local mtime = st and (st.mtime.sec .. '.' .. st.mtime.nsec) or false
+  if kinds_read.mtime == mtime then return kinds_read.map end
+  local map = {}
+  if st then
+    local ok, all = pcall(dofile, kinds_file)
+    if ok and type(all) == 'table' then
+      for _, k in ipairs(all) do
+        if type(k) == 'table' and type(k[1]) == 'string' and (k[2] == 'feed' or k[2] == 'paper' or k[2] == 'inbox') then
+          map[k[1]:lower()] = k[2]
+        end
+      end
+    else
+      vim.notify(vim.fn.fnamemodify(kinds_file, ':~') .. ': ' .. (ok and 'returns no list' or tostring(all)), vim.log.levels.ERROR)
+    end
+  end
+  kinds_read = { mtime = mtime, map = map }
+  return map
+end
+
+-- write_kind(email, kind): kinds_file with the lines of the address taken out and, with kind, one put in before
+-- the closing brace; false (and why, shown) when the file is missing or has no closing brace of its own
+local function write_kind(email, kind)
+  local where = vim.fn.fnamemodify(kinds_file, ':~')
+  if vim.fn.filereadable(kinds_file) == 0 then
+    vim.notify('No ' .. where .. ': setup_machine makes it', vim.log.levels.ERROR)
+    return false
+  end
+  local out = {}
+  for _, l in ipairs(vim.fn.readfile(kinds_file)) do
+    local a = l:match("^%s*{%s*'([^']*)'%s*,%s*'%a+'%s*},?%s*$")
+    if not (a and a:lower() == email) then table.insert(out, l) end
+  end
+  local close
+  for i = #out, 1, -1 do
+    if out[i]:match('^}%s*$') then close = i break end
+  end
+  if not close then
+    vim.notify(where .. ' has no closing } on a line of its own', vim.log.levels.ERROR)
+    return false
+  end
+  if kind then table.insert(out, close, string.format("  { '%s', '%s' },", (email:gsub("'", "\\'")), kind)) end
+  vim.fn.writefile(out, kinds_file)
+  return true
+end
+
+-- aside.of(state): the Feed or Paper trail list's mails (state.kind), from the Senders' listing of its account
+-- (the same tables, so a flag a key changes shows in the sidebar's count too), newest first, with the filters
+-- that are on where filters.keep can test them
+function aside.of(state)
+  local w, over, out = whom_of(state.account), overrides(), {}
+  for _, m in ipairs(w.mails or {}) do
+    if senders.kind(m, over) == state.kind then table.insert(out, m) end
+  end
+  local terms = takes_filters(state) and vim.tbl_map(function(f) return f[4] end, on_filters(state.account)) or {}
+  if #terms > 0 then out = filters.keep(out, terms, os.time()) or out end
+  return out
+end
+
+-- aside.counts(account): { feed = n, paper = n }, the unread mails of each among the Senders' listing
+function aside.counts(account)
+  local c, over = { feed = 0, paper = 0 }, overrides()
+  for _, m in ipairs(whom_of(account).mails or {}) do
+    local kind = senders.kind(m, over)
+    if kind and not has_flag(m, 'seen') then c[kind] = c[kind] + 1 end
+  end
+  return c
+end
+
+-- aside.reload(buf[, on_done, quiet]): a Feed or Paper trail list asked again: the Senders' listing (forced),
+-- then its mails from it
+function aside.reload(buf, on_done, quiet)
+  local state = lists[buf]
+  state.loading = not quiet
+  state.seq = (state.seq or 0) + 1
+  local seq = state.seq
+  render(buf)
+  ask_senders(state.account, true, function()
+    if state.seq ~= seq or not lists[buf] or not vim.api.nvim_buf_is_valid(buf) then return end
+    state.loading, state.cached = false, nil
+    state.envelopes = aside.of(state)
+    render(buf)
+    look.redraw()
+    if on_done then on_done() end
+    if state.stale then
+      state.stale = nil
+      M.reload(buf, nil, nil, true)
+    end
+  end)
+end
+
+-- aside.changed(account): the overrides changed: the account's lists drawn again (a Feed or Paper trail list
+-- made again from the listing), and the sidebar's counts
+function aside.changed(account)
+  for buf, st in pairs(lists) do
+    if st.account == account and vim.api.nvim_buf_is_valid(buf) then
+      if aside.name[st.kind] then st.envelopes = aside.of(st) end
+      render(buf)
+    end
+  end
+  sidebar.refresh()
+end
+
+-- aside.choices(ctx): M's first three entries for the sender of ctx's first message: `Feed: all mail from
+-- <address>`, `Paper trail: …` and `Inbox: …`, the one it is now marked; each writes the address and kind to
+-- kinds_file (write_kind), and u writes back what was there
+function aside.choices(ctx)
+  local env = ctx.envelopes[1]
+  local from = env.from and env.from[1]
+  local email = from and from.email and from.email:lower()
+  if not email or email == '' then return nil end
+  local now = senders.kind(env, overrides()) or 'inbox'
+  local out = {}
+  for _, k in ipairs({ { 'feed', 'Feed' }, { 'paper', 'Paper trail' }, { 'inbox', 'Inbox' } }) do
+    local text = k[2] .. ': all mail from ' .. email .. (k[1] == 'inbox' and ' (people and alerts)' or '') ..
+        (now == k[1] and '  · now' or '')
+    table.insert(out, { text = text, pick = function()
+      local before = overrides()[email]
+      if not write_kind(email, k[1]) then return end
+      aside.changed(ctx.account)
+      remember({ text = k[2] .. ': all mail from ' .. email, inverse = { { fn = function(done, failed)
+        if not write_kind(email, before) then return failed() end
+        aside.changed(ctx.account)
+        done()
+      end } } }, ctx, false)
+    end })
+  end
+  return out
 end
 
 -- tally_of(account): the account's senders as the sidebar lists them, and whether they follow the filters: with
@@ -2689,6 +2886,20 @@ function sidebar.sections()
       table.insert(out, section)
     end
   end
+  -- Set aside: the Feed and the Paper trail of each account, their unread among the Senders' listing
+  for _, account in ipairs(names) do
+    if whom_of(account).mails then
+      local c = aside.counts(account)
+      local section = { name = #names > 1 and (account .. ' set aside') or 'Set aside', entries = {} }
+      for _, kind in ipairs({ 'feed', 'paper' }) do
+        table.insert(section.entries, { id = 'aside\0' .. account .. '\0' .. kind, text = aside.name[kind],
+          badge = c[kind] > 0 and tostring(c[kind]) or nil, unread = c[kind] > 0,
+          open = function() M.open(account, 'inbox', nil, kind) end,
+          current = cur ~= nil and cur.account == account and cur.kind == kind })
+      end
+      table.insert(out, section)
+    end
+  end
   local entries = {}
   for _, v in ipairs(all) do
     if v[5] ~= 'triage' and v[5] ~= 'todo' then
@@ -2780,7 +2991,8 @@ function sidebar.sections()
       table.insert(section.entries, { id = 'box\0' .. account .. '\0' .. box, text = text,
         badge = count and count > 0 and tostring(count) or nil, unread = count ~= nil and count > 0,
         open = function() M.open(account, box) end,
-        current = cur ~= nil and cur.account == account and same(account, cur.mailbox, box) and not cur.query })
+        current = cur ~= nil and cur.account == account and same(account, cur.mailbox, box) and not cur.query and
+          not cur.kind })
     end
     table.insert(out, section)
   end

@@ -4,7 +4,8 @@
 -- on user/messages/look for a person's short name.
 --
 --   senders.has_flag(env, flag)   whether the envelope has the flag (its iana name: seen, flagged, …)
---   senders.automated(email)      true for an address that only sends (no-reply, notifications, alerts, …)
+--   senders.automated(email)      true for an address that only sends (no-reply, notifications, alerts,
+--                                 billing, orders, news, …)
 --   senders.clean_name(name)      a sender's name without " via <group>", quotes and a bracket at its end
 --   senders.address(a)            one address as a header holds it: Name <ada@example.com>
 --   senders.person(name, email)   whether the name is a person's rather than a company's or a product's
@@ -17,9 +18,17 @@
 --                                 without the seen flag, first the place of its newest mail in the list given
 --                                 (1 is the newest of all; the sidebar's `newest` order); most mails first (who
 --                                 fills the inbox), then most unread, then by name
---   senders.facts(envelopes)      what the sidebar keeps of each mail for its Senders: the sender, date, flags
---                                 and attachment, enough for tally and for user/himalaya/filters to test a
---                                 filter on (no subject, no recipients)
+--   senders.facts(envelopes)      what the sidebar keeps of each mail for its Senders and Set aside: the id,
+--                                 Message-ID, sender, To, subject, date, flags and attachment, enough for tally,
+--                                 for kind, for user/himalaya/filters to test a filter on and for a Feed or
+--                                 Paper trail list's rows (no Cc, no body)
+--   senders.kind(envelope[, overrides])
+--                                 'paper' (receipts, invoices, orders, shipping, bookings, statements), 'feed'
+--                                 (newsletters, digests, product news, marketing) or nil (people and alerts:
+--                                 the inbox), from the envelope alone; overrides[address] ('feed', 'paper' or
+--                                 'inbox': nil) wins over the rule. See kind below.
+--   senders.by_sender(envelopes)  envelopes (newest first) put in groups by sender, in place, the sender with the
+--                                 newest mail first; returns { { label, from, to } } (indexes), as types does
 --   senders.types(envelopes)      one sender's envelopes (newest first) put in groups by the kind of mail they
 --                                 are, in place; returns { { label, from, to } } (indexes). See types below.
 local M = {}
@@ -34,14 +43,16 @@ function M.has_flag(env, flag)
 end
 
 -- automated(email): true for an address that only sends (no-reply, notifications, mailer-daemon, a calendar's
--- notification, a service's or newsletter's sender): the part before the @ holds one of those words as a whole,
--- with prefixes or suffixes after - . _ or + (no-reply-aws, calendar-notification, donotreply)
+-- notification, a service's, shop's or newsletter's sender: billing, orders, news): the part before the @ holds
+-- one of those words as a whole, with prefixes or suffixes after - . _ or + (no-reply-aws,
+-- calendar-notification, donotreply)
 function M.automated(email)
   local local_part = (email or ''):match('^([^@]+)@')
   if not local_part then return false end
   local text = '-' .. local_part:lower():gsub('[._+]', '-') .. '-'
   for _, pattern in ipairs({ '%-no%-?reply%-', '%-do%-?not%-?reply%-', '%-notifications?%-', '%-mailer%-?daemon%-',
-    '%-service%-', '%-alerts?%-', '%-newsletters?%-', '%-digest%-', '%-updates?%-', '%-bounces?%-' }) do
+    '%-service%-', '%-alerts?%-', '%-newsletters?%-', '%-digest%-', '%-updates?%-', '%-bounces?%-', '%-news%-',
+    '%-billing%-', '%-invoices?%-', '%-receipts?%-', '%-orders?%-', '%-marketing%-' }) do
     if text:find(pattern) then return true end
   end
   return false
@@ -179,18 +190,124 @@ function M.tally(envelopes)
   return out
 end
 
--- facts(envelopes): each envelope cut down to { from = { { name, email } }, date, flags = { { iana } },
--- hasAttachment }, in the order given
+-- facts(envelopes): each envelope cut down to { id, messageId, from = { { name, email } }, to = { { name, email
+-- } }, subject, date, flags = { { iana } }, hasAttachment }, in the order given
 function M.facts(envelopes)
   local out = {}
   for _, env in ipairs(envelopes or {}) do
     local from = env.from and env.from[1]
-    local flags = {}
+    local flags, to = {}, {}
     for _, f in ipairs(env.flags or {}) do
       if f.iana then table.insert(flags, { iana = f.iana }) end
     end
-    table.insert(out, { from = from and { { name = from.name, email = from.email } } or nil, date = env.date,
-      flags = flags, hasAttachment = env.hasAttachment })
+    for _, a in ipairs(env.to or {}) do table.insert(to, { name = a.name, email = a.email }) end
+    table.insert(out, { id = env.id, messageId = env.messageId, from = from and { { name = from.name, email = from.email } } or nil,
+      to = to, subject = env.subject, date = env.date, flags = flags, hasAttachment = env.hasAttachment })
+  end
+  return out
+end
+
+-- kind(env[, overrides]): which pile a mail from a sender that only sends goes on, read from its sender and
+-- subject (lower case, whole words; German and Dutch by stem, as they write compounds):
+--   nil      a person's mail (not automated), or an alert: sign-in and security, a code or a link to verify,
+--            a password, CI and monitoring failures, an outage, anything addressed to you as a person (mentioned
+--            you, assigned, invited, shared with you, review requested, action required, a payment that failed)
+--   'feed'   marketing first (a sale, % off, free shipping, order now: a shop's offer mentions orders too)
+--   nil      then what is due (action required, overdue, expires), which an offer says too
+--   'paper'  receipts, invoices, orders, shipping and delivery, payments and refunds, bookings and tickets,
+--            statements, renewals, "your … is ready"; Rechnung, Bestellung, Lieferung, Zahlung, Kontoauszug,
+--            Buchung; factuur, bestelling, betaling, levering, afschrift, boeking
+--   'feed'   everything else automated: newsletters, digests, product news
+-- overrides[address] (lower case; 'feed', 'paper' or 'inbox') wins over all of it: 'inbox' is nil.
+local function words(list)
+  local out = {}
+  for w in list:gmatch('[^,]+') do table.insert(out, vim.trim(w)) end
+  return out
+end
+local alert_words = words('security, sign-in, sign in, signed in, signin, log-in, log in, logged in, login, new device, ' ..
+  'password, passcode, two-factor, 2fa, one-time, otp, verify, verification, verification code, security code, ' ..
+  'confirm your email, confirm your account, confirm your address, code is, your code, failed, failure, failing, ' ..
+  'broken, outage, incident, is down, went down, critical, degraded, firing, error, errors, mentioned you, ' ..
+  'assigned, invited you, invitation, shared with you, shared a, requested your review, review requested, ' ..
+  'commented, replied, sent you, asked you, tagged you, declined, unsuccessful, accepted:, declined:, tentative:, ' ..
+  'updated invitation, suspicious, unusual')
+-- what needs you unless it is an offer ("your offer expires tonight"): looked at after the marketing words
+local due_words = words('action required, action needed, overdue, expires, expired, expiring')
+local alert_stems = words('anmeld, sicherheit, passwort, bestätigungscode, fehlgeschlagen, inlog, beveiliging, ' ..
+  'wachtwoord, verificatie, mislukt')
+local feed_words = words('sale, discount, deal, deals, free shipping, order now, shop now, last chance, ' ..
+  'black friday, cyber monday, limited time, offer, offers, new arrivals, save, coupon, angebot, rabatt, korting, ' ..
+  'aanbieding')
+local paper_words = words('receipt, receipts, invoice, invoices, order, orders, ordered, shipped, shipping, shipment, ' ..
+  'delivered, delivery, dispatched, tracking, package, parcel, payment, payments, paid, refund, refunded, charge, ' ..
+  'charged, billing, bill, statement, booking, booked, reservation, itinerary, ticket, tickets, e-ticket, ' ..
+  'boarding pass, renewal, renews, renewed, purchase, purchased, transaction, subscription, tax')
+local paper_stems = words('rechnung, bestell, lieferung, geliefert, zahlung, quittung, beleg, kontoauszug, buchung, ' ..
+  'versand, gutschrift, erstattung, reservierung, factuur, bestelling, betaling, levering, bezorg, verzonden, ' ..
+  'pakket, afschrift, boeking, reservering, terugbetaling, ontvangstbewijs')
+
+-- said(s, list, whole): whether the lower-case text s holds one of list's phrases: as whole words (whole), else
+-- anywhere (a stem inside a compound)
+local function said(s, list, whole)
+  for _, w in ipairs(list) do
+    if whole then
+      local from = 1
+      while true do
+        local a, b = s:find(w, from, true)
+        if not a then break end
+        local before, after = s:sub(a - 1, a - 1), s:sub(b + 1, b + 1)
+        if not before:match('[%w\128-\255]') and not after:match('[%w\128-\255]') then return true end
+        from = a + 1
+      end
+    elseif s:find(w, 1, true) then
+      return true
+    end
+  end
+  return false
+end
+
+function M.kind(env, overrides)
+  local from = env.from and env.from[1]
+  local email = from and from.email and from.email:lower()
+  if not email or email == '' then return nil end
+  local o = overrides and overrides[email]
+  if o then return o ~= 'inbox' and o or nil end
+  if not M.automated(email) then return nil end
+  local s = ' ' .. vim.fn.tolower(((env.subject or ''):gsub('%s+', ' '))) .. ' '
+  if said(s, alert_words, true) or said(s, alert_stems) then return nil end
+  -- six digits or more alone: a code
+  if s:match('%f[%d]%d%d%d%d%d%d%d*%f[%D]') and not s:find('#', 1, true) and said(s, words('code, pin, token'), true) then
+    return nil
+  end
+  if said(s, feed_words, true) or s:find('%d%s?%% off') then return 'feed' end
+  if said(s, due_words, true) then return nil end
+  if said(s, paper_words, true) or said(s, paper_stems) or s:match('your .+ is ready') or
+      s:match('ist bereit') or s:match('staat klaar') then
+    return 'paper'
+  end
+  return 'feed'
+end
+
+-- by_sender(envelopes): see the top comment; a group's label is its sender's sender_name
+function M.by_sender(envelopes)
+  local groups, of = {}, {}
+  for _, env in ipairs(envelopes) do
+    local from = env.from and env.from[1]
+    local key = from and from.email and from.email:lower() or ''
+    if not of[key] then
+      of[key] = { label = M.sender_name(from), envs = {} }
+      table.insert(groups, of[key])
+    end
+    table.insert(of[key].envs, env)
+  end
+  local i, out = 0, {}
+  for _, g in ipairs(groups) do
+    local first = i + 1
+    for _, env in ipairs(g.envs) do
+      i = i + 1
+      envelopes[i] = env
+    end
+    table.insert(out, { label = g.label, from = first, to = i })
   end
   return out
 end

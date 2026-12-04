@@ -296,11 +296,11 @@ function check_mac() {
   [[ ! -r $dir/gitconfig ]] || git config --file $dir/gitconfig --list > /dev/null 2>&1 ||
     problems+="~/.config/dotfiles/gitconfig doesn't parse: fix it by hand"
   local views
-  for views in himalaya-views.lua slack-views.lua; do
+  for views in himalaya-views.lua slack-views.lua mail-kinds.lua; do
     [[ ! -r $dir/$views ]] || (( ! $+commands[nvim] )) ||
       nvim --clean --headless -l /dev/stdin $dir/$views <<< \
         'local ok, v = pcall(dofile, arg[1]) os.exit((ok and type(v) == "table") and 0 or 1)' 2> /dev/null ||
-      problems+="~/.config/dotfiles/$views doesn't load as a list of views: fix it by hand"
+      problems+="~/.config/dotfiles/$views doesn't load as a Lua list: fix it by hand"
   done
 
   # packages and plugins

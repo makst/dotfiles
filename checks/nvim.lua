@@ -24,6 +24,10 @@
 --             folds to `┃ quoted text · za`) and a mail's first line of its own text (a folded mail of a thread)
 --   senders:  user/himalaya/senders.lua names senders, tallies them (most mails first) and groups one sender's
 --             mail by the kind its subject's shape says, from made-up envelopes
+--   kinds:    user/himalaya/senders.lua's kind puts made-up mail from senders that only send in the Feed, the
+--             Paper trail or neither (alerts, people), an override by address winning, and groups a Feed list
+--             by sender; the overrides file a new Mac starts with (config/machine/mail-kinds.lua) loads and holds
+--             only { address, 'feed' | 'paper' | 'inbox' } lines
 --   filters:  user/himalaya/filters.lua splits the views file's lines into filters and views, adds the filters'
 --             terms to a place's search (none twice, an `or` search in parentheses), tests each term it knows on
 --             made-up envelopes (nil for one it doesn't) and recounts the senders' tally under filters
@@ -541,6 +545,96 @@ do
 end
 count('senders', 1)
 
+-- kinds: the Feed and the Paper trail (docs/himalaya.md, "Going through a mailbox") are mail from senders that
+-- only send, sorted by senders.kind from the envelope alone; a receipt in the Feed or an alert out of the inbox
+-- would hide what needs you. Made-up mail of each kind, in English, German and Dutch, no himalaya; then the
+-- overrides file a new Mac starts with.
+do
+  local ok, senders = pcall(require, 'user.himalaya.senders')
+  if not ok then
+    problem('kinds', 'user/himalaya/senders.lua: ' .. tostring(senders))
+  else
+    local cases = {
+      -- paper trail
+      { 'orders@shop.example.com', 'Your order #1234 has shipped', 'paper' },
+      { 'billing-noreply@cloud.example.com', 'Your invoice 2026-11 is ready', 'paper' },
+      { 'no-reply@pay.example.com', 'Receipt for your payment to Northwind', 'paper' },
+      { 'noreply@air.example.com', 'Your booking confirmation: Berlin to Lisbon', 'paper' },
+      { 'service@bank.example.com', 'Your November statement is ready', 'paper' },
+      { 'no-reply@docs.example.com', 'Your export is ready', 'paper' },
+      { 'service@bank.example.com', 'Ihre Rechnung für November', 'paper' },
+      { 'noreply@shop.example.com', 'Bestellbestätigung 4471', 'paper' },
+      { 'versand-noreply@shop.example.com', 'Ihre Lieferung kommt heute', 'paper' },
+      { 'noreply@winkel.example.com', 'Uw factuur van december', 'paper' },
+      { 'noreply@winkel.example.com', 'Bevestiging van je bestelling 5531', 'paper' },
+      { 'no-reply@pay.example.com', 'Betaling ontvangen', 'paper' },
+      -- feed
+      { 'news@northwind.example.com', 'Five ideas for winter', 'feed' },
+      { 'digest-noreply@forum.example.com', 'Your weekly digest', 'feed' },
+      { 'updates@product.example.com', "What's new in December", 'feed' },
+      { 'news@shop.example.com', 'Free shipping on all orders this weekend', 'feed' },
+      { 'marketing@shop.example.com', '20% off your next order', 'feed' },
+      { 'newsletter@shop.example.com', 'Unser Angebot der Woche', 'feed' },
+      -- alerts: neither
+      { 'no-reply@accounts.example.com', 'Security alert: new sign-in from Mac', nil },
+      { 'noreply@login.example.com', 'Your verification code is 482913', nil },
+      { 'no-reply@login.example.com', '482913 is your Example code', nil },
+      { 'notifications@tracker.example.com', 'Ada mentioned you in PROJ-12', nil },
+      { 'builds-noreply@ci.example.com', 'Run failed: deploy on main (4f2c1d)', nil },
+      { 'alerts@monitor.example.com', '[FIRING] api latency above 2 s', nil },
+      { 'no-reply@pay.example.com', 'Your payment failed', nil },
+      { 'calendar-notification@example.com', 'Invitation: Review @ Fri 5 Dec 14:00', nil },
+      { 'billing@cloud.example.com', 'Action required: your card expires', nil },
+      { 'news@shop.example.com', 'Your offer expires tonight: 30% off', 'feed' },
+      { 'no-reply@accounts.example.com', 'Neue Anmeldung bei deinem Konto', nil },
+      { 'noreply@bank.example.com', 'Wijziging van je wachtwoord', nil },
+      -- a person: never, whatever the subject
+      { 'ada@example.com', 'Invoice for the workshop', nil },
+    }
+    for _, c in ipairs(cases) do
+      local got = senders.kind({ from = { { email = c[1] } }, subject = c[2] })
+      if got ~= c[3] then
+        problem('kinds', ('kind of %s "%s" gave %s, not %s'):format(c[1], c[2], tostring(got), tostring(c[3])))
+      end
+    end
+    -- an override by address wins, whatever its case; 'inbox' keeps it out of both
+    local over = { ['news@northwind.example.com'] = 'inbox', ['ada@example.com'] = 'paper', ['orders@shop.example.com'] = 'feed' }
+    for _, c in ipairs({ { 'News@Northwind.example.com', 'Five ideas', nil }, { 'ada@example.com', 'Hi', 'paper' },
+      { 'orders@shop.example.com', 'Your order has shipped', 'feed' } }) do
+      local got = senders.kind({ from = { { email = c[1] } }, subject = c[2] }, over)
+      if got ~= c[3] then problem('kinds', 'override of ' .. c[1] .. ' gave ' .. tostring(got) .. ', not ' .. tostring(c[3])) end
+    end
+    -- by_sender: the sender of the newest mail first, each sender's mail together, newest first
+    local envs = {}
+    for _, e in ipairs({ { 'a@example.com', '1' }, { 'b@example.com', '2' }, { 'a@example.com', '3' }, { 'c@example.com', '4' } }) do
+      table.insert(envs, { from = { { email = e[1], name = 'Sender ' .. e[1]:sub(1, 1):upper() } }, subject = e[2] })
+    end
+    local groups = senders.by_sender(envs)
+    local shown = {}
+    for _, g in ipairs(groups) do
+      local subjects = {}
+      for i = g.from, g.to do table.insert(subjects, envs[i].subject) end
+      table.insert(shown, g.label .. ': ' .. table.concat(subjects, ' '))
+    end
+    if table.concat(shown, ' | ') ~= 'Sender A: 1 3 | Sender B: 2 | Sender C: 4' then
+      problem('kinds', 'by_sender gave ' .. table.concat(shown, ' | '))
+    end
+  end
+  local file = 'config/machine/mail-kinds.lua'
+  local fok, kinds = pcall(dofile, repo .. '/' .. file)
+  if not fok or type(kinds) ~= 'table' then
+    problem('kinds', file .. ': ' .. (fok and 'returns no list' or tostring(kinds)))
+  else
+    for i, k in ipairs(kinds) do
+      if type(k) ~= 'table' or type(k[1]) ~= 'string' or not k[1]:find('@') or
+          not (k[2] == 'feed' or k[2] == 'paper' or k[2] == 'inbox') then
+        problem('kinds', file .. ', line ' .. i .. ": not { address, 'feed' | 'paper' | 'inbox' }")
+      end
+    end
+  end
+end
+count('kinds', 1)
+
 -- filters: user/himalaya/filters.lua, the pure part of mail's filters (the sidebar's switches): split (a '*'
 -- line is a filter, any other a view, in the file's order), compose (terms added once, an or-search wrapped),
 -- test of each term it reads on made-up envelopes against a fixed now (nil for a term it can't read, and for
@@ -601,7 +695,8 @@ do
       { from = { { email = 'ada@example.com', name = 'Ada Lindqvist' } }, flags = {}, date = iso(now - 86400), subject = 'x' },
       { from = { { email = 'bill@example.com', name = 'Billing' } }, flags = { { iana = 'seen' } }, date = iso(now - 30 * 86400) },
     })
-    expect('facts keep no subject', mails[4].subject, nil)
+    expect('facts keep the subject', mails[4].subject, 'x')
+    expect('facts keep no Cc', mails[4].cc, nil)
     expect('keep', #filters.keep(mails, { 'is:unread' }, now), 2)
     expect('keep of an untestable filter', filters.keep(mails, { 'from:ada' }, now), nil)
     local function said(tally) return vim.tbl_map(function(s) return s.email .. ' ' .. s.unread .. '/' .. s.total end, tally) end
