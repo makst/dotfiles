@@ -44,7 +44,7 @@ What it is
   the name; no block behind them. The winbar says the account and mailbox, and `7 of 50` on the right. A
   sidebar on the left of the tab lists, top to bottom, the *Filters* (this Mac's views but triage and todo), a
   *Triage* section (what `inbox_triage` left, by group, and the todo view), the *Senders* of the newest inbox
-  mail (most unread first; Enter lists one sender's mail grouped by the kind of mail it is) and each account's
+  mail (most mails first; Enter lists one sender's mail grouped by the kind of mail it is) and each account's
   mailboxes with their unread counts, a mailbox below another (Gmail's nested labels, `notifications/jira`)
   indented under it without the part they share, and `[Gmail]/` left out; `,e` shows and hides it.
 - **Writing is a buffer.** It starts with `To`, `Cc`, `Bcc`, `Subject` and `Attach` lines, then the body (a
@@ -136,7 +136,7 @@ Going through a mailbox
    was last shown (nothing is asked of himalaya for them): without a list yet, only the note and `todo` show.
    `todo` has no count: nothing keeps one without listing the starred mail.
    The Senders section (`Senders`, or `<account> senders`) lists who sent the inbox's newest 200 mails, the 12
-   with the most unread first (then the most mail), each with its unread count; two of one name get their
+   with the most mail first (then the most unread), each with its unread count; two of one name get their
    domain after it. `N more…` opens all of them in a picker. Enter lists that sender's inbox mail (a
    `from:<address>` search) grouped by the kind of mail it is, read from the subject: `Run failed · 2`, `Your
    invoice … is ready · 3`, a person's threads, then `other · 4` for kinds with one mail; a sender whose every

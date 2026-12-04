@@ -19,7 +19,7 @@
 --             throwaway state directory
 --   cache:    user/messages/cache.lua makes directories mode 700 and files 600, gives back what it was given,
 --             drops a corrupt file (in a throwaway cache directory)
---   senders:  user/himalaya/senders.lua names senders, tallies them (most unread first) and groups one sender's
+--   senders:  user/himalaya/senders.lua names senders, tallies them (most mails first) and groups one sender's
 --             mail by the kind its subject's shape says, from made-up envelopes
 local repo = arg[1]
 local files = { unpack(arg, 2) }
@@ -423,7 +423,7 @@ do
       'Harbor CI')
     expect('sender_name of a handle', senders.sender_name({ email = 'ada.lindqvist@example.com' }), 'Ada L.')
     expect('sender_name of a no-reply', senders.sender_name({ email = 'no-reply@mail.example.com' }), 'Example')
-    -- tally: most unread first, then most mails, then by name; one entry per address whatever its case
+    -- tally: most mails first, then most unread, then by name; one entry per address whatever its case
     local all = {
       env('ci@example.com', 'Harbor CI', 'a', true), env('CI@example.com', 'Harbor CI', 'b', true),
       env('ci@example.com', 'Harbor CI', 'c', true), env('ada@example.com', 'Ada Lindqvist', 'd'),
@@ -433,7 +433,7 @@ do
     local tally = senders.tally(all)
     local order = vim.tbl_map(function(s) return s.email .. ' ' .. s.unread .. '/' .. s.total end, tally)
     expect('tally', table.concat(order, ', '),
-      'ada@example.com 1/2, bill@example.com 1/1, cal@example.com 1/1, ci@example.com 0/3')
+      'ci@example.com 0/3, ada@example.com 1/2, bill@example.com 1/1, cal@example.com 1/1')
     -- types: a service's kinds
     local ci = {
       env('ci@example.com', 'Harbor CI', 'Run failed: deploy on main (4f2c1d)'),

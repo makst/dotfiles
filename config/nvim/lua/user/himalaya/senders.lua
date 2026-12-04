@@ -13,7 +13,7 @@
 --   senders.run_subject(envs)     one subject for several mails: "Your invoice … is ready"
 --   senders.tally(envelopes)      one entry per sender, { { email, name, total, unread } }: email the address
 --                                 lower case, name its newest mail's sender_name, unread the mails without the
---                                 seen flag; most unread first, then most mails, then by name
+--                                 seen flag; most mails first (who fills the inbox), then most unread, then by name
 --   senders.types(envelopes)      one sender's envelopes (newest first) put in groups by the kind of mail they
 --                                 are, in place; returns { { label, from, to } } (indexes). See types below.
 local M = {}
@@ -157,8 +157,8 @@ function M.tally(envelopes)
     end
   end
   table.sort(out, function(a, b)
-    if a.unread ~= b.unread then return a.unread > b.unread end
     if a.total ~= b.total then return a.total > b.total end
+    if a.unread ~= b.unread then return a.unread > b.unread end
     if a.name:lower() ~= b.name:lower() then return a.name:lower() < b.name:lower() end
     return a.email < b.email
   end)
