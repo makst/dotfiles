@@ -616,6 +616,46 @@ do
       local got = senders.kind({ from = { { email = c[1] } }, subject = c[2] }, over)
       if got ~= c[3] then problem('kinds', 'override of ' .. c[1] .. ' gave ' .. tostring(got) .. ', not ' .. tostring(c[3])) end
     end
+    -- a mail that answers you stays in the inbox: an In-Reply-To, or Re:/AW:/Antw: to your address
+    local me = function(a) return (a.email or ''):lower() == 'me@example.com' end
+    local function reply(subject, extra) return vim.tbl_extend('force', { from = { { email = 'service@bank.example.com' } },
+      to = { { email = 'me@example.com' } }, subject = subject }, extra or {}) end
+    for _, c in ipairs({
+      { 'Re: your ticket', reply('Re: your ticket'), nil },
+      { 'AW: Ihre Anfrage', reply('AW: Ihre Anfrage'), nil },
+      { 'Antw: Uw vraag', reply('Antw: Uw vraag'), nil },
+      { 'In-Reply-To', reply('Your statement is ready', { inReplyTo = { 'abc@x' } }), nil },
+      { 'Re: to somebody else', reply('Re: your question', { to = { { email = 'other@example.com' } } }), 'feed' },
+      { 'not a reply', reply('Your statement is ready'), 'paper' },
+      { 'Fwd is no answer', reply('Fwd: Your statement is ready'), 'paper' },
+    }) do
+      local got = senders.kind(c[2], nil, me)
+      if got ~= c[3] then problem('kinds', 'reply case "' .. c[1] .. '" gave ' .. tostring(got) .. ', not ' .. tostring(c[3])) end
+    end
+    if senders.kind(reply('Re: your question')) ~= 'feed' then problem('kinds', 'without an address of yours, Re: alone is no answer') end
+    -- the kinds file is data: a crafted address is text, nothing in the file runs
+    local evil = [[x\', os.execute("touch pwned")}, --"@evil.com]]
+    local lines = senders.kinds_rewrite({ '-- a comment', 'return {', "  { 'ada@example.com', 'feed' },", '}' }, evil:lower(), 'feed')
+    local file = vim.fn.tempname()
+    vim.fn.writefile(lines or {}, file)
+    local entries = senders.load_kinds(file)
+    if not (entries and #entries == 2 and entries[2][1] == evil:lower() and entries[2][2] == 'feed') then
+      problem('kinds', 'a crafted address did not round-trip through the kinds file: ' .. vim.inspect(entries))
+    end
+    -- and putting the same address again replaces its line, whichever way the line was written
+    local again = senders.kinds_rewrite(lines, evil:lower(), 'paper')
+    vim.fn.writefile(again or {}, file)
+    entries = senders.load_kinds(file)
+    if not (entries and #entries == 2 and entries[2][2] == 'paper') then problem('kinds', 'rewriting a crafted address gave ' .. vim.inspect(entries)) end
+    -- a file that tries to run code is refused, and runs none of it
+    local marker = vim.fn.tempname()
+    vim.fn.writefile({ 'return { { "a@b.c", "feed" }, (io.open("' .. marker .. '", "w") or {write=function() end}):write("x") and {} }' }, file)
+    local code_entries, why = senders.load_kinds(file)
+    if vim.uv.fs_stat(marker) then problem('kinds', 'the kinds file ran code (io.open)') end
+    if code_entries then problem('kinds', 'a kinds file calling io.open was accepted') end
+    vim.fn.writefile({ 'return { { 1, "feed" }, { "ok@x.y", "nope" }, { "fine@x.y", "inbox" } }' }, file)
+    entries = senders.load_kinds(file)
+    if not (entries and #entries == 1 and entries[1][1] == 'fine@x.y') then problem('kinds', 'bad entries not skipped: ' .. vim.inspect(entries)) end
     -- by_sender: the sender of the newest mail first, each sender's mail together, newest first
     local envs = {}
     for _, e in ipairs({ { 'a@example.com', '1' }, { 'b@example.com', '2' }, { 'a@example.com', '3' }, { 'c@example.com', '4' } }) do
@@ -1058,6 +1098,50 @@ do
       local got = gmail.query(c[1])
       if got ~= c[2] then problem('gmail', 'query(' .. c[1] .. ') gave ' .. tostring(got) .. ', not ' .. c[2]) end
     end
+    -- mids: a mail without a Message-ID refuses the whole list (no holes that made the count never reach 0)
+    local got, missing = gmail.mids({ { messageId = '<a@x>' }, {}, { messageId = '' } })
+    if got ~= nil or missing ~= 2 then problem('gmail', 'mids of envelopes without a Message-ID gave ' .. vim.inspect({ got, missing })) end
+    if not vim.deep_equal(gmail.mids({ { messageId = '<a@x>' }, { messageId = '<b@x>' } }), { '<a@x>', '<b@x>' }) then
+      problem('gmail', 'mids of whole envelopes lost one')
+    end
+    -- labels against stand-in ortie and curl (first on PATH, never Google): exactly one of done/fail, whatever the
+    -- lookups answer, also two Gmail ids for one Message-ID and a lookup that finds nothing
+    local bin = vim.fn.tempname()
+    vim.fn.mkdir(bin, 'p')
+    local function tool(name, body)
+      vim.fn.writefile({ '#!/bin/sh', body }, bin .. '/' .. name)
+      vim.uv.fs_chmod(bin .. '/' .. name, tonumber('755', 8))
+    end
+    tool('ortie', 'echo tok')
+    -- curl: a lookup answers by its q=; batchModify answers {}; the stand-in's input is the argument list
+    tool('curl', [[case "$*" in
+  *batchModify*) echo '{}' ;;
+  *q=*two*) echo '{"messages":[{"id":"g1"},{"id":"g2"}]}' ;;
+  *q=*none*) echo '{}' ;;
+  *) echo '{"messages":[{"id":"g3"}]}' ;;
+esac]])
+    local path = vim.env.PATH
+    vim.env.PATH = bin .. ':' .. path
+    if vim.fn.exepath('curl') ~= bin .. '/curl' or vim.fn.exepath('ortie') ~= bin .. '/ortie' then
+      problem('gmail', 'the stand-in curl or ortie is not first on PATH')
+    else
+      local function run(mids)
+        local calls = { done = 0, fail = 0, n = nil }
+        local notify = vim.notify
+        vim.notify = function() end
+        gmail.labels('acc', mids, { remove = { 'INBOX' } }, function(n) calls.done, calls.n = calls.done + 1, n end,
+          function() calls.fail = calls.fail + 1 end)
+        vim.wait(5000, function() return calls.done + calls.fail > 0 end, 20)
+        vim.wait(100)
+        vim.notify = notify
+        return calls
+      end
+      local c = run({ '<one@x>', '<two@x>' })
+      if not (c.done == 1 and c.fail == 0 and c.n == 3) then problem('gmail', 'labels with two ids for one mail gave ' .. vim.inspect(c)) end
+      c = run({ '<one@x>', '<none@x>' })
+      if not (c.done == 0 and c.fail == 1) then problem('gmail', 'labels with a mail not found gave ' .. vim.inspect(c)) end
+    end
+    vim.env.PATH = path
   end
 end
 count('gmail', 1)

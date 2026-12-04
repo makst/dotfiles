@@ -266,6 +266,11 @@ end
 
 local function mine(account, a) return a ~= nil and me[account] and (a.email or ''):lower() == me[account] end
 
+-- kind_of(account, env, over): senders.kind knowing the account's own address, so a reply to you is never set aside
+local function kind_of(account, env, over)
+  return senders.kind(env, over, function(a) return mine(account, a) end)
+end
+
 -- to_me(account, env): the mail names the account's own address in To (not a group's, which a list expands)
 local function to_me(account, env)
   for _, a in ipairs(env.to or {}) do
@@ -491,7 +496,7 @@ function render(buf)
   -- override puts in the inbox again)
   if sets_aside(state) then
     local over = overrides()
-    state.envelopes = vim.tbl_filter(function(e) return not senders.kind(e, over) end, state.envelopes)
+    state.envelopes = vim.tbl_filter(function(e) return not kind_of(state.account, e, over) end, state.envelopes)
   end
   local function key(env) return triage.key_mail(state.account, env.messageId) end
   local sender = sender_of(state)
@@ -956,7 +961,9 @@ end
 -- reader buffer or nil, folded }. In a list, the message on the cursor's line or the lines of the visual
 -- selection, every mail of a folded group that is on them (folded: the cursor's line alone is such a group, its
 -- newest mail first); in a reader, the mail under the cursor (above the first, the one the reader was opened
--- on), or with whole (e, U, M, dd: the row's keys) every mail of its thread, newest first, as the list's row.
+-- on), or with whole (e, U, M, dd: the row's keys) every mail of its thread, newest first, as the list's row, but
+-- only when the reader was opened from a folded thread row (reader.whole, set by read): opened from an unfolded
+-- row (za in the list) it is that mail alone.
 local function context(whole)
   local buf = vim.api.nvim_get_current_buf()
   local reader = readers[buf]
@@ -967,7 +974,7 @@ local function context(whole)
   if reader then
     local by, picked = {}, {}
     for _, env in ipairs(state.envelopes) do by[env.id] = env end
-    if whole then
+    if whole and reader.whole then
       for i = #reader.envs, 1, -1 do table.insert(picked, reader.envs[i]) end
     else
       local i = mail_at(reader, vim.fn.line('.'))
@@ -1338,6 +1345,13 @@ function M.read(env, list)
   -- the reader shows the message asked for last: an answer that comes after a newer ask is dropped
   state.want = env.id
   local envs = thread_of(state, env)
+  -- whole: opened from a folded row of a thread, so e, U, M and dd act on all of it; from an unfolded row (za) on one mail
+  local whole = #envs > 1
+  for _, row in ipairs(state.rows or {}) do
+    for i = row.from, row.to do
+      if state.envelopes[i].id == env.id then whole = whole and row.to > row.from end
+    end
+  end
   local function show(msg)
     if not vim.api.nvim_buf_is_valid(list) or state.want ~= env.id then return end
     local reader = state.reader
@@ -1352,7 +1366,7 @@ function M.read(env, list)
     for i, e in ipairs(envs) do
       if e.id == env.id then focus = i end
     end
-    local r = { list = list, id = env.id, envs = envs, got = { [env.id] = msg },
+    local r = { list = list, id = env.id, envs = envs, whole = whole, got = { [env.id] = msg },
       open = { [env.id] = true, [envs[#envs].id] = true }, quotes = {} }
     readers[reader] = r
     pcall(vim.api.nvim_buf_set_name, reader, 'mail://' .. state.account .. '/' .. state.mailbox .. '/' .. env.id)
@@ -1549,6 +1563,21 @@ end
 -- (undo_send), and the timer, send_delay milliseconds after Send, hands it to himalaya; quitting nvim hands it
 -- over at once (the VimLeavePre autocmd at undo_send)
 local pending, send_delay = {}, 10000
+-- quitting: set by VimLeavePre; a send that fails then can't open a buffer, so its text is saved (save_unsent)
+local quitting = false
+
+-- M.save_unsent(lines): the text of a mail that could not be sent while nvim quit, in a file of its own in
+-- <state>/messages/unsent/ (the directory mode 700, the file 600); returns its path, or nil and why
+function M.save_unsent(lines)
+  local d = vim.fn.stdpath('state') .. '/messages/unsent'
+  vim.fn.mkdir(d, 'p', tonumber('700', 8))
+  local path = string.format('%s/%s-%s.eml', d, os.date('%Y%m%d-%H%M%S'), vim.fn.sha256(table.concat(lines, '\n') .. vim.uv.hrtime()):sub(1, 6))
+  local fd, err = vim.uv.fs_open(path, 'w', tonumber('600', 8))
+  if not fd then return nil, err end
+  vim.uv.fs_write(fd, table.concat(lines, '\n') .. '\n')
+  vim.uv.fs_close(fd)
+  return path
+end
 
 -- undos: what u takes back, the newest last, at most 10 (per nvim): each step { text, account, list, before,
 -- removed, key, inverse, side }: text what was done, before the envelopes as they were, removed whether they left
@@ -1761,7 +1790,11 @@ end
 -- gmail_archive(ctx): archives ctx's messages on a Gmail store, as Gmail does: the INBOX label comes off through
 -- Gmail's API, and the sync after it takes them out of the store's inbox; u puts the label back the same way
 local function gmail_archive(ctx)
-  local mids = vim.tbl_map(function(env) return env.messageId end, ctx.envelopes)
+  local mids, missing = require('user.himalaya.gmail').mids(ctx.envelopes)
+  if not mids then
+    return vim.notify(missing .. (missing == 1 and ' mail has' or ' mails have') ..
+      ' no Message-ID, so Gmail can\'t find ' .. (missing == 1 and 'it' or 'them') .. ': nothing was archived', vim.log.levels.ERROR)
+  end
   local function change(c) return function(done, failed)
     require('user.himalaya.gmail').labels(ctx.account, mids, c, done, failed)
   end end
@@ -2266,26 +2299,39 @@ end
 -- was written to be sent, and :qa shouldn't lose it
 vim.api.nvim_create_autocmd('VimLeavePre', { group = vim.api.nvim_create_augroup('user.himalaya.pending', { clear = true }),
   callback = function()
+    quitting = true
     local waiting = {}
-    for _, p in ipairs(pending) do
-      if not p.sent and not p.sending then
-        if p.timer then
-          p.timer:stop()
-          p.timer:close()
-          p.timer = nil
+    for _, p in ipairs(vim.list_slice(pending)) do
+      if not p.sent then
+        -- not yet sent: handed over now; already sending (himalaya running): just waited for
+        if not p.sending then
+          if p.timer then
+            p.timer:stop()
+            p.timer:close()
+            p.timer = nil
+          end
+          p.send()
         end
         table.insert(waiting, p)
-        p.send()
       end
     end
     pending = {}
     if #waiting > 0 then
-      vim.wait(60000, function()
+      local done = vim.wait(30000, function()
         for _, p in ipairs(waiting) do
-          if not p.sent then return false end
+          if not (p.sent or p.failed) then return false end
         end
         return true
       end, 50)
+      if not done then
+        for _, p in ipairs(waiting) do
+          if not (p.sent or p.failed) then
+            local path = M.save_unsent(p.lines)
+            vim.notify('Mail may not have been sent (himalaya took over 30 s): its text is in ' ..
+              (path and vim.fn.fnamemodify(path, ':~') or 'no file'), vim.log.levels.ERROR)
+          end
+        end
+      end
     end
   end })
 
@@ -2411,6 +2457,12 @@ function M.finish(buf)
     end, function()
       -- himalaya refused (its error is shown): the text comes back in a buffer, not lost
       over()
+      p.failed = true
+      if quitting then
+        local path, err = M.save_unsent(p.lines)
+        return vim.notify(path and ('Mail not sent: its text is in ' .. vim.fn.fnamemodify(path, ':~'))
+          or ('Mail not sent, and its text could not be saved: ' .. tostring(err)), vim.log.levels.ERROR)
+      end
       open_write(p.lines, p.state, p.split, p.cursor)
     end)
   end
@@ -2693,15 +2745,12 @@ function overrides()
   if kinds_read.mtime == mtime then return kinds_read.map end
   local map = {}
   if st then
-    local ok, all = pcall(dofile, kinds_file)
-    if ok and type(all) == 'table' then
-      for _, k in ipairs(all) do
-        if type(k) == 'table' and type(k[1]) == 'string' and (k[2] == 'feed' or k[2] == 'paper' or k[2] == 'inbox') then
-          map[k[1]:lower()] = k[2]
-        end
-      end
+    -- read as data (senders.load_kinds): nothing in the file runs
+    local all, why = senders.load_kinds(kinds_file)
+    if all then
+      for _, k in ipairs(all) do map[k[1]:lower()] = k[2] end
     else
-      vim.notify(vim.fn.fnamemodify(kinds_file, ':~') .. ': ' .. (ok and 'returns no list' or tostring(all)), vim.log.levels.ERROR)
+      vim.notify(vim.fn.fnamemodify(kinds_file, ':~') .. ': ' .. tostring(why), vim.log.levels.ERROR)
     end
   end
   kinds_read = { mtime = mtime, map = map }
@@ -2716,20 +2765,11 @@ local function write_kind(email, kind)
     vim.notify('No ' .. where .. ': setup_machine makes it', vim.log.levels.ERROR)
     return false
   end
-  local out = {}
-  for _, l in ipairs(vim.fn.readfile(kinds_file)) do
-    local a = l:match("^%s*{%s*'([^']*)'%s*,%s*'%a+'%s*},?%s*$")
-    if not (a and a:lower() == email) then table.insert(out, l) end
-  end
-  local close
-  for i = #out, 1, -1 do
-    if out[i]:match('^}%s*$') then close = i break end
-  end
-  if not close then
-    vim.notify(where .. ' has no closing } on a line of its own', vim.log.levels.ERROR)
+  local out, why = senders.kinds_rewrite(vim.fn.readfile(kinds_file), email, kind)
+  if not out then
+    vim.notify(where .. ' has ' .. why, vim.log.levels.ERROR)
     return false
   end
-  if kind then table.insert(out, close, string.format("  { '%s', '%s' },", (email:gsub("'", "\\'")), kind)) end
   vim.fn.writefile(out, kinds_file)
   return true
 end
@@ -2740,7 +2780,7 @@ end
 function aside.of(state)
   local w, over, out = whom_of(state.account), overrides(), {}
   for _, m in ipairs(w.mails or {}) do
-    if senders.kind(m, over) == state.kind then table.insert(out, m) end
+    if kind_of(state.account, m, over) == state.kind then table.insert(out, m) end
   end
   local terms = takes_filters(state) and vim.tbl_map(function(f) return f[4] end, on_filters(state.account)) or {}
   if #terms > 0 then out = filters.keep(out, terms, os.time()) or out end
@@ -2751,7 +2791,7 @@ end
 function aside.counts(account)
   local c, over = { feed = 0, paper = 0 }, overrides()
   for _, m in ipairs(whom_of(account).mails or {}) do
-    local kind = senders.kind(m, over)
+    local kind = kind_of(account, m, over)
     if kind and not has_flag(m, 'seen') then c[kind] = c[kind] + 1 end
   end
   return c
@@ -2766,7 +2806,7 @@ function aside.left(state)
   if search then mails = filters.keep(mails, { search }, os.time()) or mails end
   local c, over = { feed = 0, paper = 0 }, overrides()
   for _, m in ipairs(mails) do
-    local kind = senders.kind(m, over)
+    local kind = kind_of(state.account, m, over)
     if kind then c[kind] = c[kind] + 1 end
   end
   local parts = {}
@@ -2820,7 +2860,7 @@ function aside.choices(ctx)
   local from = env.from and env.from[1]
   local email = from and from.email and from.email:lower()
   if not email or email == '' then return nil end
-  local now = senders.kind(env, overrides()) or 'inbox'
+  local now = kind_of(ctx.account, env, overrides()) or 'inbox'
   local out = {}
   for _, k in ipairs({ { 'feed', 'Feed' }, { 'paper', 'Paper trail' }, { 'inbox', 'Inbox' } }) do
     local text = k[2] .. ': all mail from ' .. email .. (k[1] == 'inbox' and ' (people and alerts)' or '') ..
@@ -3187,7 +3227,7 @@ local function triage_keys(account, v)
   local over = aside_too and overrides()
   local keys = {}
   for _, env in ipairs(envs) do
-    if not (aside_too and senders.kind(env, over)) then table.insert(keys, triage.key_mail(account, env.messageId)) end
+    if not (aside_too and kind_of(account, env, over)) then table.insert(keys, triage.key_mail(account, env.messageId)) end
   end
   return keys
 end

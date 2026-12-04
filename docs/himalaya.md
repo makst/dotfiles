@@ -210,7 +210,11 @@ Going through a mailbox
    its mails starts with three entries, `Feed: all mail from <address>`, `Paper trail: …` and `Inbox: … (people
    and alerts)`, the one it is now marked `· now`: picking one writes the address and the pile to this Mac's
    `~/.config/dotfiles/mail-kinds.lua`, which wins over the rule from then on (it moves nothing on the
-   server), and `u` takes it back like any `M`. Edit that file by hand to change or drop one.
+   server), and `u` takes it back like any `M`. Edit that file by hand to change or drop one. The file is read
+   as data, never run: it can only hold the list of `{ address, kind }` pairs, and an entry that isn't two such
+   strings is skipped. A mail that answers you (it has an In-Reply-To, or its subject starts with `Re:`, `AW:`
+   or `Antw:` and it is addressed to your address) is never Feed or Paper trail, so a support agent's reply from
+   `service@` stays in the inbox.
    The inbox's own lists leave both piles out: the inbox as it is (with any filters on), a view of it opened
    by name (`unread`) and the `triage` list. Their bar says what they left out, counted among the same 200
    mails as the list's search would find them: `24 unread · 41 in Feed, 12 in Paper trail`. A search typed
@@ -393,7 +397,7 @@ In a list and in the reader (`;?` lists them):
 | `gS` | save what the list shows (its search and the filters that are on) as a view, for `;@`, `:Mail` and `inbox` |
 | `u` | while a sent mail waits its 10 seconds: unsend it, the text back in a buffer ([Writing mail](#writing-mail)). Else undo the last `e`, `s`, `U`, `M` or `dd` (ten deep, while nvim runs): the flags go back to what each message had, a moved or deleted one is found in the mailbox it went to by its Message-ID and moved back, and triage's suggestion and the task's title and note come back; not a message deleted from the trash |
 | `za` / `zR` / `zM` | open or fold the thread or run under the cursor / open every one / fold every one (list); `za` in the reader: open or fold the mail of the thread or the quoted text under the cursor, on `┆ 2 earlier` open every older mail |
-| `e` / `U` / `M` / `dd` in a thread's reader | on the whole thread, as on its row; `s`, `gf`, `ga`, `go` on the mail under the cursor |
+| `e` / `U` / `M` / `dd` in a thread's reader | on the whole thread, as on its row, when the reader was opened from a folded row; opened from a row unfolded with `za`, on that mail alone. `s`, `gf`, `ga`, `go` act on the mail under the cursor |
 | `R` | reload the list |
 | `,e` | show / hide the sidebar (and move into it when showing) |
 | `,n` | in the `todo` view (any list searched with `is:flagged`) or its reader: your note on the task, what to do and how to go about it, in a window of its own (`:w` saves, `q` closes, saved empty it goes); its first line shows at the end of the row (✎ next to triage's title), until `e` finishes the task |
@@ -455,12 +459,17 @@ To look out for
   A search himalaya refuses leaves the list empty with himalaya's reason as its one line.
 - **A sent mail waits 10 seconds in nvim** before himalaya is given it, so `u` can take it back. Quitting nvim
   in that time (`:qa`, closing the terminal normally) sends it at once and waits for himalaya, so a mail you
-  wrote to send is never lost by quitting; killing nvim or the Mac losing power in those 10 seconds does lose it:
-  it is neither sent nor saved as a draft. If himalaya refuses, the buffer opens again with the text and the
-  error is shown. The wait is `send_delay` in `user/himalaya/mail.lua`.
+  wrote to send is never lost by quitting; it also waits (up to 30 seconds) for a send that himalaya is already
+  doing. Killing nvim (`kill -9`) or the Mac losing power in those 10 seconds does lose the mail: it is neither
+  sent nor saved as a draft. If himalaya refuses, the buffer opens again with the text and the error is shown;
+  when that happens while quitting, there is no buffer, so the text is saved in
+  `~/.local/state/nvim/messages/unsent/` (file mode 600) and the message line says where.
+  The wait is `send_delay` in `user/himalaya/mail.lua`.
 - **A Gmail store's archive needs curl and ortie**, and the account named the same in both (`gmail`): it asks
   for a token with `ortie token show -a <account>`. When Gmail refuses (no token, the mail not found by its
   Message-ID), the error is shown and the list read again, so the mail is back in the inbox.
+  Nothing is changed unless every mail is found (a mail without a Message-ID refuses the whole archive up front),
+  and ortie or curl that takes over 20 seconds counts as a refusal, so the queue never waits on them for good.
 - **Triage sends your mail to Claude**: the first 60 lines of each unread mail and Slack conversation go to
   Anthropic in the batch (`batch.md` shows exactly what). On a work Mac, check that's allowed before running
   it; `inbox_triage slack` or `mail` limits it to one.

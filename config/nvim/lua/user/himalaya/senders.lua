@@ -22,11 +22,25 @@
 --                                 Message-ID, sender, To, subject, date, flags and attachment, enough for tally,
 --                                 for kind, for user/himalaya/filters to test a filter on and for a Feed or
 --                                 Paper trail list's rows (no Cc, no body)
---   senders.kind(envelope[, overrides])
+--   senders.answers_you(envelope[, mine])
+--                                 whether a mail answers you: it has an In-Reply-To, or its subject starts with a
+--                                 reply mark (Re:, AW:, Antw:, Sv: …) and mine(address) is true for one of its To
+--                                 addresses (mine is optional: without it only In-Reply-To counts)
+--   senders.kind(envelope[, overrides[, mine]])
 --                                 'paper' (receipts, invoices, orders, shipping, bookings, statements), 'feed'
 --                                 (newsletters, digests, product news, marketing) or nil (people and alerts:
 --                                 the inbox), from the envelope alone; overrides[address] ('feed', 'paper' or
---                                 'inbox': nil) wins over the rule. See kind below.
+--                                 'inbox': nil) wins over the rule, and a mail that answers you is never either
+--                                 (a support agent's reply from service@). See kind below.
+--   senders.load_kinds(path)      this Mac's mail-kinds file as { { address, kind } } (kind 'feed', 'paper' or
+--                                 'inbox'), or nil and why. The file is read as data: loaded with an empty
+--                                 environment, so it can build tables and nothing else (no os, io or vim: a
+--                                 crafted address in it is never code); an entry that isn't two such strings is
+--                                 skipped
+--   senders.kinds_rewrite(lines, email, kind)
+--                                 the file's lines with the address's lines taken out and, with kind, one put in
+--                                 before the closing brace (written with %q, so a quote or backslash in the
+--                                 address stays text); nil and why when no line is a closing brace
 --   senders.by_sender(envelopes)  envelopes (newest first) put in groups by sender, in place, the sender with the
 --                                 newest mail first; returns { { label, from, to } } (indexes), as types does
 --   senders.types(envelopes)      one sender's envelopes (newest first) put in groups by the kind of mail they
@@ -202,7 +216,8 @@ function M.facts(envelopes)
     end
     for _, a in ipairs(env.to or {}) do table.insert(to, { name = a.name, email = a.email }) end
     table.insert(out, { id = env.id, messageId = env.messageId, from = from and { { name = from.name, email = from.email } } or nil,
-      to = to, subject = env.subject, date = env.date, flags = flags, hasAttachment = env.hasAttachment })
+      to = to, subject = env.subject, date = env.date, flags = flags, hasAttachment = env.hasAttachment,
+      inReplyTo = env.inReplyTo })
   end
   return out
 end
@@ -218,7 +233,8 @@ end
 --            statements, renewals, "your … is ready"; Rechnung, Bestellung, Lieferung, Zahlung, Kontoauszug,
 --            Buchung; factuur, bestelling, betaling, levering, afschrift, boeking
 --   'feed'   everything else automated: newsletters, digests, product news
--- overrides[address] (lower case; 'feed', 'paper' or 'inbox') wins over all of it: 'inbox' is nil.
+-- overrides[address] (lower case; 'feed', 'paper' or 'inbox') wins over all of it: 'inbox' is nil. A mail that
+-- answers you (answers_you) is nil whatever its sender, after the overrides: a reply from service@ is a person's.
 local function words(list)
   local out = {}
   for w in list:gmatch('[^,]+') do table.insert(out, vim.trim(w)) end
@@ -266,13 +282,25 @@ local function said(s, list, whole)
   return false
 end
 
-function M.kind(env, overrides)
+function M.answers_you(env, mine)
+  local r = env.inReplyTo
+  if (type(r) == 'string' and r ~= '') or (type(r) == 'table' and #r > 0) then return true end
+  local mark = (env.subject or ''):lower():match('^%s*(%a+):')
+  if mine and mark and (mark == 're' or mark == 'aw' or mark == 'antw' or mark == 'sv' or mark == 'rv') then
+    for _, a in ipairs(env.to or {}) do
+      if mine(a) then return true end
+    end
+  end
+  return false
+end
+
+function M.kind(env, overrides, mine)
   local from = env.from and env.from[1]
   local email = from and from.email and from.email:lower()
   if not email or email == '' then return nil end
   local o = overrides and overrides[email]
   if o then return o ~= 'inbox' and o or nil end
-  if not M.automated(email) then return nil end
+  if not M.automated(email) or M.answers_you(env, mine) then return nil end
   local s = ' ' .. vim.fn.tolower(((env.subject or ''):gsub('%s+', ' '))) .. ' '
   if said(s, alert_words, true) or said(s, alert_stems) then return nil end
   -- six digits or more alone: a code
@@ -286,6 +314,46 @@ function M.kind(env, overrides)
     return 'paper'
   end
   return 'feed'
+end
+
+local kind_names = { feed = true, paper = true, inbox = true }
+
+-- entries_of(text): the { address, kind } entries a chunk of the kinds file builds, or nil and why
+local function entries_of(text, name)
+  local fn, err = load(text, '=' .. name, 't', {})
+  if not fn then return nil, err end
+  local ok, all = pcall(fn)
+  if not ok then return nil, tostring(all) end
+  if type(all) ~= 'table' then return nil, 'returns no list' end
+  local out = {}
+  for _, k in ipairs(all) do
+    if type(k) == 'table' and type(k[1]) == 'string' and kind_names[k[2]] then table.insert(out, { k[1], k[2] }) end
+  end
+  return out
+end
+
+function M.load_kinds(path)
+  local f = io.open(path, 'rb')
+  if not f then return nil, 'cannot read ' .. path end
+  local text = f:read('*a')
+  f:close()
+  return entries_of(text, vim.fn.fnamemodify(path, ':t'))
+end
+
+function M.kinds_rewrite(lines, email, kind)
+  local out = {}
+  for _, l in ipairs(lines) do
+    -- a line that holds exactly this address's entry goes (read as data, whichever way it was written)
+    local own = entries_of('return { ' .. l .. ' }', 'line')
+    if not (own and #own == 1 and own[1][1]:lower() == email) then table.insert(out, l) end
+  end
+  local close
+  for i = #out, 1, -1 do
+    if out[i]:match('^}%s*$') then close = i break end
+  end
+  if not close then return nil, 'no closing } on a line of its own' end
+  if kind then table.insert(out, close, string.format('  { %q, %q },', (email:gsub('%c', '')), kind)) end
+  return out
 end
 
 -- by_sender(envelopes): see the top comment; a group's label is its sender's sender_name
