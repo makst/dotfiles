@@ -37,7 +37,10 @@ What it is
   paths, snippets ([friendly-snippets](https://github.com/rafamadriz/friendly-snippets), expanded by nvim's
   own `vim.snippet`; TypeScript also gets the JavaScript ones) and words in the buffer. The first match shows
   as grey ghost text, the documentation of the selected item next to the menu, and the signature help while
-  you type a function's arguments. `:BlinkCmp status` checks the setup.
+  you type a function's arguments. In a Slack message being written, `@`, `#` and `:` offer people, channels and
+  emoji, and in a mail's `To:`, `Cc:` and `Bcc:` lines addresses ([slack](slack.md#writing),
+  [himalaya](himalaya.md#writing-mail)): two more blink sources that answer only in those buffers.
+  `:BlinkCmp status` checks the setup.
 - **Git** ([fugitive](https://github.com/tpope/vim-fugitive)): `:Git` runs any git command; its status, blame,
   log and commit messages are nvim buffers, so you move, search, select and yank in them as anywhere. In the
   status (`,gs`), `s` / `u` stage and unstage the file under the cursor or the lines selected in its inline

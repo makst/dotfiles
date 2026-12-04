@@ -25,6 +25,10 @@
 --   filters:  user/himalaya/filters.lua splits the views file's lines into filters and views, adds the filters'
 --             terms to a place's search (none twice, an `or` search in parentheses), tests each term it knows on
 --             made-up envelopes (nil for one it doesn't) and recounts the senders' tally under filters
+--   mentions: user/slack/mentions.lua turns @handle, @Name, @here and #channel in a message into Slack's markup
+--             (not in code, an address or a link; a word that fits nobody comes back as a list) and back
+--   completion: user/slack/complete.lua and user/himalaya/complete.lua: where an @, # or : and a To:, Cc: or Bcc:
+--             line counts, what each offers, and the address book's order, from made-up data
 --   slack filters: user/slack/filters.lua tells a filter by its view's source (dms, channels, mentions), says
 --             which lists they narrow (the unread and triage ones), keeps a conversation by its kind AND-ed with
 --             mentions, switches dms and channels as one choice, and names the kind an unread list asks Slack for
@@ -72,6 +76,16 @@ local function visit(file)
   for module in text:gmatch("pcall%(%s*require%s*,%s*['\"](user%.[%w%._-]+)['\"]") do
     local target = module_file(module)
     if target then visit(target) end
+  end
+  -- a module a plugin loads by name: blink.cmp's source providers (`module = 'user.slack.complete'`)
+  for module in text:gmatch("module%s*=%s*['\"](user%.[%w%._-]+)['\"]") do
+    local target = module_file(module)
+    if target then
+      edges = edges + 1
+      visit(target)
+    else
+      problem('requires', file .. ': module = \'' .. module .. '\': no such file')
+    end
   end
 end
 visit('config/nvim/init.lua')
@@ -658,3 +672,113 @@ do
   end
 end
 count('sidebar', 1)
+
+-- mentions: user/slack/mentions.lua turns what you type into Slack's markup (a handle, a full name or a first name
+-- only one person has, @here, #channel; not code, not an address or a link, not a word that fits nobody or two
+-- people, which comes back as a list) and back again. Made-up people and channels, no slackcli.
+do
+  local ok, mentions = pcall(require, 'user.slack.mentions')
+  if not ok then
+    problem('mentions', 'user/slack/mentions.lua: ' .. tostring(mentions))
+  else
+    local function expect(what, got, want)
+      if not vim.deep_equal(got, want) then problem('mentions', what .. ' gave ' .. vim.inspect(got) .. ', not ' .. vim.inspect(want)) end
+    end
+    local people = {
+      { id = 'U1', name = 'ada.l', real_name = 'Ada Lindqvist' },
+      { id = 'U2', name = 'bo', real_name = 'Bo Nyström' },
+      { id = 'U3', name = 'cye', real_name = 'Cy Ek' },
+      { id = 'U4', name = 'cyd', real_name = 'Cy Dahl' },
+    }
+    local channels = { { id = 'C1', name = 'deploys' }, { id = 'C2', name = 'dev-ops' } }
+    local function conv(text)
+      local out, missed = mentions.to_slack(text, people, channels)
+      return { out, missed }
+    end
+    expect('a handle', conv('thanks @ada.l!'), { 'thanks <@U1>!', {} })
+    expect('a handle before a full stop', conv('ask @bo.'), { 'ask <@U2>.', {} })
+    expect('a full name', conv('@Ada Lindqvist can you look?'), { '<@U1> can you look?', {} })
+    expect('a first name', conv('hi @Ada and @bo'), { 'hi <@U1> and <@U2>', {} })
+    expect('a name with an accent', conv('@Bo Nyström'), { '<@U2>', {} })
+    expect('a first name two people share', conv('@cy see'), { '@cy see', { '@cy (more than one)' } })
+    expect('a handle beats a first name', conv('@cyd'), { '<@U4>', {} })
+    expect('nobody', conv('@zed and #nowhere'), { '@zed and #nowhere', { '@zed', '#nowhere' } })
+    expect('here', conv('@here and @channel'), { '<!here> and <!channel>', {} })
+    expect('a channel', conv('see #deploys, #dev-ops.'), { 'see <#C1>, <#C2>.', {} })
+    expect('an address', conv('mail ada@example.com'), { 'mail ada@example.com', {} })
+    expect('a fragment', conv('https://example.com/a#deploys and (#deploys)'),
+      { 'https://example.com/a#deploys and (<#C1>)', {} })
+    expect('a number', conv('issue #123 and 5 @ 3'), { 'issue #123 and 5 @ 3', {} })
+    expect('code', conv('`@ada.l` and ```\n@bo\n``` then @bo'), { '`@ada.l` and ```\n@bo\n``` then <@U2>', {} })
+    expect('slack markup', conv('<@U9> <https://example.com/#deploys|x> @bo'), { '<@U9> <https://example.com/#deploys|x> <@U2>', {} })
+    expect('a line start', conv('@bo\n#deploys'), { '<@U2>\n<#C1>', {} })
+    expect('a name in other case', conv('@ADA.L #Deploys'), { '<@U1> <#C1>', {} })
+    expect('to_text', mentions.to_text('<@U1> see <#C1|deploys> and <#C9|old>, <!here> <@U9>', people, channels),
+      '@ada.l see #deploys and #old, @here <@U9>')
+    local sent = 'hi <@U1> in <#C2> <!channel>'
+    expect('to_text and back', (mentions.to_slack(mentions.to_text(sent, people, channels), people, channels)), sent)
+  end
+end
+count('mentions', 1)
+
+-- write completion: what the write buffers offer (user/slack/complete: @ people, # channels, : emoji; user/himalaya/
+-- complete: the addresses of the To:, Cc: and Bcc: lines): where a sign or a header counts, what each offers, and
+-- the address book's order (most mail first, never the account's own address or an automated sender). Made-up data.
+do
+  local sok, slack = pcall(require, 'user.slack.complete')
+  local mok, mail = pcall(require, 'user.himalaya.complete')
+  if not sok or not mok then
+    problem('completion', 'user/slack/complete.lua or user/himalaya/complete.lua: ' .. tostring(sok and mail or slack))
+  else
+    local function expect(what, got, want)
+      if not vim.deep_equal(got, want) then problem('completion', what .. ' gave ' .. vim.inspect(got) .. ', not ' .. vim.inspect(want)) end
+    end
+    local function where(before)
+      local sign, query, col = slack.match(before)
+      return sign and { sign, query, col } or false
+    end
+    expect('match an @', where('hi @ad'), { '@', 'ad', 3 })
+    expect('match a bare @', where('@'), { '@', '', 0 })
+    expect('match a # after a bracket', where('see (#dep'), { '#', 'dep', 5 })
+    expect('match an emoji', where('ok :smi'), { ':', 'smi', 3 })
+    expect('no match in an address', where('mail ada@exa'), false)
+    expect('no match in a time', where('at 12:30'), false)
+    expect('no match for a bare :', where('Note:'), false)
+    expect('no match in a link', where('https://example.com/a#b'), false)
+    local data = { people = { { id = 'U1', name = 'ada.l', real_name = 'Ada Lindqvist' } }, channels = { { id = 'C1', name = 'deploys' } },
+      emoji = { smile = '😄', smiley = '😃', ['skin-tone-2'] = 'x', wave = '👋' }, own = { 'party-parrot' } }
+    local function texts(sign, query)
+      local out = vim.tbl_map(function(i) return i.text end, slack.items(data, sign, query))
+      table.sort(out)
+      return out
+    end
+    expect('people', texts('@', ''), { '@ada.l', '@channel', '@everyone', '@here' })
+    expect('a person shows initials, name and handle', slack.items(data, '@', '')[1].label, 'AL  Ada Lindqvist  @ada.l')
+    expect('channels', texts('#', ''), { '#deploys' })
+    expect('emoji', texts(':', 'smi'), { ':smile:', ':smiley:' })
+    expect('own emoji', texts(':', 'parrot'), { ':party-parrot:' })
+    -- mail: only the header lines before the body
+    local lines = { 'To: Ada L. <ada@example.com>, bo', 'Cc: ', 'Subject: x', 'Attach: ', '', 'To: not a header' }
+    local function header(row, col)
+      local query, start = mail.match(lines, row, col)
+      return query and { query, start } or false
+    end
+    expect('To after a comma', header(1, #lines[1]), { 'bo', 30 })
+    expect('an empty Cc', header(2, 4), { '', 4 })
+    expect('not Subject', header(3, 10), false)
+    expect('not in the body', header(6, 8), false)
+    expect('a comma in quotes', (mail.match({ 'To: "Lindqvist, Ada" <ada@example.com>, "Lin' }, 1, 48)), '"Lin')
+    local function env(from, to) return { from = from and { from } or nil, to = to and { to } or nil } end
+    local book = mail.book({
+      { env({ name = 'Ada Lindqvist', email = 'Ada@example.com' }), env({ name = 'Me', email = 'me@example.com' }, { email = 'ada@example.com' }),
+        env({ name = 'Billing', email = 'no-reply@example.com' }), env({ email = 'bo@example.com' }) },
+      { env({ name = 'Bo N.', email = 'BO@example.com' }, { name = 'Me', email = 'me@example.com' }) },
+    }, 'me@example.com')
+    expect('book order and merge', vim.tbl_map(function(a) return a.email:lower() .. ' ' .. a.count end, book),
+      { 'ada@example.com 2', 'bo@example.com 2' })
+    expect('book names', vim.tbl_map(function(a) return a.name or '-' end, book), { 'Ada Lindqvist', 'Bo N.' })
+    expect('items by query', vim.tbl_map(function(i) return i.text end, mail.items(book, 'lind')), { 'Ada Lindqvist <ada@example.com>' })
+    expect('items of a quote', #mail.items(book, '"Bo'), 1)
+  end
+end
+count('completion', 1)

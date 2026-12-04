@@ -15,6 +15,9 @@
 -- unread messages, all following the filters; its counts are the last answer of any unread list (summary),
 -- asked in a call of its own (conversations unread, without --messages) only when no list has brought one.
 --
+-- Writing: :w turns the @names and #channels typed into Slack's mentions (user/slack/mentions, with the people
+-- `users list` gave); the menu of people, channels and emoji is user/slack/complete (a blink.cmp source).
+--
 -- The messages cache (user/messages/cache) keeps between sessions the conversations ;# lists (pick), each list's
 -- last answer and the names it shows, and each thread read; a list asks slackcli again (R).
 -- Opening a message doesn't mark it read, because Slack keeps one read cursor per channel, so marking one would
@@ -28,6 +31,7 @@ local wrap = require('user.messages.wrap')
 local files = require('user.messages.files')
 local mrkdwn = require('user.slack.mrkdwn')
 local filters = require('user.slack.filters')
+local mentions = require('user.slack.mentions')
 
 -- lists[buf] = { ws, kind, title, channel, name, query, page, latest, rows, reader, more, loading, dropped, acting }: a
 -- list buffer's state. kind is one of sources (below), channel (channel is its id, name how it's shown) or
@@ -2607,6 +2611,79 @@ function M.close()
   if vim.api.nvim_buf_is_valid(buf) then vim.api.nvim_buf_delete(buf, { force = true }) end
 end
 
+-- people[ws] = { at, list }: the workspace's users as { id, name (the handle), real_name }, the people @ can name in
+-- a message you write (user/slack/mentions, user/slack/complete): `users list` for the active ones, asked once per
+-- nvim (the first time a write buffer opens) and kept in the messages cache (key users) for a day. people_waiting[ws]
+-- holds what waits for an ask that is running.
+local people, people_waiting = {}, {}
+cache.on_clear('slack', function() for k in pairs(people) do people[k] = nil end end)
+
+-- load_people(ws, on_done): on_done(list) with the workspace's people: at once when they are known (asked again in
+-- the background when a day old), else once Slack has answered ({} when it refused: the mentions then stay text)
+local function load_people(ws, on_done)
+  local have = people[ws]
+  if not have then
+    local list, at = cache.get('slack', ws, 'users')
+    if type(list) == 'table' then
+      have = { at = at, list = list }
+      people[ws] = have
+    end
+  end
+  local fresh = have and os.time() - (have.at or 0) < 86400
+  if have and on_done then on_done(have.list) end
+  if fresh then return end
+  if people_waiting[ws] then
+    if not have and on_done then table.insert(people_waiting[ws], on_done) end
+    return
+  end
+  people_waiting[ws] = (not have and on_done) and { on_done } or {}
+  local function finish(list)
+    local waiting = people_waiting[ws]
+    people_waiting[ws] = nil
+    for _, fn in ipairs(waiting) do fn(list) end
+  end
+  run(ws, { 'users', 'list', '--status', 'active', '--limit', '10000', '--fields', 'id,name,real_name,status' }, function(data)
+    local list = {}
+    for _, u in ipairs(data.users or {}) do
+      if u.id and u.status ~= 'DEACTIVATED' then
+        table.insert(list, { id = u.id, name = u.name, real_name = u.real_name })
+      end
+    end
+    people[ws] = { at = os.time(), list = list }
+    cache.put('slack', ws, 'users', list)
+    finish(list)
+  end, { quiet = true, on_fail = function() finish(have and have.list or {}) end })
+end
+
+-- channel_entries(ws): the workspace's channels as { id, name } without the #, from the conversations ;# lists
+-- (DMs and group DMs, which # can't name, are left out)
+local function channel_entries(ws)
+  local out = {}
+  for _, c in ipairs((cached(ws) or {}).entries or {}) do
+    if c.name:sub(1, 1) == '#' then table.insert(out, { id = c.id, name = c.name:sub(2) }) end
+  end
+  return out
+end
+
+-- load_own_emoji(ws, on_done): the workspace's own emoji names in own_emoji, asked once per nvim, then on_done()
+local function load_own_emoji(ws, on_done)
+  if own_emoji[ws or ''] then return on_done() end
+  run(ws, { 'emoji', 'list', '--fields', 'name' }, function(data)
+    own_emoji[ws or ''] = vim.tbl_map(function(e) return e.name end, data.emoji or {})
+    on_done()
+  end, { quiet = true, on_fail = on_done })
+end
+
+-- write_data(buf): what the write buffer's completion offers (user/slack/complete): { people, channels, emoji (name
+-- = character), own }; nil for a buffer that isn't a write buffer
+function M.write_data(buf)
+  local state = writes[buf]
+  if not state then return nil end
+  emoji_names = emoji_names or require('user.slack.emoji')
+  return { people = (people[state.ws] or {}).list or {}, channels = channel_entries(state.ws), emoji = emoji_names,
+    own = own_emoji[state.ws or ''] or {} }
+end
+
 -- open_write(state, title, split): a buffer to write a message in, opened with split (an Ex command); its
 -- winbar says which workspace and where it goes, its status line is the lists' (the workspace and where, the
 -- last error: markdown.slack, as the reader's), and :w hands it to finish
@@ -2618,6 +2695,10 @@ local function open_write(state, title, split)
   vim.api.nvim_buf_set_name(buf, 'slack://write/' .. buf)
   vim.bo[buf].buftype, vim.bo[buf].bufhidden, vim.bo[buf].swapfile = 'acwrite', 'wipe', false
   vim.bo[buf].filetype = 'markdown.slack'
+  -- the completion source (user/slack/complete) offers its @, # and : only in this buffer; the people, the
+  -- channels and the emoji it names are asked for now, so they are there by the time one is typed
+  vim.b[buf].slack_write = true
+  M.warm_write(state.ws)
   local where = label(state.ws) .. ': ' .. title
   look.window(vim.api.nvim_get_current_win(), 'write', { key = 'slack:' .. state.ws, title = function() return where end,
     span = function() end })
@@ -2691,41 +2772,48 @@ local function show_sent(state, body)
   return function() end
 end
 
--- finish(buf): asks Send, Draft or Cancel for the write buffer, as mail's :w does, then posts its text (messages
--- send, the text on stdin) or makes it a Slack draft (messages draft), which waits in Slack's composer, in the
--- app's Drafts, to be sent from there. A draft closes the buffer once Slack has it. A message is sent on screen
--- first: the buffer closes and the message shows as the thread's newest reply, or the channel's newest message,
--- and slackcli is asked after; when it refuses, the message goes from the screen and the buffer opens again with
--- its text, with slackcli's error. Sent, the reader showing the thread reads it again.
+-- finish(buf): turns the write buffer's @names and #channels into Slack's mentions (user/slack/mentions; the
+-- words that match nobody stay text and the question says so), asks Send, Draft or Cancel, as mail's :w does, then
+-- posts the text (messages send, the text on stdin) or makes it a Slack draft (messages draft), which waits in
+-- Slack's composer, in the app's Drafts, to be sent from there. A draft closes the buffer once Slack has it. A
+-- message is sent on screen first: the buffer closes and the message shows as the thread's newest reply, or the
+-- channel's newest message, and slackcli is asked after; when it refuses, the message goes from the screen and
+-- the buffer opens again with its text (as you typed it), with slackcli's error. Sent, the reader showing the
+-- thread reads it again.
 function M.finish(buf)
   local state = writes[buf]
   if not state then return end
-  local body = vim.trim(table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n'))
-  if body == '' then return vim.notify('Nothing to send', vim.log.levels.WARN) end
-  local choice = vim.fn.confirm('Send this message?', '&Send\n&Draft\n&Cancel', 1)
-  vim.cmd.redraw() -- clears the confirm prompt, which would make the next message wait for Enter
-  if choice ~= 1 and choice ~= 2 then return end
-  local draft = choice == 2
-  local args = { 'messages', draft and 'draft' or 'send', '--recipient-id', state.channel, '--message-file', '-' }
-  if state.thread_ts then vim.list_extend(args, { '--thread-ts', state.thread_ts }) end
-  if draft then
-    return run(state.ws, args, function()
-      vim.notify('Saved as a draft in Slack', vim.log.levels.INFO)
-      close_write(buf)
-    end, { stdin = body })
-  end
-  local undo = show_sent(state, body)
-  close_write(buf)
-  run(state.ws, args, function()
-    vim.notify('Sent', vim.log.levels.INFO)
-    local reader = state.reader and readers[state.reader]
-    if reader and state.thread_ts then M.read(reader.row, reader.list, true) end
-    if state.list and not state.thread_ts then reload_soon(state.list) end
-  end, { stdin = body, on_fail = function()
-    undo()
-    open_write(state, state.title, state.split)
-    vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.split(body, '\n', { plain = true }))
-  end })
+  local typed = vim.trim(table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n'))
+  if typed == '' then return vim.notify('Nothing to send', vim.log.levels.WARN) end
+  load_people(state.ws, function(list)
+    if not (vim.api.nvim_buf_is_valid(buf) and writes[buf] == state) then return end
+    local body, missed = mentions.to_slack(typed, list, channel_entries(state.ws))
+    local note = #missed > 0 and ('  (' .. table.concat(missed, ', ') .. ' matches nobody: stays text)') or ''
+    local choice = vim.fn.confirm('Send this message?' .. note, '&Send\n&Draft\n&Cancel', 1)
+    vim.cmd.redraw() -- clears the confirm prompt, which would make the next message wait for Enter
+    if choice ~= 1 and choice ~= 2 then return end
+    local draft = choice == 2
+    local args = { 'messages', draft and 'draft' or 'send', '--recipient-id', state.channel, '--message-file', '-' }
+    if state.thread_ts then vim.list_extend(args, { '--thread-ts', state.thread_ts }) end
+    if draft then
+      return run(state.ws, args, function()
+        vim.notify('Saved as a draft in Slack' .. note, vim.log.levels.INFO)
+        close_write(buf)
+      end, { stdin = body })
+    end
+    local undo = show_sent(state, body)
+    close_write(buf)
+    run(state.ws, args, function()
+      vim.notify('Sent' .. note, vim.log.levels.INFO)
+      local reader = state.reader and readers[state.reader]
+      if reader and state.thread_ts then M.read(reader.row, reader.list, true) end
+      if state.list and not state.thread_ts then reload_soon(state.list) end
+    end, { stdin = body, on_fail = function()
+      undo()
+      open_write(state, state.title, state.split)
+      vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.split(typed, '\n', { plain = true }))
+    end })
+  end)
 end
 
 -- list_all(ws, types, mine, on_done, on_fail): every page of `conversations list --types <types>`, then
@@ -2792,6 +2880,15 @@ local function load(ws, on_done)
   -- your id comes long before the DMs' last page does
   whoami(ws, function() end)
   list_all(ws, 'im,mpim', function() return me[ws] end, part(2), fail)
+end
+
+-- warm_write(ws): what a write buffer's completion and mentions need, asked in the background when one opens: the
+-- workspace's people, its conversations (the channels # names; listed already for ;#, else a few minutes the first
+-- time) and its own emoji
+function M.warm_write(ws)
+  load_people(ws)
+  load(ws, function() end)
+  load_own_emoji(ws, function() end)
 end
 
 -- pick([title, on_pick]): every workspace's saved views (views: ★ unread, threads, …), then its filters (○ DMs,

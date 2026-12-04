@@ -193,7 +193,14 @@ Writing
 3. `:w` asks Send, Draft or Cancel. `s` sends it, and the thread in the reader reads itself again. `d` makes
    it a Slack draft instead: it waits in Slack's composer and the app's Drafts, to be finished or sent from
    there. Either way the buffer closes. `:q!` drops it.
-4. When Slack refuses, the buffer opens again with your text, and the message line and status line say why in
+4. Mentions: type `@` and the menu lists the workspace's people (initials, name, handle), `#` its channels and
+   `:` emoji (Slack's, then the workspace's own); Tab or `C-n` steps, Enter takes one. On `:w` (Send or Draft)
+   what you wrote becomes Slack's own markup: `@ada`, `@Ada Lindqvist` or `@Ada` (when only one person has
+   that first name) a real mention that notifies her, `#deploys` a link to the channel, `@here`, `@channel` and
+   `@everyone` Slack's notices. Code, links and addresses are left as they are. A word that matches nobody
+   (or two people) stays text, and the question says so: `Send this message?  (@zed matches nobody: stays
+   text)`; the buffer shows what you typed either way.
+5. When Slack refuses, the buffer opens again with your text, and the message line and status line say why in
    words (`the conversation is archived, so it takes no new messages (is_archived)`); Slack's code follows.
 
 Keys
@@ -244,7 +251,8 @@ In a list and in the reader (`;?` lists them):
 | `q` | close the reader, or the list and its tab |
 
 In the reader, `r`, `s`, `+`, `-` and `go` act on the message under the cursor, which may be a reply; `e` and `U`
-on the list's message. In a write buffer, `:w` sends it or saves it as a Slack draft.
+on the list's message. In a write buffer, `:w` sends it or saves it as a Slack draft; `@`, `#` and `:` open the
+menu of people, channels and emoji ([Writing](#writing)).
 
 Commands
 ---
@@ -258,6 +266,7 @@ Commands
 | `slackcli conversations read <channel> [--thread-ts <ts>]` | a channel's messages, or one thread |
 | `slackcli messages send --recipient-id <channel> --message <text> [--thread-ts <ts>]` | post, or answer in a thread |
 | `slackcli messages draft --recipient-id <channel> --message <text> [--thread-ts <ts>]` | the same as a draft in Slack's composer |
+| `slackcli users list --status active` | the people `@` completes and turns into mentions (`<@U…>` in the text you send) |
 | `slackcli search messages <query>` | messages matching a query, as `g/` takes it |
 | `slackcli auth list --check` | the workspaces logged in to, and whether each session still works |
 
@@ -269,9 +278,10 @@ Config
 | this Mac's views and filters | `~/.config/dotfiles/slack-views.lua` (from `config/machine/slack-views.lua`) | the views and filters, one `{ name, workspace, source }` per line (a filter: the source `dms`, `channels` or `mentions`), read by nvim's Slack each time and added to by `gS`; until it's there, nvim reads the repo's starting set. Which filters are on is kept in memory only, per workspace |
 | `;#`'s conversations | the messages cache, `~/.cache/nvim/messages/slack/<workspace>/` | written by `chat.lua` through `user/messages/cache.lua`, directories mode 700, files 600, one file per key: `conversations` (what `;#` lists, kept a day), `list:<kind>:<key>` (each list's last answer, first page), `names` (who the user ids are, and who each DM is with: a person no answer named, as Later's carries no users, is asked of Slack once with `users info`, a DM's person with `conversations members list`), `summary` (the sidebar's counts, and each unread conversation's read cursor for the new line) and `thread:<channel>:<ts>` (each thread read, with the reply count and newest reply the list knew); and a folder per thread whose files `gf` downloaded, `files/files_<channel>_<ts>-<hash>/` (mail's attachments go in `~/.cache/nvim/messages/mail/<account>/files/`); `:Messages clear-cache slack` empties it, and so does deleting the directory |
 | prefetch | `config/nvim/lua/user/slack/config.lua`, `vim.g.slack_prefetch` | `true` (the default) asks Slack for this Mac's views in the background five seconds after nvim starts or opens its first list (with `slackcli` installed and a workspace logged in), in the nvims that [To look out for](#to-look-out-for) lists; `false` only asks when a list is opened |
+| the people | the messages cache, key `users` | `slackcli users list`'s active users (`id`, `name` the handle, `real_name`), asked the first time a write buffer opens and again once a day old; what `@` completes and `:w` turns into mentions |
 | the logins | the macOS Keychain (service `slackcli`) with `--secret-backend keychain`, else `~/.config/slackcli/workspaces.json` | each workspace's session and which is the default, written by `slackcli auth`; not in the repo, and nothing to link |
 | `slack` | `zsh/functions/slack.zsh` | `nvim +Slack` |
-| nvim's Slack | `config/nvim/lua/user/slack/` | `chat.lua` the lists, reader and writing; `filters.lua` the filters' part that asks nothing: which sources are filters, which lists they narrow, whether a conversation is left, what a switch turns on and off, which kind an unread list asks Slack for; `mrkdwn.lua` Slack's markup as styled text for them; `emoji.lua` Slack's emoji by name, generated from iamcal/emoji-data (its top comment has the command); `keymaps.lua` the keys; `config.lua` `:Slack` and the colours (`SlackReaction`, `SlackReactionMine` for the chips, `SlackLink`, `SlackBold`, `SlackItalic`, `SlackStrike`, `SlackCode`, `SlackQuoteBar` for the reader's text, links to the `Messages*` groups mail's reader uses too, `SlackMention` in the accent, `SlackNew` a channel's new line in the mentions' colour, the rest links to the theme's groups) |
+| nvim's Slack | `config/nvim/lua/user/slack/` | `chat.lua` the lists, reader and writing; `mentions.lua` what you type as Slack's markup and back (`@ada` as `<@U…>`, `#deploys` as `<#C…>`; pure); `complete.lua` the write buffer's menu of people, channels and emoji, a blink.cmp source (`user/lsp/blink/config.lua`); `filters.lua` the filters' part that asks nothing: which sources are filters, which lists they narrow, whether a conversation is left, what a switch turns on and off, which kind an unread list asks Slack for; `mrkdwn.lua` Slack's markup as styled text for them; `emoji.lua` Slack's emoji by name, generated from iamcal/emoji-data (its top comment has the command); `keymaps.lua` the keys; `config.lua` `:Slack` and the colours (`SlackReaction`, `SlackReactionMine` for the chips, `SlackLink`, `SlackBold`, `SlackItalic`, `SlackStrike`, `SlackCode`, `SlackQuoteBar` for the reader's text, links to the `Messages*` groups mail's reader uses too, `SlackMention` in the accent, `SlackNew` a channel's new line in the mentions' colour, the rest links to the theme's groups) |
 | how messages look | `config/nvim/lua/user/messages/` | shared with mail: `markdown.lua` mail's Markdown as styled text (mrkdwn.lua's shape); `wrap.lua` lays styled text out in lines of a width, with an indent or a quote's bar on each; `cache.lua` the messages cache (`get`, `put`, `folder`, `clear`; its top comment says what it writes); `files.lua` a message's files in yazi (`gf`); `triage.lua` the `triage` view's groups, `ip` / `ap` and what `e` / `s` tell `inbox_triage` ([himalaya](himalaya.md#config)); `look.lua` the initials, day lines, current-message bar, status line (a lualine extension, listed in `lualine.lua`) and winbar focus; `config.lua` the colours `MessagesAvatar1`–`6` and `MessagesName1`–`6` (made from the theme's red, yellow, green, cyan, blue and magenta), `MessagesQuiet` (times, bots, the day lines' rule: the comment colour without italics), `MessagesBar`, `MessagesBold`, `MessagesItalic`, `MessagesStrike`, `MessagesCode`, `MessagesLink` (underlined in the accent) and `MessagesQuoteBar` for both readers' text, `MessagesDay` (bold, the text colour), `MessagesDayRule`, `MessagesWinBar`, `MessagesStatus*`, `MessagesSide*` and `MessagesBadge*` for the sidebar |
 | the sidebar | `config/nvim/lua/user/messages/sidebar.lua`, `keymaps.lua` | the window on the left (30 columns, manual folds), its keys, and the orders and searches of its sections, shared with mail; Slack's part is at the end of `chat.lua`'s lists: which views and conversations, the counts, and what each order sorts by |
 | the sidebar's orders | `~/.local/state/nvim/messages/sidebar.json` | written by `user/messages/sidebar.lua` when `o` changes a section's order, shared with mail: `{ "slack": { "<section key>": "<order>" } }`, the key naming the workspace and the section; read at first use, a missing or broken file meaning every default. The search text is kept in memory only |
@@ -297,7 +307,10 @@ To look out for
   the clipboard after (`pbcopy < /dev/null`).
 - Unread thread replies aren't in the unread list, and `e` can't mark them read: Slack keeps a read state per
   thread, which slackcli can't change. The Threads view in Slack shows them.
-- `@name` in a message you write is sent as text; whether Slack turns it into a mention hasn't been checked.
+- Mentions are made by nvim, not by slackcli: its help says nothing of resolving `@name`, so the text goes out
+  as `<@U…>`. The people come from `slackcli users list` (the active ones, asked the first time a write buffer
+  opens, kept a day), the channels from the list `;#` keeps; a channel `;#` hasn't listed yet (the first
+  listing takes minutes) stays text. A mention that Slack renders as plain text instead has not been seen.
 - `e` in the threads view only takes the thread off the list: Slack keeps it unread (slackcli can't mark a
   thread read), so it's back after `R`.
 - The `mentions` filter keeps a conversation that mentions you with all its unread messages, not only the ones

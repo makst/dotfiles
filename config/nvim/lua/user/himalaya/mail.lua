@@ -190,14 +190,8 @@ local function unseen(text)
   return (text:gsub('\226\128[\139\140]', ''):gsub('\239\187\191', ''):gsub('\205\143', ''):gsub('\194\173', ''))
 end
 
--- address(a): one address as it goes in a header, the name quoted where it holds a , ; " < > or @
-local function address(a)
-  if not a.name or a.name == '' then return a.email end
-  local name = a.name:find('[,;"<>@]') and ('"' .. a.name:gsub('"', '\\"') .. '"') or a.name
-  return name .. ' <' .. a.email .. '>'
-end
-
-local function addresses(list) return table.concat(vim.tbl_map(address, list or {}), ', ') end
+-- addresses(list): the addresses as a To:, Cc: or Bcc: line holds them (senders.address)
+local function addresses(list) return table.concat(vim.tbl_map(senders.address, list or {}), ', ') end
 
 -- split_addresses(text): the addresses of a To/Cc/Bcc line, split on commas outside quotes
 local function split_addresses(text)
@@ -1793,6 +1787,8 @@ local function open_write(lines, state, split, cursor)
   vim.bo[buf].modified = false
   -- mail for its headers' highlighting, himalaya for the lists' status line (lualine)
   vim.bo[buf].filetype = 'mail.himalaya'
+  -- the completion source (user/himalaya/complete) offers addresses on the To:, Cc: and Bcc: lines of this buffer only
+  vim.b[buf].mail_write = true
   local where = state.account .. ' · ' .. (state.title or 'new message')
   look.window(vim.api.nvim_get_current_win(), 'write', { key = 'mail:' .. state.account,
     title = function() return state.account .. ': ' .. (state.title or 'new message') end, span = function() end })
@@ -2120,6 +2116,21 @@ local function whom_of(account)
     whom[account] = { mails = mails, tally = mails and senders.tally(mails) or nil }
   end
   return whom[account]
+end
+
+-- write_book(buf): the addresses a write buffer's To:, Cc: and Bcc: lines complete (user/himalaya/complete), from
+-- what is known without asking: the cached senders of the account's inbox, and the from, to and cc of the
+-- mail in its open lists (a sent mailbox's recipients); nil for a buffer that isn't a write buffer
+function M.write_book(buf)
+  local state = writes[buf]
+  if not state then return nil end
+  local groups = {}
+  local kept = whom_of(state.account).mails
+  if kept then table.insert(groups, kept) end
+  for _, st in pairs(lists) do
+    if st.account == state.account and st.envelopes then table.insert(groups, st.envelopes) end
+  end
+  return require('user.himalaya.complete').book(groups, me[state.account] or nil)
 end
 
 -- ask_senders(account[, force]): the inbox's newest senders_page envelopes, tallied by sender, unless asked

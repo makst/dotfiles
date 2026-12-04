@@ -6,6 +6,7 @@
 --   senders.has_flag(env, flag)   whether the envelope has the flag (its iana name: seen, flagged, …)
 --   senders.automated(email)      true for an address that only sends (no-reply, notifications, alerts, …)
 --   senders.clean_name(name)      a sender's name without " via <group>", quotes and a bracket at its end
+--   senders.address(a)            one address as a header holds it: Name <ada@example.com>
 --   senders.person(name, email)   whether the name is a person's rather than a company's or a product's
 --   senders.sender_name(a)        an address ({ name, email }) as a list's row names it: Ada L., Northwind
 --                                 Traders, Example (service@example.com)
@@ -53,6 +54,14 @@ function M.clean_name(name)
   out = vim.trim(out):gsub('^[\'"]+', ''):gsub('[\'"]+$', '')
   local bare = vim.trim((out:gsub('%s*%b()%s*$', '')))
   return bare ~= '' and bare or vim.trim(out)
+end
+
+-- address(a): one address as it goes in a To:, Cc: or Bcc: header: Name <ada@example.com>, the name quoted where it
+-- holds a , ; " < > or @, and the bare address without a name
+function M.address(a)
+  if not a.name or a.name == '' then return a.email end
+  local name = a.name:find('[,;"<>@]') and ('"' .. a.name:gsub('"', '\\"') .. '"') or a.name
+  return name .. ' <' .. a.email .. '>'
 end
 
 -- person(name, email): whether the name is a person's rather than a company's or a product's: two to four words
