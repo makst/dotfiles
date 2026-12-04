@@ -19,6 +19,12 @@
 # <app> is Argo CD's name for the service in one environment.
 source ${0:A:h}/../tmux/picker.zsh
 
+# kubectl logs in to GKE through gke-gcloud-auth-plugin, in gcloud's own bin (zsh/.exports adds it for the
+# shells). The popup runs with the tmux server's PATH, which is as old as the server: one started before
+# gcloud was installed doesn't have it, and every kubectl call here failed.
+gcloud_bin=${HOMEBREW_PREFIX:-/opt/homebrew}/share/google-cloud-sdk/bin
+[[ -d $gcloud_bin && ${path[(I)$gcloud_bin]} -eq 0 ]] && path+=($gcloud_bin)
+
 catalog=${XDG_STATE_HOME:-$HOME/.local/state}/infra/catalog.json
 config=$HOME/.config/dotfiles/infra.json
 self=${0:A}
@@ -121,8 +127,9 @@ window() { tmux new-window -n $1 "trap : INT; $2; exec zsh" }
 
 # workloads: sets sels to the pods of the line's workloads, a label selector each: of the workload itself on
 # a Deployment, Rollout, StatefulSet or DaemonSet, of every one the service has on any other line; empty
-# when it has none. A service's workloads differ in their containers (a scheduler, a worker, a cache), so
-# the logs and the shell name none: kubectl takes each pod's own first, the service's ahead of a sidecar.
+# when it has none; when kubectl can't read them it says why and stops. A service's workloads differ in
+# their containers (a scheduler, a worker, a cache), so the logs and the shell name none: kubectl takes each
+# pod's own first, the service's ahead of a sidecar.
 workloads() {
   sels=()
   local kinds='"Deployment", "Rollout", "StatefulSet", "DaemonSet"'
@@ -132,8 +139,18 @@ workloads() {
   w=(${w:#})
   (( $#w )) || return 0
   # one workload comes back as itself, several as a list
-  sels=("${(@f)$(k get $w -o json 2> /dev/null | jq -r '(.items // [.])[] | .spec.selector.matchLabels // {}
-    | to_entries | map("\(.key)=\(.value)") | join(",") | select(. != "")')}")
+  local json errors=$(mktemp -t infra-kubectl)
+  json=$(k get $w -o json 2> $errors) || {
+    # kubectl's verdict is the last line that starts like one; a login plugin's advice may follow it
+    local -a lines=(${(f)"$(<$errors)"})
+    local -a verdict=(${(M)lines:#(error|Error|Unable)*})
+    rm -f $errors
+    say "kubectl: ${verdict[-1]:-$lines[-1]}"
+    exit 0
+  }
+  rm -f $errors
+  sels=("${(@f)$(jq -r '(.items // [.])[] | .spec.selector.matchLabels // {}
+    | to_entries | map("\(.key)=\(.value)") | join(",") | select(. != "")' <<< $json)}")
   sels=(${sels:#})
 }
 

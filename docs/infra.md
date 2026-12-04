@@ -108,7 +108,11 @@ To look out for
 - A service with no team: its values repo has no CODEOWNERS. Listing a repo's teams instead needs admin
   rights on it, so `catalog` doesn't try.
 - A service with no pods in the list: its cluster has no `context` in `infra.json`, or the login to it ran out
-  (`gcloud auth login`).
+  (`gcloud auth login`). The service's preview (`ctrl+/`) shows what kubectl said, and `t` and `s` say it in
+  tmux's message line.
+- The popup runs with the tmux server's PATH, as it was when the server started. The picker adds gcloud's
+  own bin itself, where kubectl's GKE login plugin is; another login plugin installed after the server
+  started needs a tmux restart, or its directory added in `config/infra/infra`.
 - `s` opens a shell in a production pod as readily as in staging, and what you type there runs for real.
 - `t` on a service without a workload (only CronJobs, or no pods at all) says so: pick one of its pods
   instead.
