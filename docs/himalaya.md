@@ -48,13 +48,16 @@ What it is
 - **Two config files, merged.** `config/himalaya/config.toml` holds what every Mac shares about each account
   (Gmail's archive, Posteo's sent copy, page size); this Mac's accounts, their addresses and logins and
   which is the default, are in `~/.config/dotfiles/himalaya.toml`, out of the repo. The passwords are in the
-  macOS Keychain and himalaya asks `security` for them. An account without logins on this Mac is left out.
+  macOS Keychain and himalaya asks `security` for them; an account that signs in with OAuth asks
+  [ortie](ortie.md) for a token instead. An account without logins on this Mac is left out.
 
 Once per Mac
 ---
 1. `setup_himalaya`, which `setup_dotfiles` runs: the two links (see [Config](#config)).
 2. Gmail: turn on 2-Step Verification, then make an app password (Google Account → Security → App passwords)
    and store it: `security add-generic-password -s himalaya-gmail -a <your address> -w` (it asks for it).
+   Where an organisation has turned app passwords off, the account signs in with OAuth instead: set up
+   [ortie](ortie.md#once-per-mac), which holds the login, and use the OAuth block in step 4.
 3. Posteo: store the account's password the same way, as `himalaya-posteo`. Posteo is read from a local store
    that [neverest](neverest.md) syncs, so set that up first ([Reading from a store](#reading-from-a-store)).
 4. In `~/.config/dotfiles/himalaya.toml`, put in the addresses and your name, uncomment the blocks of the
@@ -253,7 +256,7 @@ Config
 |---|---|---|
 | `himalaya` formula | `Brewfile` | the CLI |
 | shared settings | `config/himalaya/config.toml`, linked as `~/.config/himalaya/config.toml` | per account: Gmail's archive (`[Gmail]/All Mail`; its sent, drafts and trash are found by the roles Gmail gives them, in any language); Posteo's sent copy and, over IMAP, `Archive`; 50 messages a page, attachments to `~/Downloads` |
-| this Mac's accounts | `~/.config/dotfiles/himalaya.toml` (from `config/machine/himalaya.toml`), linked as `~/.himalayarc` | which accounts, the default, addresses, name, and for each either IMAP and SMTP servers and logins (the passwords come from the Keychain, `security find-generic-password -s himalaya-<account> -w`) or the neverest store it reads ([Reading from a store](#reading-from-a-store)) |
+| this Mac's accounts | `~/.config/dotfiles/himalaya.toml` (from `config/machine/himalaya.toml`), linked as `~/.himalayarc` | which accounts, the default, addresses, name, and for each either IMAP and SMTP servers and logins (the passwords come from the Keychain, `security find-generic-password -s himalaya-<account> -w`; an OAuth login's token from `ortie token show -a <account>`, [ortie](ortie.md)) or the neverest store it reads ([Reading from a store](#reading-from-a-store)) |
 | `pandoc` formula, the HTML filter | `Brewfile`, `config/himalaya/html.lua` | an HTML body as Markdown for the reader: layout tables flattened, pictures as their alt text, hidden text and spacers gone; without pandoc the reader falls back to macOS's `textutil` (text, no links) |
 | `setup_himalaya`, `inbox` | `zsh/functions/himalaya.zsh` | the links (`inbox_triage` too); `nvim +Mail` |
 | `inbox_triage` | `zsh/bin/inbox_triage`, linked as `~/.local/bin/inbox_triage` | reads the unread with `himalaya` and `slackcli` (no flag changed), sends one batch to `claude -p --restricted --tools "" --strict-mcp-config --max-budget-usd`, keeps one suggestion per item in `~/.local/state/inbox-tasks/triage/` with `batch.md`, `runs.log` and `overrides.log`; its comment describes the files |
@@ -339,7 +342,8 @@ Decisions
   whether an account reads a store is that Mac's choice, next to its logins; the shared file keeps what holds
   either way.
 - **IMAP and an app password, not the Gmail API**: no Google Cloud project or OAuth token to keep. Labels are
-  mailboxes over IMAP; Gmail's own search syntax and categories need the API (`gmail.*` in himalaya).
+  mailboxes over IMAP; Gmail's own search syntax and categories need the API (`gmail.*` in himalaya). An
+  account that isn't allowed an app password stays on IMAP and gets its token from [ortie](ortie.md).
 - **Unread means not handled yet**: opening marks nothing, `e` marks read, `U` unread, `s` stars and marks
   read, the same verbs as Slack's, whose read position per conversation can't mark a message read on opening.
   So the bold `•` (and Gmail's bold on the phone) says what's left to look at, and a starred task isn't counted

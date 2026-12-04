@@ -201,6 +201,20 @@ check_neverest() {
   (( $? == 0 ))
 }
 
+# ortie: it refuses a key it doesn't know, and an account without a client, which is this Mac's (the machine
+# template has only comments). So the shared file is checked with a stand-in client merged on top, as ~/.ortierc
+# is; `account list` needs no token and no server.
+check_ortie() {
+  note="config/ortie/config.toml"
+  (( $+commands[ortie] )) || { print "ortie not installed"; return 2 }
+  local account stub
+  for account in ${(M)${(f)"$(< config/ortie/config.toml)"}:#\[accounts.*\]}; do
+    stub+="$account"$'\nclient-id = "check"\n'
+  done
+  ortie -c config/ortie/config.toml -c =(print -r -- $stub) account list 2>&1 > /dev/null
+  (( $? == 0 ))
+}
+
 # AeroSpace: the running AeroSpace validates its config, when it's running and its config is this checkout's
 check_aerospace() {
   note="config/aerospace/aerospace.toml"
@@ -254,6 +268,7 @@ check "Ghostty config is valid" check_ghostty
 check "starship config has only known keys" check_starship
 check "fzfrc has only options fzf knows" check_fzf
 check "neverest config has only known keys" check_neverest
+check "ortie config has only known keys" check_ortie
 check "AeroSpace config is valid" check_aerospace
 check "AeroSpace arrangements are valid" check_arrangements
 check "tmux arrangements are valid" check_tmux_arrangements

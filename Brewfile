@@ -68,6 +68,7 @@ brew "xh"                          # HTTP requests, httpie-compatible syntax
 brew "argocd"                      # Argo CD from the command line: deploys, health, sync (docs/argocd.md)
 brew "himalaya"                    # mail from the command line, and nvim's mail (;@, user/himalaya); setup_himalaya
 brew "pimalaya/tap/neverest"       # syncs mail to a local store himalaya reads, so nvim's mail is fast; config/neverest, setup_neverest
+brew "pimalaya/tap/ortie"          # OAuth login for a mail account without app passwords: the token himalaya logs in with; config/ortie, setup_ortie
 brew "pandoc"                     # an HTML mail as Markdown in nvim's mail reader (user/himalaya/mail.lua, config/himalaya/html.lua)
 brew "shaharia-lab/tap/slackcli"   # Slack from the command line, and nvim's Slack (;#, user/slack), `slack`
 brew "btop"                        # TUI: processes, CPU, memory, network; config/btop, setup_btop

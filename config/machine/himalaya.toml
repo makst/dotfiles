@@ -17,6 +17,20 @@
 # smtp.sasl.plain.username = "you@example.com"
 # smtp.sasl.plain.password.command = "security find-generic-password -s himalaya-gmail -w"
 
+# Gmail signed in with OAuth instead, for an account whose organisation has turned app passwords off. ortie
+# holds the login and prints a fresh token each time himalaya connects (docs/ortie.md; set that up first, so
+# that a token exists):
+# [accounts.gmail]
+# default = true
+# email = "you@example.com"
+# display-name = "Your Name"
+# imap.server = "imaps://imap.gmail.com:993"
+# imap.sasl.xoauth2.username = "you@example.com"
+# imap.sasl.xoauth2.token.command = "ortie token show -a gmail"
+# smtp.server = "smtps://smtp.gmail.com:465"
+# smtp.sasl.xoauth2.username = "you@example.com"
+# smtp.sasl.xoauth2.token.command = "ortie token show -a gmail"
+
 # Posteo, read from the local store neverest syncs (docs/neverest.md; set that up first, so that a store exists).
 # himalaya reads the folder, and its writes are queued for neverest's next sync, so it has no IMAP or SMTP login
 # of its own: those are in ~/.config/dotfiles/neverest.toml. The aliases name the mailboxes by their id in the

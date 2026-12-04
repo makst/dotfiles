@@ -303,6 +303,7 @@ directory in the link's place (not a link) to the Trash, as `<name>-<time>`, and
 | `setup_btop` | links `~/.config/btop/btop.conf` |
 | `setup_himalaya` | links himalaya's shared settings and this Mac's mail accounts, which it copies from `config/machine` when missing, links `zsh/bin/inbox_triage` as `~/.local/bin/inbox_triage` and copies its starting rules when missing (see [himalaya](himalaya.md#config)) |
 | `setup_neverest` | links neverest's shared settings and this Mac's mail logins, which it copies from `config/machine` when missing, and makes `~/.local/state/neverest` for the mail stores, readable by you only; never connects to a server (see [neverest](neverest.md#config)) |
+| `setup_ortie` | links ortie's shared settings and this Mac's OAuth client, which it copies from `config/machine` when missing; never opens a browser or connects to a server (see [ortie](ortie.md#config)) |
 | `setup_readline` | links `~/.inputrc` and `~/.editrc`: vi mode in REPLs (see [vim-keys](vim-keys.md#config)) |
 | `setup_node` | installs the latest node LTS with fnm, makes it the default, installs global `typescript` into it |
 | `setup_python` | installs the latest python with uv as `python` / `python3` in `~/.local/bin` |
@@ -347,6 +348,7 @@ overwrites them:
 | `claude.json` | the `claude` wrapper, as `--settings` | Claude Code plugins and settings only this Mac uses, see [claude](claude.md#this-machine) |
 | `himalaya.toml` | `~/.himalayarc`, merged on top of `config/himalaya/config.toml` | the mail accounts (Gmail, Posteo): addresses, name, logins, the default; the passwords stay in the Keychain, see [himalaya](himalaya.md#once-per-mac) |
 | `neverest.toml` | `~/.neverestrc`, merged on top of `config/neverest/config.toml` | the logins of the mail accounts that are synced to this Mac (Posteo): addresses and where the passwords are in the Keychain, see [neverest](neverest.md#once-per-mac) |
+| `ortie.toml` | `~/.ortierc`, merged on top of `config/ortie/config.toml` | the OAuth client of a mail account that can't use an app password: its id, where its secret is in the Keychain, the address to sign in with, see [ortie](ortie.md#once-per-mac) |
 | `himalaya-views.lua` | nvim's mail (`;@`, `:Mail`, `gS`) | the saved mail views: a mailbox with a search, under a name, see [himalaya](himalaya.md#saved-views) |
 | `slack-views.lua` | nvim's Slack (`;#`, `:Slack`, `gS`) | the Slack views: what's unread, the DMs, a channel or a search, under a name, see [slack](slack.md#views) |
 | `inbox-rules.md` | `inbox_triage` | this Mac's rules for sorting the unread, in plain words: what to mark read, what's a task, see [himalaya](himalaya.md#triage) |
@@ -380,68 +382,73 @@ flowchart LR
     r13["config/ideavim"]
     r14["config/neverest"]
     r15["config/nvim"]
-    r16["config/readline"]
-    r17["config/tmux"]
-    r18["config/vscode"]
-    r19["the whole repo"]
-    r20["zsh/bin"]
+    r16["config/ortie"]
+    r17["config/readline"]
+    r18["config/tmux"]
+    r19["config/vscode"]
+    r20["the whole repo"]
+    r21["zsh/bin"]
   end
   subgraph home ["this Mac"]
-    h21["/etc/codex"]
-    h22["~/.atuin"]
-    h23["~/.claude"]
-    h24["~/.codex"]
-    h25["~/.config/aerospace"]
-    h26["~/.config/btop"]
-    h27["~/.config/direnv"]
-    h28["~/.config/ghostty"]
-    h29["~/.config/git"]
-    h30["~/.config/github"]
-    h31["~/.config/himalaya"]
-    h32["~/.config/neverest"]
-    h33["~/.config/nvim"]
-    h34["~/.config/tmux"]
-    h35["~/.editrc"]
-    h36["~/.gitconfig"]
-    h37["~/.himalayarc"]
-    h38["~/.ideavimrc"]
-    h39["~/.inputrc"]
-    h40["~/.local/bin"]
-    h41["~/.neverestrc"]
-    h42["~/.zshrc"]
-    h43["~/bin"]
-    h44["~/dotfiles"]
-    h45["~/Library/Application Support/Code/User"]
+    h22["/etc/codex"]
+    h23["~/.atuin"]
+    h24["~/.claude"]
+    h25["~/.codex"]
+    h26["~/.config/aerospace"]
+    h27["~/.config/btop"]
+    h28["~/.config/direnv"]
+    h29["~/.config/ghostty"]
+    h30["~/.config/git"]
+    h31["~/.config/github"]
+    h32["~/.config/himalaya"]
+    h33["~/.config/neverest"]
+    h34["~/.config/nvim"]
+    h35["~/.config/ortie"]
+    h36["~/.config/tmux"]
+    h37["~/.editrc"]
+    h38["~/.gitconfig"]
+    h39["~/.himalayarc"]
+    h40["~/.ideavimrc"]
+    h41["~/.inputrc"]
+    h42["~/.local/bin"]
+    h43["~/.neverestrc"]
+    h44["~/.ortierc"]
+    h45["~/.zshrc"]
+    h46["~/bin"]
+    h47["~/dotfiles"]
+    h48["~/Library/Application Support/Code/User"]
   end
-  o46["/opt/homebrew/bin"]
-  o47["~/.config/dotfiles"]
-  r1 --> h42
-  o46 --> h43
-  o47 --> h37
-  o47 --> h41
-  r2 --> h25
-  r3 --> h23
+  o49["/opt/homebrew/bin"]
+  o50["~/.config/dotfiles"]
+  r1 --> h45
+  o49 --> h46
+  o50 --> h39
+  o50 --> h43
+  o50 --> h44
+  r2 --> h26
   r3 --> h24
-  r4 --> h22
-  r5 --> h26
-  r6 --> h23
-  r7 --> h21
-  r7 --> h24
-  r8 --> h27
-  r9 --> h28
-  r10 --> h29
-  r10 --> h36
-  r11 --> h30
-  r12 --> h31
-  r13 --> h38
-  r14 --> h32
-  r15 --> h33
+  r3 --> h25
+  r4 --> h23
+  r5 --> h27
+  r6 --> h24
+  r7 --> h22
+  r7 --> h25
+  r8 --> h28
+  r9 --> h29
+  r10 --> h30
+  r10 --> h38
+  r11 --> h31
+  r12 --> h32
+  r13 --> h40
+  r14 --> h33
+  r15 --> h34
   r16 --> h35
-  r16 --> h39
-  r17 --> h34
-  r18 --> h45
-  r19 --> h44
-  r20 --> h40
+  r17 --> h37
+  r17 --> h41
+  r18 --> h36
+  r19 --> h48
+  r20 --> h47
+  r21 --> h42
 ```
 <!-- end links_diagram -->
 
@@ -456,6 +463,8 @@ flowchart LR
 | `~/.himalayarc` | `~/.config/dotfiles/himalaya.toml`, this Mac's mail accounts (not in the repo) |
 | `~/.config/neverest/config.toml` | `config/neverest/config.toml` |
 | `~/.neverestrc` | `~/.config/dotfiles/neverest.toml`, this Mac's mail logins for the sync (not in the repo) |
+| `~/.config/ortie/config.toml` | `config/ortie/config.toml` |
+| `~/.ortierc` | `~/.config/dotfiles/ortie.toml`, this Mac's OAuth client (not in the repo) |
 | `~/.inputrc`, `~/.editrc` | `config/readline/inputrc`, `config/readline/editrc` |
 | `~/.gitconfig` | `config/git/.gitconfig` |
 | `~/.config/git/ignore` | `config/git/ignore` |

@@ -1,0 +1,19 @@
+# ortie's shared settings (docs/ortie.md, "Config"), linked as ~/.config/ortie/config.toml by setup_ortie: what
+# an OAuth login looks like on every Mac. ortie merges ~/.ortierc on top: this Mac's OAuth client and address,
+# linked from ~/.config/dotfiles/ortie.toml (made from config/machine/ortie.toml). An account here without a
+# client there makes ortie refuse the file (`missing field client-id`), which only matters on a Mac that
+# uses it. An unknown key makes ortie refuse the file too.
+
+# Gmail, for himalaya's IMAP and SMTP login (the gmail account in ~/.config/dotfiles/himalaya.toml).
+[accounts.gmail]
+# offline: Google also gives a refresh token, so the browser login is needed once, not every hour
+extras.access_type = "offline"
+endpoints.authorization = "https://accounts.google.com/o/oauth2/v2/auth"
+endpoints.token = "https://oauth2.googleapis.com/token"
+endpoints.revocation = "https://oauth2.googleapis.com/revoke"
+# IMAP and SMTP only; the calendar, contacts and tasks scopes aren't asked for
+scopes = ["https://mail.google.com/"]
+# The token is kept in the Keychain as one line of JSON (`security … -w` prints a value with a newline in it as
+# hex, so jq puts it on one line first).
+storage.read.command = "security find-generic-password -s ortie-gmail -w"
+storage.write.command = "security add-generic-password -U -s ortie-gmail -a ortie -w \"$(jq -c .)\""

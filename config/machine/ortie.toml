@@ -1,0 +1,14 @@
+# This Mac's OAuth logins for ortie (docs/ortie.md, "Once per Mac"): setup_machine copies this file to
+# ~/.config/dotfiles/ortie.toml, setup_ortie links that as ~/.ortierc, and ortie merges it on top of
+# config/ortie/config.toml. Only a Mac whose mail account can't use an app password needs it: fill in the OAuth
+# client and your address, uncomment the lines, then `ortie auth get` once. The token goes in the Keychain, never
+# in a file.
+
+# Gmail, with an OAuth client of type "Desktop app" (docs/ortie.md, "Once per Mac", says where one comes from).
+# Its secret goes in the Keychain:
+#   security add-generic-password -s ortie-gmail-client -a <your address> -w
+# [accounts.gmail]
+# default = true
+# client-id = "<number>-<letters>.apps.googleusercontent.com"
+# client-secret.command = "security find-generic-password -s ortie-gmail-client -w"
+# extras.login_hint = "you@example.com"
