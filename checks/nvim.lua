@@ -20,6 +20,8 @@
 --             throwaway state directory
 --   cache:    user/messages/cache.lua makes directories mode 700 and files 600, gives back what it was given,
 --             drops a corrupt file (in a throwaway cache directory)
+--   thread:   user/messages/markdown.lua finds the part of a mail that quotes an earlier one (what mail's reader
+--             folds to `┃ quoted text · za`) and a mail's first line of its own text (a folded mail of a thread)
 --   senders:  user/himalaya/senders.lua names senders, tallies them (most mails first) and groups one sender's
 --             mail by the kind its subject's shape says, from made-up envelopes
 --   filters:  user/himalaya/filters.lua splits the views file's lines into filters and views, adds the filters'
@@ -414,6 +416,43 @@ do
   end
 end
 count('triage', 1)
+
+-- thread: mail's reader shows a thread with its older mails folded to their first line and each reply's quote of
+-- the mail before folded (docs/himalaya.md, "Reading mail"); user/messages/markdown.lua says which blocks are that
+-- quote (a quoted run that starts with "On … wrote:" or ends the mail; not a line quoted in the middle to answer
+-- it) and which is the first line of the mail's own text. Made-up mail, no himalaya.
+do
+  local ok, markdown = pcall(require, 'user.messages.markdown')
+  if not ok then
+    problem('thread', 'user/messages/markdown.lua: ' .. tostring(markdown))
+  else
+    local function expect(what, got, want)
+      if not vim.deep_equal(got, want) then problem('thread', what .. ' gave ' .. vim.inspect(got) .. ', not ' .. vim.inspect(want)) end
+    end
+    local function runs(text, plain)
+      local blocks = markdown.blocks(text, plain)
+      local out = {}
+      for from, to in pairs(markdown.quoted(blocks)) do
+        local kinds = {}
+        for i = from, to do table.insert(kinds, blocks[i].kind) end
+        table.insert(out, table.concat(kinds, ' '))
+      end
+      return out
+    end
+    -- a reply: its text, then who wrote, then the quote
+    local reply = 'Sure, 12:30 works.\n\nOn Thu, 4 Dec 2026 at 18:02, Ada Lindqvist <ada@example.com> wrote:\n> Hi Max,\n>\n> lunch?\n'
+    expect('quoted of a reply', runs(reply, true), { 'head line blank line' })
+    expect('first_line of a reply', markdown.first_line(markdown.blocks(reply, true), true), 'Sure, 12:30 works.')
+    -- a line quoted in the middle to answer it stays; a quote that ends the mail without a head is folded
+    local inline = 'About this:\n\n> the deadline is Friday\n\nFriday is fine.\n\n> old text\n> more\n'
+    expect('quoted in the middle and at the end', runs(inline, true), { 'line line' })
+    -- Markdown: the markup drawn as plain text, a quote at the start skipped
+    expect('first_line of Markdown', markdown.first_line(markdown.blocks('> quoted\n\n**Great**, see [you](https://example.com) then'), false),
+      'Great, see you then')
+    expect('first_line of nothing', markdown.first_line(markdown.blocks('> only a quote'), false), '')
+  end
+end
+count('thread', 1)
 
 -- senders: user/himalaya/senders.lua reads a sender and the kind of mail from the envelopes alone (the sidebar's
 -- Senders section and a sender's list grouped by type): tally's order and unread counts, sender_name's forms,

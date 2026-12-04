@@ -22,6 +22,14 @@
 --                        one line as { { text, hls = { group, … }, url } } for wrap.lines; hls: groups every span
 --                        gets too; plain: backslashes and & stay as they are
 --   markdown.hang(line)  the width of a list item's marker with the space after it (user/messages/wrap's hang)
+--   markdown.quoted(blocks)
+--                        the parts of blocks (markdown.blocks) that quote an earlier mail, for the reader to fold:
+--                        { [from] = to }, indexes of a run of quoted blocks that starts with who wrote it (a head,
+--                        "On … wrote:") or that nothing but blank lines follows (a reply's quote at its end); a
+--                        quote in the middle of a mail without a head (a line quoted to answer it) isn't one
+--   markdown.first_line(blocks[, plain])
+--                        the first line of a mail's own text (not quoted, not code), its markup drawn as plain
+--                        text: what a folded mail of a thread shows under its sender; '' when there is none
 local M = {}
 
 M.hang = require('user.messages.wrap').hang
@@ -333,6 +341,35 @@ function M.blocks(text, plain)
     k = k + 1
   end
   return out
+end
+
+function M.quoted(blocks)
+  local runs, k = {}, 1
+  while k <= #blocks do
+    if blocks[k].quote then
+      local j = k
+      while blocks[j + 1] and blocks[j + 1].quote do j = j + 1 end
+      local last = true
+      for x = j + 1, #blocks do last = last and blocks[x].kind == 'blank' end
+      if blocks[k].kind == 'head' or last then runs[k] = j end
+      k = j + 1
+    else
+      k = k + 1
+    end
+  end
+  return runs
+end
+
+function M.first_line(blocks, plain)
+  for _, b in ipairs(blocks) do
+    if b.kind == 'line' and not b.quote then
+      local out = {}
+      for _, s in ipairs(M.spans(b.text, nil, plain)) do table.insert(out, s.text) end
+      local line = vim.trim((table.concat(out):gsub('%s+', ' ')))
+      if line ~= '' then return line end
+    end
+  end
+  return ''
 end
 
 return M

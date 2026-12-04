@@ -63,9 +63,12 @@ local stamp = filters.stamp
 -- is 'triage' (grouped by triage's suggestions), 'sender' (one sender's mail grouped by type) or nil (see switch),
 -- groups the triage or sender list's groups (render); reader is its reader, stayed the message e or s took out of the list while the reader stayed on it (act), want_group the
 -- triage group the cursor goes to once the list has rows (go_group), loading true while himalaya is asked (reload), drafts true when the mailbox is the account's drafts (Enter writes a message there instead of reading it)
--- readers[buf] = { list, id, html, msg, links }: a reader buffer's state, list being the list it was opened from,
--- msg the message as himalaya read it (laid out again on a resize), links its links as layout put them ({ line,
--- from, to, url }, for gx)
+-- readers[buf] = { list, id, envs, got, open, quotes, links, ranges, quote_at, quote_first, earlier }: a reader
+-- buffer's state, list being the list it was opened from, id the mail it was opened on, envs the mails it shows
+-- (a thread's, oldest first: thread_of; else that one), got[id] each as himalaya read it (laid out again on a
+-- resize, else from msgs), open[id] the mails shown whole and quotes[key] the quoted parts opened (za), the rest
+-- as layout put them: links ({ line, from, to, url }, for gx), each mail's lines, the quoted parts' lines and
+-- the line of `┆ … earlier`
 -- writes[buf] = { kind, account, mailbox, id, list, thread }: a write buffer's state, kind being compose, reply,
 -- forward or draft (a saved draft written again: id is the draft, thread its In-Reply-To and References)
 local lists, readers, writes = {}, {}, {}
@@ -855,11 +858,22 @@ function M.open(account, mailbox, search, kind, group)
   end
 end
 
--- context(): what an action acts on: { list = list buffer, account, mailbox, ids, envelopes, reader = reader
--- buffer or nil, folded }. In a list, the message on the cursor's line or the lines of the visual selection,
--- every mail of a folded group that is on them (folded: the cursor's line alone is such a group, its newest
--- mail first); in a reader, its message.
-local function context()
+-- mail_at(r, line): which of the reader r's mails (an index into r.envs) the line is in: the last one starting
+-- on or above it; nil above the first (the subject)
+local function mail_at(r, line)
+  local index
+  for i, rg in ipairs(r.ranges or {}) do
+    if rg[1] <= line then index = i end
+  end
+  return index
+end
+
+-- context([whole]): what an action acts on: { list = list buffer, account, mailbox, ids, envelopes, reader =
+-- reader buffer or nil, folded }. In a list, the message on the cursor's line or the lines of the visual
+-- selection, every mail of a folded group that is on them (folded: the cursor's line alone is such a group, its
+-- newest mail first); in a reader, the mail under the cursor (above the first, the one the reader was opened
+-- on), or with whole (e, U, M, dd: the row's keys) every mail of its thread, newest first, as the list's row.
+local function context(whole)
   local buf = vim.api.nvim_get_current_buf()
   local reader = readers[buf]
   local list = reader and reader.list or buf
@@ -867,10 +881,16 @@ local function context()
   if not state then return nil end
   local envs, folded = {}, false
   if reader then
-    for _, env in ipairs(state.envelopes) do
-      if env.id == reader.id then envs = { env } end
+    local by, picked = {}, {}
+    for _, env in ipairs(state.envelopes) do by[env.id] = env end
+    if whole then
+      for i = #reader.envs, 1, -1 do table.insert(picked, reader.envs[i]) end
+    else
+      local i = mail_at(reader, vim.fn.line('.'))
+      picked = { i and reader.envs[i] or { id = reader.id } }
     end
-    if #envs == 0 then envs = { { id = reader.id, flags = {} } } end
+    for _, e in ipairs(picked) do table.insert(envs, by[e.id] or (e.flags and e) or { id = e.id, flags = {} }) end
+    folded = #envs > 1
   else
     local first, last = vim.fn.line('.'), vim.fn.line('.')
     if vim.fn.mode():match('^[vV\22]') then
@@ -926,23 +946,56 @@ local function body_of(msg)
   return bodies[msg].text, bodies[msg].plain
 end
 
+-- msgs[key] = a message as `message read` gave it, for the 30 read last (keep_msg), in memory only: a mail's text
+-- never changes, so one read once is shown at once the next time. key: account, mailbox and id (msg_key).
+-- fetching[key] = the callbacks waiting for a read that is going.
+local msgs, msg_order, fetching = {}, {}, {}
+
+local function msg_key(state, id) return state.account .. '\0' .. box(state.account, state.mailbox):lower() .. '\0' .. id end
+
+local function keep_msg(key, msg)
+  if not msgs[key] then
+    table.insert(msg_order, key)
+    if #msg_order > 30 then msgs[table.remove(msg_order, 1)] = nil end
+  end
+  msgs[key] = msg
+end
+
 -- names(list): the addresses' names (the address where there is none), for the reader's to and cc
 local function names(list)
   return table.concat(vim.tbl_map(function(a) return (a.name and a.name ~= '') and a.name or a.email end, list or {}),
     ', ')
 end
 
--- layout(msg, width): a message read by himalaya (`message read`) laid out for a reader width columns wide, as
--- Slack's reader lays out a message (user/slack/chat, show): the subject in bold; the sender's name (the
--- initials go before it: avatar), its address and the day and time, quiet; to and cc quiet under the name; the
--- body under the name too (3 columns, the initials' width), at most 80 columns of it, laid out here by
--- user/messages/markdown and user/messages/wrap (window wrap would count a hidden link's address); a quote behind a
--- quiet bar with who wrote it above, a list's marker hanging, links as their label; then the attachments, which
--- ga saves. Returns { lines, hls = { { line, from, to, group } }, links = { { line, from, to, url } }, avatar = {
--- line, name, name_end } } (0-based lines, byte columns). Also M.layout, to try it without a reader.
-local function layout(msg, width)
-  local h = msg.headers or {}
-  local lines, hls, links = {}, {}, {}
+-- cut(text, width): text on one line, cut with … to at most width columns (fit without the padding)
+local function cut(text, width)
+  text = (text or ''):gsub('[\r\n\t]', ' ')
+  if vim.fn.strdisplaywidth(text) <= width then return text end
+  while vim.fn.strdisplaywidth(text) > width - 1 do
+    text = vim.fn.strcharpart(text, 0, vim.fn.strchars(text) - 1)
+  end
+  return text .. '…'
+end
+
+-- layout(thread, width): the mails of a thread (or one mail) laid out for a reader width columns wide, as
+-- Slack's reader lays out a thread (user/slack/chat, show). thread = { envs, msgs, open, quotes }: envs the
+-- mails' envelopes oldest first, msgs[i] each one as `message read` gave it (nil while it is asked), open[id]
+-- the mails shown whole, quotes[key] the quoted parts shown whole. The subject once, in bold; when older mails
+-- are folded, `┆ 2 earlier · za opens them` under it; then each mail under its sender line (the initials go
+-- before the name: avatar; its address and the day and time, quiet). A mail shown whole has to and cc quiet
+-- under the name and the body under the name too (3 columns, the initials' width), at most 80 columns of it,
+-- laid out by user/messages/markdown and user/messages/wrap (window wrap would count a hidden link's address):
+-- a quote behind a quiet bar with who wrote it above, a list's marker hanging, links as their label; the part
+-- that quotes an earlier mail (markdown.quoted) folded to one quiet line `┃ quoted text · za` unless
+-- quotes[<id>:<n>] (its n-th such part) is set; then the attachments, which ga saves. A folded mail shows only
+-- its first line of text (markdown.first_line), quiet; a mail not read yet `loading…`. A blank line goes
+-- around each mail shown whole. Returns { lines, hls = { { line, from, to, group } }, links = { { line, from,
+-- to, url } }, avatars = { { line, name, name_end } } (0-based lines, byte columns), ranges[i] = { first, last }
+-- (1-based lines of mail i), quote_at[line] = the key of the quoted part on that line, quote_first[key] its
+-- first line, earlier = the line of `┆ … earlier` or nil }. Also M.layout(msg, width), one mail without a reader.
+local function layout(thread, width)
+  local envs, open, quotes = thread.envs, thread.open or {}, thread.quotes or {}
+  local lines, hls, links, avatars, ranges, quote_at, quote_first = {}, {}, {}, {}, {}, {}, {}
   local function put(text, group, from)
     table.insert(lines, text)
     if group then table.insert(hls, { #lines - 1, from or 0, #text, group }) end
@@ -956,31 +1009,23 @@ local function layout(msg, width)
   end
   local indent = '   '
   local text_width = math.min(width, #indent + 80)
-  put((h.subject or '') ~= '' and h.subject or '(no subject)', 'MailSubject')
-  local from = h.from and h.from[1]
-  local avatar
-  if from then
-    local name = (from.name and from.name ~= '') and from.name or from.email
-    local line = name .. ((name ~= from.email) and ('  <' .. from.email .. '>') or '')
-    local t = stamp(h.date)
-    line = line .. (t and ('   ' .. look.when(t, true)) or '')
-    put(line, 'MessagesQuiet', #name)
-    avatar = { #lines - 1, name, #name }
-  else
-    put(indent .. look.when(stamp(h.date), true), 'MessagesQuiet')
-  end
   local quiet = { 'MessagesQuiet' }
-  for _, field in ipairs({ { 'to', h.to }, { 'cc', h.cc } }) do
-    if field[2] and #field[2] > 0 then
-      put_wrapped(wrap.lines({ { text = field[1] .. ' ' .. names(field[2]), hls = quiet } }, text_width,
-        { { text = indent } }, { { text = indent .. '   ' } }))
-    end
-  end
-  put('')
-
-  local text, plain = body_of(msg)
   local bar = { text = '┃ ', hls = { 'MessagesQuoteBar' } }
-  for _, block in ipairs(markdown.blocks(text, plain)) do
+  local first = thread.msgs[1] and thread.msgs[1].headers or {}
+  local subject = first.subject or envs[1].subject or ''
+  put(subject ~= '' and subject or '(no subject)', 'MailSubject')
+  local folded = 0
+  for i = 1, #envs - 1 do
+    if not open[envs[i].id] then folded = folded + 1 end
+  end
+  local earlier
+  if folded > 0 then
+    put('┆ ' .. folded .. ' earlier · za opens them', 'MessagesQuiet')
+    earlier = #lines
+  end
+
+  -- lay(block): one block of a body (markdown.blocks) under the name
+  local function lay(block)
     local lead = { { text = indent } }
     if block.quote then table.insert(lead, bar) end
     if block.kind == 'blank' then
@@ -999,37 +1044,106 @@ local function layout(msg, width)
     else
       -- a line's own indent (a nested list) goes in the prefix, since wrap drops spaces at a line's start
       local pad, rest = block.text:match('^(%s*)(.*)$')
-      local first, hang = vim.list_extend({}, lead), vim.list_extend({}, lead)
-      table.insert(first, { text = pad })
+      local head, hang = vim.list_extend({}, lead), vim.list_extend({}, lead)
+      table.insert(head, { text = pad })
       table.insert(hang, { text = pad .. string.rep(' ', markdown.hang(rest)) })
-      put_wrapped(wrap.lines(markdown.spans(rest, block.hls, plain), text_width, first, hang))
+      put_wrapped(wrap.lines(markdown.spans(rest, block.hls, block.plain), text_width, head, hang))
     end
   end
 
-  local files = vim.tbl_filter(function(p) return p.role == 'attachment' end, msg.parts or {})
-  if #files > 0 then
-    put('')
-    put(indent .. 'Attachments (ga saves them)', 'MessagesQuiet')
-    for _, p in ipairs(files) do
-      local name = indent .. '📎 ' .. (p.filename or '(no name)')
-      put(name .. string.format('  %s  %d KB', p.mime or '', math.ceil((p.size or 0) / 1024)), 'MessagesQuiet', #name)
+  local was_open = false
+  for i, env in ipairs(envs) do
+    local msg = thread.msgs[i]
+    local whole = open[env.id] or #envs == 1
+    if i > 1 and (whole or was_open) then put('') end
+    was_open = whole
+    local start = #lines + 1
+    local h = msg and msg.headers or {}
+    local from = (h.from and h.from[1]) or (env.from and env.from[1])
+    local t = stamp(h.date or env.date)
+    if from then
+      local name = (from.name and from.name ~= '') and from.name or from.email
+      local line = name .. ((name ~= from.email) and ('  <' .. from.email .. '>') or '')
+      line = line .. (t and ('   ' .. look.when(t, true)) or '')
+      put(line, 'MessagesQuiet', #name)
+      table.insert(avatars, { #lines - 1, name, #name })
+    else
+      put(indent .. look.when(t, true), 'MessagesQuiet')
     end
+    if not msg then
+      put(indent .. 'loading…', 'MessagesQuiet')
+    elseif not whole then
+      local text, plain = body_of(msg)
+      local line = markdown.first_line(markdown.blocks(text, plain), plain)
+      put(indent .. cut(line ~= '' and line or '(no text)', math.max(text_width - #indent, 10)), 'MessagesQuiet')
+    else
+      for _, field in ipairs({ { 'to', h.to }, { 'cc', h.cc } }) do
+        if field[2] and #field[2] > 0 then
+          put_wrapped(wrap.lines({ { text = field[1] .. ' ' .. names(field[2]), hls = quiet } }, text_width,
+            { { text = indent } }, { { text = indent .. '   ' } }))
+        end
+      end
+      put('')
+      local text, plain = body_of(msg)
+      local blocks = markdown.blocks(text, plain)
+      for _, b in ipairs(blocks) do b.plain = plain end
+      local runs, k, n = markdown.quoted(blocks), 1, 0
+      while k <= #blocks do
+        if runs[k] then
+          -- the part that quotes an earlier mail: one quiet line until za opens it
+          n = n + 1
+          local key = env.id .. ':' .. n
+          local top = #lines + 1
+          quote_first[key] = top
+          if quotes[key] then
+            for x = k, runs[k] do lay(blocks[x]) end
+          else
+            local line = indent .. '┃ quoted text · za'
+            put(line, 'MessagesQuiet', #indent + #'┃')
+            table.insert(hls, { #lines - 1, #indent, #indent + #'┃', 'MessagesQuoteBar' })
+          end
+          for l = top, #lines do quote_at[l] = key end
+          k = runs[k] + 1
+        else
+          lay(blocks[k])
+          k = k + 1
+        end
+      end
+      local files = vim.tbl_filter(function(p) return p.role == 'attachment' end, msg.parts or {})
+      if #files > 0 then
+        put('')
+        put(indent .. 'Attachments (ga saves them)', 'MessagesQuiet')
+        for _, p in ipairs(files) do
+          local name = indent .. '📎 ' .. (p.filename or '(no name)')
+          put(name .. string.format('  %s  %d KB', p.mime or '', math.ceil((p.size or 0) / 1024)), 'MessagesQuiet', #name)
+        end
+      end
+    end
+    ranges[i] = { start, #lines }
   end
-  return { lines = lines, hls = hls, links = links, avatar = avatar }
+  return { lines = lines, hls = hls, links = links, avatars = avatars, ranges = ranges, quote_at = quote_at,
+    quote_first = quote_first, earlier = earlier }
 end
-M.layout = layout
+function M.layout(msg, width) return layout({ envs = { { id = 'm' } }, msgs = { msg } }, width) end
 
--- draw(reader[, keep]): the reader's message (readers[reader].msg) laid out for its window's width, the lines
--- and highlights replacing what it showed, its links kept for gx (M.link); keep: the cursor stays where it was
--- (a resize), else it goes to the top
-local function draw(reader, keep)
+-- draw(reader[, keep, focus]): the reader's thread (readers[reader]: envs, open, quotes; each mail from got or
+-- msgs) laid out for its window's width, the lines and highlights replacing what it showed, its links kept for
+-- gx (M.link), its mails' lines and quoted parts for za (M.fold) and context; keep: the cursor stays where it
+-- was (a resize, a mail that arrived), focus: it goes to that mail's sender line (an index into envs), else to
+-- the top
+local function draw(reader, keep, focus)
   local r = readers[reader]
   local win = vim.fn.win_findbuf(reader)[1]
   if not (r and win) then return end
   local state = lists[r.list]
-  local out = layout(r.msg, vim.api.nvim_win_get_width(win) - 2)
-  r.links = out.links
-  local cursor = keep and vim.api.nvim_win_get_cursor(win)
+  local thread = { envs = r.envs, msgs = {}, open = r.open, quotes = r.quotes }
+  for i, env in ipairs(r.envs) do
+    thread.msgs[i] = r.got[env.id] or (state and msgs[msg_key(state, env.id)])
+  end
+  local out = layout(thread, vim.api.nvim_win_get_width(win) - 2)
+  r.links, r.ranges, r.quote_at, r.quote_first, r.earlier = out.links, out.ranges, out.quote_at, out.quote_first, out.earlier
+  local kept = keep and vim.api.nvim_win_get_cursor(win)
+  local cursor = focus and out.ranges[focus] and out.ranges[focus][1]
   -- a reader shown before is readonly: writing the next message into it would warn (W10)
   vim.bo[reader].readonly, vim.bo[reader].modifiable = false, true
   vim.api.nvim_buf_set_lines(reader, 0, -1, false, out.lines)
@@ -1047,33 +1161,33 @@ local function draw(reader, keep)
   for _, m in ipairs(out.hls) do
     vim.api.nvim_buf_set_extmark(reader, ns, m[1], m[2], { end_col = m[3], hl_group = m[4], strict = false })
   end
-  if out.avatar then look.avatar(reader, ns, out.avatar[1], 0, out.avatar[2], out.avatar[3]) end
+  for _, a in ipairs(out.avatars) do look.avatar(reader, ns, a[1], 0, a[2], a[3]) end
   vim.wo[win].wrap, vim.wo[win].linebreak, vim.wo[win].breakindent = true, true, true
   vim.wo[win].conceallevel = 0
-  vim.api.nvim_win_set_cursor(win, cursor and { math.min(cursor[1], #out.lines), cursor[2] } or { 1, 0 })
+  local line = kept and kept[1] or cursor or 1
+  vim.api.nvim_win_set_cursor(win, { math.max(1, math.min(line, #out.lines)), kept and kept[2] or 0 })
+  if not kept and cursor then
+    -- a mail further down: its sender line near the top, the subject still on screen when it fits
+    vim.api.nvim_win_call(win, function()
+      vim.fn.winrestview({ topline = cursor <= vim.api.nvim_win_get_height(win) / 2 and 1 or math.max(1, cursor - 1) })
+    end)
+  end
   if not state then return end
-  local index = 0
-  for i, e in ipairs(state.envelopes) do if e.id == r.id then index = i end end
+  local row = 0
+  for i, e in ipairs(state.envelopes) do
+    if e.id == r.id then row = line_of(state, i) end
+  end
+  local single = #r.envs == 1
   look.window(win, 'reader', { key = 'mail:' .. state.account,
     title = function() return state.account .. ': ' .. state.mailbox end, busy = function() return state.loading end,
-    span = function() return 1, vim.api.nvim_buf_line_count(reader) end })
-  vim.wo[win].winbar = ' ' .. (state.account .. ' · ' .. state.mailbox):gsub('%%', '%%%%') .. '%=' ..
-      (index > 0 and index or '?') .. ' of ' .. #state.envelopes .. ' '
-end
-
--- msgs[key] = a message as `message read` gave it, for the 30 read last (keep_msg), in memory only: a mail's text
--- never changes, so one read once is shown at once the next time. key: account, mailbox and id (msg_key).
--- fetching[key] = the callbacks waiting for a read that is going.
-local msgs, msg_order, fetching = {}, {}, {}
-
-local function msg_key(state, id) return state.account .. '\0' .. box(state.account, state.mailbox):lower() .. '\0' .. id end
-
-local function keep_msg(key, msg)
-  if not msgs[key] then
-    table.insert(msg_order, key)
-    if #msg_order > 30 then msgs[table.remove(msg_order, 1)] = nil end
-  end
-  msgs[key] = msg
+    span = function(l)
+      if single then return 1, vim.api.nvim_buf_line_count(reader) end
+      local i = mail_at(r, l)
+      if i then return r.ranges[i][1], r.ranges[i][2] end
+    end })
+  vim.wo[win].winbar = ' ' .. (state.account .. ' · ' .. state.mailbox):gsub('%%', '%%%%') ..
+      (single and '' or ('  ·  thread, ' .. #r.envs .. ' mails')) .. '%=' ..
+      (row > 0 and row or '?') .. ' of ' .. #(state.rows or {}) .. ' '
 end
 
 -- fetch(state, env, on_done[, quiet]): the list's message env as himalaya reads it (without --seen: opening
@@ -1104,9 +1218,31 @@ local function warm(msg)
   end)
 end
 
+-- thread_of(state, env): the mails of env's thread as the list groups them (arrange: a group of kind thread),
+-- oldest first; { env } for a mail in no thread (a run's mails are each read alone)
+local function thread_of(state, env)
+  local group
+  for _, row in ipairs(state.rows or {}) do
+    for i = row.from, row.to do
+      if state.envelopes[i].id == env.id then group = row.group end
+    end
+  end
+  if not (group and group.kind == 'thread') then return { env } end
+  local out = {}
+  for _, row in ipairs(state.rows) do
+    if row.group == group then
+      for i = row.from, row.to do table.insert(out, 1, state.envelopes[i]) end
+    end
+  end
+  return out
+end
+
 -- read([env, list]): the message on the cursor's line (or env of list) in the reader below the list, laid out
--- by layout; nothing is marked. In the drafts, the message opens for writing instead (edit). The message after
--- it in the list is fetched meanwhile (fetch, warm), so ]] and the keys that go on to it show it at once.
+-- by layout; nothing is marked. A mail of a thread shows the whole thread (thread_of), oldest first: the older
+-- mails folded, the newest and env whole, the cursor on env; the thread shows at once with the mails read
+-- before (msgs) and the others fill in as they come (fetch). A mail alone shows when it has been read. In the
+-- drafts, the message opens for writing instead (edit). The first mail of the list's next row is fetched
+-- meanwhile (fetch, warm), so ]] and the keys that go on to it show it at once.
 function M.read(env, list)
   if not list then
     local ctx = context()
@@ -1117,7 +1253,8 @@ function M.read(env, list)
   if state.drafts then return M.edit(list, env) end
   -- the reader shows the message asked for last: an answer that comes after a newer ask is dropped
   state.want = env.id
-  fetch(state, env, function(msg)
+  local envs = thread_of(state, env)
+  local function show(msg)
     if not vim.api.nvim_buf_is_valid(list) or state.want ~= env.id then return end
     local reader = state.reader
     if not (reader and vim.api.nvim_buf_is_valid(reader)) then
@@ -1127,7 +1264,13 @@ function M.read(env, list)
       vim.api.nvim_create_autocmd('BufWipeout', { buffer = reader, callback = function() readers[reader] = nil end })
       require('user.himalaya.keymaps').read_keys(reader)
     end
-    readers[reader] = { list = list, id = env.id, html = msg.html, msg = msg }
+    local focus = #envs
+    for i, e in ipairs(envs) do
+      if e.id == env.id then focus = i end
+    end
+    local r = { list = list, id = env.id, envs = envs, got = { [env.id] = msg },
+      open = { [env.id] = true, [envs[#envs].id] = true }, quotes = {} }
+    readers[reader] = r
     pcall(vim.api.nvim_buf_set_name, reader, 'mail://' .. state.account .. '/' .. state.mailbox .. '/' .. env.id)
     if not vim.fn.win_findbuf(reader)[1] then
       local list_win = vim.fn.win_findbuf(list)[1]
@@ -1138,12 +1281,26 @@ function M.read(env, list)
       vim.api.nvim_win_set_height(win, math.floor(vim.o.lines * 0.6))
       if list_win then vim.api.nvim_set_current_win(list_win) end
     end
-    draw(reader)
+    draw(reader, false, #envs > 1 and focus or nil)
     look.paint(list)
-    for i, e in ipairs(state.envelopes) do
-      if e.id == env.id and state.envelopes[i + 1] then fetch(state, state.envelopes[i + 1], warm, true) end
+    -- the thread's other mails, each drawn in when it comes, the cursor staying
+    for _, e in ipairs(envs) do
+      if not r.got[e.id] and not msgs[msg_key(state, e.id)] then
+        fetch(state, e, function(m)
+          if readers[reader] ~= r then return end
+          r.got[e.id] = m
+          draw(reader, true)
+        end, true)
+      end
     end
-  end)
+    -- the next row's first mail, ahead
+    for i, e in ipairs(state.envelopes) do
+      local next_row = e.id == env.id and state.rows and state.rows[line_of(state, i) + 1]
+      if next_row then fetch(state, state.envelopes[next_row.from], warm, true) end
+    end
+  end
+  if #envs > 1 then return show(nil) end
+  fetch(state, env, show)
 end
 
 -- link(): gx in the reader: opens the link under the cursor, else the nearest one on its line (the text shows
@@ -1170,33 +1327,62 @@ local function to_line(list, index)
   look.paint(list)
 end
 
--- step(delta): in a reader, the next (1) or previous (-1) message of its list; from a message e took out of
--- the list (state.stayed), the one that followed it or the one before that
+-- step(delta): in a reader, the next (1) or previous (-1) row of its list (a folded thread is one row, read
+-- whole); from a message e took out of the list (state.stayed), the row that followed it or the one before that
 function M.step(delta)
-  local ctx = context()
-  if not ctx then return end
-  local state = lists[ctx.list]
-  local envs, to = state.envelopes, nil
+  local reader = readers[vim.api.nvim_get_current_buf()]
+  local state = reader and lists[reader.list]
+  if not state then return end
+  local envs, line = state.envelopes, nil
   for i, env in ipairs(envs) do
-    if env.id == ctx.ids[1] then to = i + delta end
+    if env.id == reader.id then line = line_of(state, i) + delta end
   end
   -- the message e or s took out of the list while the reader stayed on it: on from where it was
-  if not to and state.stayed and state.stayed.id == ctx.ids[1] then
-    local follows = #envs + 1
+  if not line and state.stayed and state.stayed.id == reader.id then
+    local follows = #state.rows + 1
     for i, env in ipairs(envs) do
-      if env.id == state.stayed.next then follows = i end
+      if env.id == state.stayed.next then follows = line_of(state, i) end
     end
-    to = delta > 0 and follows or follows - 1
+    line = delta > 0 and follows or follows - 1
   end
-  if not (to and envs[to]) then return end
-  to_line(ctx.list, to)
-  return M.read(envs[to], ctx.list)
+  local row = line and state.rows[line]
+  if not row or #envs == 0 then return end
+  for _, w in ipairs(vim.fn.win_findbuf(reader.list)) do pcall(vim.api.nvim_win_set_cursor, w, { line, 0 }) end
+  look.paint(reader.list)
+  return M.read(envs[row.from], reader.list)
+end
+
+-- fold_reader(buf): za in the reader: on a quoted part (folded or open) opens or folds it; on `┆ … earlier`
+-- opens every older mail; on a mail, opens it or folds it to its sender line and first line. The cursor goes to
+-- what it opened or folded.
+local function fold_reader(buf)
+  local r = readers[buf]
+  local line = vim.fn.line('.')
+  local key = r.quote_at and r.quote_at[line]
+  if key then
+    r.quotes[key] = not r.quotes[key] or nil
+    draw(buf, true)
+    local top = r.quote_first[key]
+    if top then pcall(vim.api.nvim_win_set_cursor, 0, { top, 0 }) end
+    return
+  end
+  if line == r.earlier then
+    for i = 1, #r.envs - 1 do r.open[r.envs[i].id] = true end
+    return draw(buf, true)
+  end
+  local i = mail_at(r, line)
+  if not i or #r.envs == 1 then return end
+  local id = r.envs[i].id
+  r.open[id] = not r.open[id] or nil
+  draw(buf, false, i)
 end
 
 -- fold(): za in a list: opens the group on the cursor's line (a thread, a run of one sender's mails) into a
--- line per mail, or folds the group the line belongs to; the cursor stays on the group's first mail
+-- line per mail, or folds the group the line belongs to; the cursor stays on the group's first mail. In the
+-- reader: fold_reader.
 function M.fold()
   local list = vim.api.nvim_get_current_buf()
+  if readers[list] then return fold_reader(list) end
   local state = lists[list]
   local row = state and state.rows and state.rows[vim.fn.line('.')]
   if not (row and row.group) then return end
@@ -1460,7 +1646,7 @@ local function count(n, one, many) return n == 1 and one or (n .. ' ' .. many) e
 -- delete(): moves the messages to the trash (deletes them for good when they're in it already, which u can't
 -- take back)
 function M.delete()
-  local ctx = context()
+  local ctx = context(true)
   if not ctx then return end
   local gone = lists[ctx.list].trash
   if gone then vim.notify(count(#ctx.ids, 'Deleted', 'deleted') .. ' for good', vim.log.levels.INFO) end
@@ -1470,7 +1656,7 @@ end
 
 -- move([to]): moves the messages to a mailbox of their account: to, or the one picked from its mailboxes
 function M.move(to)
-  local ctx = context()
+  local ctx = context(true)
   if not ctx then return end
   local function go(dest)
     act(ctx, true, vim.list_extend({ 'message', 'move', '--from', box(ctx.account, ctx.mailbox), '--to',
@@ -1533,7 +1719,7 @@ local function handled(ctx, did)
 end
 
 function M.mark(read)
-  local ctx = context()
+  local ctx = context(true)
   if not ctx then return end
   local n, back = #ctx.ids, side(ctx)
   ctx.stay = read
@@ -2839,7 +3025,7 @@ vim.api.nvim_create_autocmd('WinResized', { group = vim.api.nvim_create_augroup(
   callback = function()
     for _, win in ipairs(vim.v.event.windows or {}) do
       local buf = vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_buf(win)
-      if buf and readers[buf] and readers[buf].msg then draw(buf, true) end
+      if buf and readers[buf] and readers[buf].envs then draw(buf, true) end
     end
   end })
 

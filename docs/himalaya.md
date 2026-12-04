@@ -42,7 +42,10 @@ What it is
   while the rows are still the last answer. The reader reads like Slack's: the
   subject in bold, then the sender's initials and name
   in its colour with the address and the day and time dim (`Fri 28 Nov 23:10`), then `to` and `cc` dim under
-  the name; no block behind them. The winbar says the account and mailbox, and `7 of 50` on the right. A
+  the name; no block behind them. A thread reads as one, as a Slack thread does: the subject once, then each
+  mail under its sender line, oldest first, the older ones folded to their first line of text under
+  `┆ 2 earlier · za opens them`, the newest whole. The winbar says the account and mailbox (and `thread, 3
+  mails`), and the row's place in the list, `7 of 50`, on the right. A
   sidebar on the left of the tab lists, top to bottom, the *Filters* (switches such as `● unread` and
   `○ starred`, added to whatever list is open), a *Triage* section (what `inbox_triage` left, by group, and
   the todo view), the *Views* (saved views with a mailbox of their own), the *Senders* of the newest inbox
@@ -62,8 +65,11 @@ What it is
   marks, headings bold, list items with `•` and their wrapped lines hanging, code as it is, a link as its
   label underlined in the accent (`gx` opens the one under the cursor, or the nearest on the line). A quoted
   reply sits behind a dim `┃` bar with who wrote it above, dim (`Ada wrote on Thu 27 Nov 18:02`, from the
-  "On … wrote:" line), nested quotes behind the one bar. pandoc turns the HTML into Markdown first, with
-  `config/himalaya/html.lua`: a newsletter's layout tables become plain paragraphs, pictures their alt text,
+  "On … wrote:" line), nested quotes behind the one bar; the part that quotes the mail before (a quote that
+  starts with that line, or that ends the mail) is folded to one dim line, `┃ quoted text · za`, and `za`
+  opens it. A line quoted in the middle of a mail to answer it stays open. pandoc turns the HTML into
+  Markdown first, with `config/himalaya/html.lua`: a newsletter's layout tables become plain paragraphs,
+  pictures their alt text,
   and tracking pixels and hidden preview lines go. A plain-text mail keeps its lines as its writer broke them
   (signatures, addresses), but joins lines that end in a space (`format=flowed`). The attachments are listed
   dim at the end: `gf` opens them in yazi, `ga` saves them. A resized reader lays the message out again.
@@ -94,10 +100,16 @@ Reading mail
 ---
 1. `inbox` in the shell, `:Mail` in nvim (the default account's inbox; `inbox posteo` for another), or `;@` to
    pick any account's mailbox (Gmail's labels are mailboxes too).
-2. `j`/`k` and Enter: the message opens below the list; `]]` / `[[` in it go to the next / previous one.
-   Opening marks nothing: a message stays unread until you say what was done with it, so unread means not
-   handled yet, as in Slack. The message after the one you read is fetched meanwhile, so the next one shows at
-   once. On a thread or a run Enter opens its newest mail and `]]` goes through the others; `za` shows them
+2. `j`/`k` and Enter: the message opens below the list; `]]` / `[[` in it go to the next / previous row of
+   the list. Opening marks nothing: a message stays unread until you say what was done with it, so unread
+   means not handled yet, as in Slack. The row after the one you read is fetched meanwhile, so the next one
+   shows at once. On a thread, Enter shows every mail of it in the reader, oldest first: the older ones folded
+   to their sender line and first line, the newest whole (on a line of a thread opened with `za`, that mail
+   whole too, the cursor on it). The thread shows at once with the mails read before and the others fill in
+   as they come. In the reader, `za` on a mail opens or folds it, on `┆ 2 earlier` opens them all, on
+   `┃ quoted text · za` opens the quote (and folds it again from inside). `r`, `a`, `f`, `s`, `gf`, `ga` and
+   `go` act on the mail under the cursor (above the first, the newest); `e`, `U`, `M` and `dd` on the whole
+   thread, as on its row in the list. On a run Enter opens its newest mail; `za` in the list shows the others
    as rows.
 3. `e` done: marks it read and leaves it in the mailbox. `s` a task: stars it and marks it read (on a starred
    one: unstars it). `U` not done after all: marks it unread. `M` moves it to another mailbox, the archive
@@ -311,8 +323,8 @@ In a list and in the reader (`;?` lists them):
 | Key | Does |
 |---|---|
 | `Enter` | read the message (list); in the drafts, write it |
-| `]]` / `[[` | next / previous page (list), next / previous message (reader) |
-| `r` / `a` / `f` | reply / reply to everyone / forward |
+| `]]` / `[[` | next / previous page (list), next / previous row of the list (reader: a folded thread is one row) |
+| `r` / `a` / `f` | reply / reply to everyone / forward (reader: the mail under the cursor) |
 | `c` | write a new message from the list's account |
 | `e` | done: mark read, the message stays in its mailbox (in the `todo` view: the star goes too); the reader keeps showing it and the cursor stays (`]]` goes on) |
 | `dd` (`d` on a selection) | delete: to the trash, for good when it's there already; then the next message |
@@ -322,7 +334,8 @@ In a list and in the reader (`;?` lists them):
 | `g/` | search the mailbox (the filters that are on stay on top of it) |
 | `gS` | save what the list shows (its search and the filters that are on) as a view, for `;@`, `:Mail` and `inbox` |
 | `u` | while a sent mail waits its 10 seconds: unsend it, the text back in a buffer ([Writing mail](#writing-mail)). Else undo the last `e`, `s`, `U`, `M` or `dd` (ten deep, while nvim runs): the flags go back to what each message had, a moved or deleted one is found in the mailbox it went to by its Message-ID and moved back, and triage's suggestion and the task's title and note come back; not a message deleted from the trash |
-| `za` / `zR` / `zM` | open or fold the thread or run under the cursor / open every one / fold every one (list) |
+| `za` / `zR` / `zM` | open or fold the thread or run under the cursor / open every one / fold every one (list); `za` in the reader: open or fold the mail of the thread or the quoted text under the cursor, on `┆ 2 earlier` open every older mail |
+| `e` / `U` / `M` / `dd` in a thread's reader | on the whole thread, as on its row; `s`, `gf`, `ga`, `go` on the mail under the cursor |
 | `R` | reload the list |
 | `,e` | show / hide the sidebar (and move into it when showing) |
 | `,n` | in the `todo` view (any list searched with `is:flagged`) or its reader: your note on the task, what to do and how to go about it, in a window of its own (`:w` saves, `q` closes, saved empty it goes); its first line shows at the end of the row (✎ next to triage's title), until `e` finishes the task |
@@ -371,7 +384,7 @@ Config
 | nvim's mail | `config/nvim/lua/user/himalaya/` | `mail.lua` the lists, reader and writing; `complete.lua` the To:, Cc: and Bcc: lines' menu of addresses, a blink.cmp source (`user/lsp/blink/config.lua`; the address book is built from the cached senders and the open lists, nothing is asked of himalaya); `senders.lua` who sent a mail and what kind it is, from the envelope alone (a row's sender name, a folded run's subject, the sidebar's Senders and a sender's list grouped by kind; nothing in it asks himalaya); `filters.lua` the filters' part that asks nothing: a list's search with the filters added, which terms a mail matches for the counts (flags, `has:attachment` where the mail says, `date:`), the views file split into filters and views; `keymaps.lua` the keys; `config.lua` `:Mail` and the colours (`MailSubject` bold, `MailUnread`, `MailToMe` and `MailNew` in the mentions' colour, the rest links to the theme's groups) |
 | the sidebar's orders | `~/.local/state/nvim/messages/sidebar.json` | written by `user/messages/sidebar.lua` when `o` changes a section's order, shared with Slack: `{ "mail": { "<section key>": "<order>" } }`, the key naming the account; read at first use, a missing or broken file meaning every default and an order a section no longer has its default. The search text is kept in memory only |
 | what nvim keeps of mail | the messages cache, `~/.cache/nvim/messages/mail/<account>/` | written by `mail.lua` through `user/messages/cache.lua` (directories mode 700, files 600), one file per key: `list:<mailbox>:<search>` (the first page of each list's last answer: senders, subjects, flags, no bodies), `visit:list:…` (the newest mail the list had shown, for the new line), `boxes` (the sidebar's mailboxes and counts), `senders` (the Senders section: the sender, date and flags of the inbox's newest 200 mails, no subject or recipients, so the tally can follow the filters; an entry from before filters is dropped and asked again), `me` (the account's own address); and `files/` with the attachments `gf` downloaded. A message's text is kept in memory only, for the 30 read last. `:Messages clear-cache mail` empties it |
-| how messages look | `config/nvim/lua/user/messages/` | shared with Slack ([slack](slack.md#config)): `markdown.lua` a mail's Markdown (or plain text) as styled text for the reader, `wrap.lua` lays it out in lines of a width; `look.lua` the initials, day lines, current-message bar, status line and winbar focus; `sidebar.lua` and `keymaps.lua` the sidebar, its keys, and the orders and searches of its sections (mail's part is at the end of `mail.lua`: views, mailboxes, counts, what each order sorts by); `config.lua` their colours, made from the theme's |
+| how messages look | `config/nvim/lua/user/messages/` | shared with Slack ([slack](slack.md#config)): `markdown.lua` a mail's Markdown (or plain text) as styled text for the reader, and which part of it quotes the mail before (folded) and its first line (a folded mail of a thread), `wrap.lua` lays it out in lines of a width; `look.lua` the initials, day lines, current-message bar, status line and winbar focus; `sidebar.lua` and `keymaps.lua` the sidebar, its keys, and the orders and searches of its sections (mail's part is at the end of `mail.lua`: views, mailboxes, counts, what each order sorts by); `config.lua` their colours, made from the theme's |
 | this Mac's views and filters | `~/.config/dotfiles/himalaya-views.lua` (from `config/machine/himalaya-views.lua`) | the saved views, one `{ name, account, mailbox, search[, 'triage' | 'todo'] }` per line, and the filters, `{ name, account, '*', search }`, read by nvim's mail each time and added to by `gS`; a line of an account this Mac doesn't have is left out. Which filters are on is kept in memory only, per account |
 
 To look out for
@@ -429,8 +442,10 @@ To look out for
   id, so the list is read again after it. Undo for `M` and `dd` asks the server twice (find, then move), a few
   seconds each over IMAP.
 - **Threads and runs are made from the page**: only the 50 mails listed are grouped, so a thread's older mails
-  on the next page aren't counted, and a run is one day's. Mail from a group's address (`appstore@…`) isn't a
-  run: only a sender whose address says it only sends is. The `triage` view has its own groups and no threads.
+  on the next page aren't counted (nor shown in its reader: it shows the thread's mails that are listed, and
+  a reply you sent lives in Sent, not the inbox, unless Gmail lists it there), and a run is one day's. Mail
+  from a group's address (`appstore@…`) isn't a run: only a sender whose address says it only sends is. The
+  `triage` view has its own groups and no threads.
 - **The orange `•`** needs the mail's `To` to name the account's own address: mail sent to an alias of yours,
   or with you in `Cc`, isn't marked.
 - **A login that just ran out**: several commands started together each renew the token, and all but one
@@ -553,6 +568,13 @@ Decisions
   notices, so the rows that need reading were pages apart. A run is only made of a sender that only sends, so
   a person's mails are never hidden behind a count; a thread shows its newest mail, which is the one to answer.
   The count goes at the end of the sender's column, so the subjects stay in line.
+- **A thread read whole, as in Slack**: going through a thread one mail at a time with `]]` read each reply
+  out of its conversation, and each repeated the one before in its quote. So Enter shows the thread as Slack's
+  reader shows one, the older mails folded to a line and each quote of the mail before folded, and `]]` goes
+  to the next row. The keys that answer or keep (`r`, `a`, `f`, `s`, `gf`, `go`) act on the mail under the
+  cursor, as on a reply in Slack's reader, and the keys that say the thread is handled (`e`, `U`, `M`, `dd`)
+  on all of it, as on its row. Each mail is still one `message read`: the thread is drawn at once from what
+  was read before and filled in as the rest comes.
 - **`u` from what the list knew**: flags are put back per message (only where the key changed them), and a
   moved message, which has a new id in the other mailbox, is found by its Message-ID (`envelope search mid:`).
   Slower than Slack's `u` for a move, but exact.

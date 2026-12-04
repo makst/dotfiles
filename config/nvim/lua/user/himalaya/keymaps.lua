@@ -7,7 +7,8 @@
 -- j/k, gg/G, ctrl-d/u, / and v; dd deletes, as it deletes a line; gf goes to the attachments, as vim's goes to a
 -- file. g/ searches the mailbox and gS saves the
 -- search as a view. ]] / [[ are next / previous (a page in the
--- list, a message in the reader), q closes, ,e shows / hides the sidebar (the file tree's key: it is that tab's
+-- list, a row of the list in the reader), za opens and folds (a thread or run in the list; a mail of a thread or
+-- quoted text in the reader), q closes, ,e shows / hides the sidebar (the file tree's key: it is that tab's
 -- tree). f, e and M give up vim's find, end-of-word and middle-of-window.
 local M = {}
 
@@ -54,8 +55,10 @@ end
 -- read_keys(buf): the keys of a reader buffer
 function M.read_keys(buf)
   shared(buf)
-  vim.keymap.set('n', ']]', function() mail().step(1) end, { buffer = buf, nowait = true, desc = 'Mail: next message' })
-  vim.keymap.set('n', '[[', function() mail().step(-1) end, { buffer = buf, nowait = true, desc = 'Mail: previous message' })
+  vim.keymap.set('n', ']]', function() mail().step(1) end, { buffer = buf, nowait = true, desc = 'Mail: next row of the list' })
+  vim.keymap.set('n', '[[', function() mail().step(-1) end, { buffer = buf, nowait = true, desc = 'Mail: previous row of the list' })
+  vim.keymap.set('n', 'za', function() mail().fold() end,
+    { buffer = buf, nowait = true, desc = 'Mail: open or fold the mail or quoted text under the cursor (on "earlier": every older mail)' })
   vim.keymap.set('n', 'ga', function() mail().attachments() end,
     { buffer = buf, nowait = true, desc = 'Mail: save the attachments to ~/Downloads' })
   vim.keymap.set('n', 'gx', function() mail().link() end,

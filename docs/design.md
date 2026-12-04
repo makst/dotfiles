@@ -285,8 +285,8 @@ splitting and closing differ in letter from layer to layer (`,sv` / `cmd+d`, `,q
 A picker with tabs above its list joins the `[` / `]` and `1`…`9` rows without a modifier, in normal mode:
 the environments of `cmd+i` ([infra](infra.md#keys)).
 In zsh's completion list (fzf-tab), `[` / `]` go to the previous / next group of completions.
-`[[` / `]]` go to the previous / next item of a reader, as vim's go from section to section: a message in mail
-and Slack, a command's prompt in tmux's copy mode and in the history `C-a v` opens in nvim.
+`[[` / `]]` go to the previous / next item of a reader, as vim's go from section to section: a row of the
+list in mail and Slack, a command's prompt in tmux's copy mode and in the history `C-a v` opens in nvim.
 In nvim, one letter is one area: `,` plus the letter acts on it, `;` plus the letter lists it. `,m` / `;m`
 mark a file / list the marked ones (harpoon), `,n` / `;n` write a review comment / list them (`,n` on a task
 in mail's or Slack's `todo` writes your note on it), `,g…` / `;g` act through git / list the branch's changed
@@ -296,7 +296,8 @@ message / list a channel (Slack, [slack](slack.md)), in which mail's keys do the
 so unread means not handled yet; `u` takes the last `e`, `s` or `U` back, as vim's `u` undoes (in mail also
 `M` and `dd`, and a sent mail for the 10 seconds it waits; in Slack `dd` deletes your own message, asking
 first, and `u` can't take that back, and `E` edits it), and `za` opens and folds what a row holds (a sidebar's
-section, a thread or a run of mails in mail's list), as vim's folds. The lessons reader (`:Lessons`,
+section, a thread or a run of mails in mail's list; a mail of a
+thread or its quoted text in mail's reader), as vim's folds. The lessons reader (`:Lessons`,
 [agent](agent.md#lessons-from-a-session)) has the same shape and vim's verbs: `a` adds a lesson, `cc`
 rewords it first, `dd` drops it as it deletes a message, `u` takes the last one back, `q` closes. `,e` shows
 the tree of the place you are in: the file tree in nvim, yazi in zsh and, in the tab of mail or Slack, the
