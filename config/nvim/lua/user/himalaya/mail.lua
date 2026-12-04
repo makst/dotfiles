@@ -1625,7 +1625,9 @@ local function act(ctx, removes, args, apply, step)
     close_reader(list)
   end
   inflight[list] = (inflight[list] or 0) + 1
-  table.insert(queue_of(ctx.account).items, { args = args, done = function()
+  -- args: a himalaya command, or a function fn(done, failed) that does it another way (gmail_archive)
+  table.insert(queue_of(ctx.account).items, { args = type(args) == 'table' and args or nil,
+    fn = type(args) == 'function' and args or nil, done = function()
     sync.later(ctx.account)
     settled(list)
   end, failed = function()
@@ -1708,19 +1710,44 @@ function M.delete()
     not gone and { text = count(#ctx.ids, 'Deleted', 'deleted'), inverse = move_back(ctx, 'trash') } or nil)
 end
 
+-- gmail_store(account): whether the account is Gmail read from a neverest store through Gmail's API (its inbox's
+-- store id is `<account>/gmail/INBOX`): such a store has the labels but no All Mail, so archive is done with the
+-- API (user/himalaya/gmail.lua) instead of a move
+local function gmail_store(account)
+  local inbox = stores[account] and ids[account] and ids[account].inbox
+  return inbox ~= nil and inbox:match('/gmail/INBOX$') ~= nil
+end
+
+-- gmail_archive(ctx): archives ctx's messages on a Gmail store, as Gmail does: the INBOX label comes off through
+-- Gmail's API, and the sync after it takes them out of the store's inbox; u puts the label back the same way
+local function gmail_archive(ctx)
+  local mids = vim.tbl_map(function(env) return env.messageId end, ctx.envelopes)
+  local function change(c) return function(done, failed)
+    require('user.himalaya.gmail').labels(ctx.account, mids, c, done, failed)
+  end end
+  act(ctx, true, change({ remove = { 'INBOX' } }), nil,
+    { text = count(#ctx.ids, 'Archived', 'archived'), inverse = { { fn = change({ add = { 'INBOX' } }) } } })
+end
+
 -- move([to]): moves the messages to a mailbox of their account: to, or the one picked from its mailboxes. The
 -- picker starts with where the first message's sender's mail goes from now on: Feed, Paper trail or the inbox
--- (aside.choices), which moves nothing on the server.
+-- (aside.choices), which moves nothing on the server; on a Gmail store, `archive` comes first (gmail_archive).
 function M.move(to)
   local ctx = context(true)
   if not ctx then return end
+  local archive = gmail_store(ctx.account) and box(ctx.account, ctx.mailbox) == ids[ctx.account].inbox
   local function go(dest)
+    if archive and dest == 'archive' then return gmail_archive(ctx) end
     act(ctx, true, vim.list_extend({ 'message', 'move', '--from', box(ctx.account, ctx.mailbox), '--to',
       box(ctx.account, dest) }, ctx.ids), nil,
       { text = count(#ctx.ids, 'Moved', 'moved') .. ' to ' .. dest, inverse = move_back(ctx, dest) })
   end
   if to then return go(to) end
-  M.pick_mailbox('move to', function(_, mailbox) go(mailbox) end, ctx.account, aside.choices(ctx))
+  local extra = aside.choices(ctx) or {}
+  if archive then
+    table.insert(extra, 1, { text = 'archive: out of the inbox (Gmail keeps it in All Mail)', pick = function() go('archive') end })
+  end
+  M.pick_mailbox('move to', function(_, mailbox) go(mailbox) end, ctx.account, #extra > 0 and extra or nil)
 end
 
 -- set(ctx, names, on[, step]): adds (on) or removes the flags on ctx's messages, in the list at once and then

@@ -12,3 +12,6 @@
 # imap.sasl.plain.password.command = "security find-generic-password -s himalaya-posteo -w"
 # smtp.sasl.plain.username = "you@example.com"
 # smtp.sasl.plain.password.command = "security find-generic-password -s himalaya-posteo -w"
+
+# Gmail needs nothing here: its login is ortie's (docs/ortie.md, set up first), named in the shared file. Only
+# sync it on a Mac whose Gmail signs in with OAuth; one with an app password stays on IMAP.

@@ -31,6 +31,19 @@
 # smtp.sasl.xoauth2.username = "you@example.com"
 # smtp.sasl.xoauth2.token.command = "ortie token show -a gmail"
 
+# Gmail signed in with OAuth, read from the local store neverest syncs through Gmail's API (docs/neverest.md; set
+# up ortie and the store first). Like Posteo's store block below: no login here, the mailboxes by their store id.
+# The archive goes through Gmail's API (nvim's M, `archive`), as the store has no All Mail.
+# [accounts.gmail]
+# default = true
+# email = "you@example.com"
+# display-name = "Your Name"
+# pimdir.root = "~/.local/state/neverest/gmail"
+# pimdir.account = "gmail"
+# mailbox.alias.sent = "gmail/gmail/SENT"
+# mailbox.alias.drafts = "gmail/gmail/DRAFT"
+# mailbox.alias.trash = "gmail/gmail/TRASH"
+
 # Posteo, read from the local store neverest syncs (docs/neverest.md; set that up first, so that a store exists).
 # himalaya reads the folder, and its writes are queued for neverest's next sync, so it has no IMAP or SMTP login
 # of its own: those are in ~/.config/dotfiles/neverest.toml. The aliases name the mailboxes by their id in the

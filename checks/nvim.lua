@@ -34,6 +34,8 @@
 --             which lists leave the Feed and Paper trail out (the inbox's own, not a search or another list)
 --   mentions: user/slack/mentions.lua turns @handle, @Name, @here and #channel in a message into Slack's markup
 --             (not in code, an address or a link; a word that fits nobody comes back as a list) and back
+--   gmail:    user/himalaya/gmail.lua URL-encodes the search that finds a mail by its Message-ID, for a Gmail
+--             store's archive
 --   completion: user/slack/complete.lua and user/himalaya/complete.lua: where an @, # or : and a To:, Cc: or Bcc:
 --             line counts, what each offers, and the address book's order, from made-up data
 --   slack filters: user/slack/filters.lua tells a filter by its view's source (dms, channels, mentions), says
@@ -976,3 +978,22 @@ do
   end
 end
 count('later', 1)
+
+-- gmail: the archive of a Gmail store finds each mail by its Message-ID through Gmail's API
+-- (user/himalaya/gmail.lua); the search must be URL-encoded whole, without the <> a Message-ID header has, so a
+-- `+` or `/` in it doesn't change the search. Made-up ids, no request.
+do
+  local ok, gmail = pcall(require, 'user.himalaya.gmail')
+  if not ok then
+    problem('gmail', 'user/himalaya/gmail.lua: ' .. tostring(gmail))
+  else
+    for _, c in ipairs({
+      { '<a+b/c@mail.example.com>', 'rfc822msgid%3Aa%2Bb%2Fc%40mail.example.com' },
+      { 'plain.id-1_x~y@example.com', 'rfc822msgid%3Aplain.id-1_x~y%40example.com' },
+    }) do
+      local got = gmail.query(c[1])
+      if got ~= c[2] then problem('gmail', 'query(' .. c[1] .. ') gave ' .. tostring(got) .. ', not ' .. c[2]) end
+    end
+  end
+end
+count('gmail', 1)

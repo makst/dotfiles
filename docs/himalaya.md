@@ -292,12 +292,14 @@ each account (and Posteo's `Services unread`).
 
 Reading from a store
 ---
-An account either asks its server over IMAP for every command (Gmail), or reads a folder on this Mac that
-[neverest](neverest.md) keeps level with the server (Posteo): lists in about 5 ms instead of 0.3 to 8 s. Which
-one is set per Mac, in `~/.config/dotfiles/himalaya.toml`.
+An account either asks its server over IMAP for every command, or reads a folder on this Mac that
+[neverest](neverest.md) keeps level with the server: lists in about 5 ms instead of 0.3 to 8 s. Posteo's store
+is synced over IMAP, a Gmail signed in with OAuth through Gmail's API (a Gmail with an app password stays on
+IMAP). Which one is set per Mac, in `~/.config/dotfiles/himalaya.toml`.
 1. Set up neverest first ([neverest](neverest.md#once-per-mac)), up to its first sync.
-2. In `himalaya.toml`, use the template's first Posteo block: `pimdir.root` and `pimdir.account` name the store
-   and the `mailbox.alias.*` lines the mailboxes in it. It has no IMAP or SMTP login: those are neverest's.
+2. In `himalaya.toml`, use the template's store block for the account (Posteo's first block, or the Gmail block
+   that reads the store): `pimdir.root` and `pimdir.account` name the store and the `mailbox.alias.*` lines the
+   mailboxes in it. It has no IMAP or SMTP login: those are neverest's.
 3. `himalaya -a posteo envelope list` shows the inbox from the store.
 4. What you do on it is queued: `himalaya -a posteo pimdir queue list` shows what waits for the next sync.
 5. To go back to live IMAP, swap the block for the template's second Posteo block (logins and servers, no
@@ -315,10 +317,14 @@ nvim finds out which accounts read a store itself (`himalaya account list` names
 - **Mailboxes are named by their store id** in every command nvim runs (`posteo/imap/Archive`); the lists, the
   sidebar and the pickers still show the names.
 - Without neverest installed the store is still read, and a warning says it isn't synced.
+- **Gmail's archive goes through Gmail's API.** A Gmail store has a folder per label but no All Mail (Gmail
+  has no such label: archiving takes the INBOX label off), so on its inbox `M` starts with `archive: out of the
+  inbox`, which asks the API to take the label off (`user/himalaya/gmail.lua`, with ortie's token) and syncs;
+  `u` puts the label back the same way. Filing into a label is a move in the store, as before.
 
-On a store, mailboxes are named by their id (`posteo/imap/Archive`); `INBOX` still works for reading, and the
-aliases (`archive`, `sent`, `drafts`, `trash`) cover the rest. `himalaya -a posteo mailbox list` shows the ids,
-and only the folders neverest synced.
+On a store, mailboxes are named by their id (`posteo/imap/Archive`, `gmail/gmail/notifications/jira`); `INBOX`
+still works for reading, and the aliases (`archive`, `sent`, `drafts`, `trash`) cover the rest. `himalaya -a
+posteo mailbox list` shows the ids, and only the folders neverest synced.
 
 Keys
 ---
@@ -402,7 +408,7 @@ Config
 | this Mac's triage rules | `~/.config/dotfiles/inbox-rules.md` (from `config/machine/inbox-rules.md`) | plain-word rules put before the batch |
 | triage in nvim | `config/nvim/lua/user/messages/triage.lua` | shared with Slack: reads the suggestions, orders a list into groups with a heading each, counts them for the sidebar's Triage section, `ip` / `ap` select a group, and on `e` / `s` removes the suggestion and logs a disagreement to `overrides.log` |
 | the tasks in nvim | `config/nvim/lua/user/messages/tasks.lua` | shared with Slack: what's kept about a task (triage's title and ask, your `,n` note) in `~/.local/state/inbox-tasks/tasks/`, the agent's drafts in `~/.local/state/inbox-tasks/agent/drafts/`, a row's label, and `p`'s prompt file for `agent_inbox`; its top comment describes the files |
-| nvim's mail | `config/nvim/lua/user/himalaya/` | `mail.lua` the lists, reader and writing; `complete.lua` the To:, Cc: and Bcc: lines' menu of addresses, a blink.cmp source (`user/lsp/blink/config.lua`; the address book is built from the cached senders and the open lists, nothing is asked of himalaya); `senders.lua` who sent a mail and what kind it is, from the envelope alone (a row's sender name, a folded run's subject, the sidebar's Senders and a sender's list grouped by kind, whether a mail is Feed, Paper trail or neither; nothing in it asks himalaya); `filters.lua` the filters' part that asks nothing: a list's search with the filters added, which terms a mail matches for the counts (flags, `has:attachment` where the mail says, `date:`), the views file split into filters and views, which lists leave the Feed and Paper trail out; `keymaps.lua` the keys; `config.lua` `:Mail` and the colours (`MailSubject` bold, `MailUnread`, `MailToMe` and `MailNew` in the mentions' colour, the rest links to the theme's groups) |
+| nvim's mail | `config/nvim/lua/user/himalaya/` | `mail.lua` the lists, reader and writing; `gmail.lua` Gmail's API for the archive of a Gmail store (curl with ortie's token: the one call that isn't himalaya); `complete.lua` the To:, Cc: and Bcc: lines' menu of addresses, a blink.cmp source (`user/lsp/blink/config.lua`; the address book is built from the cached senders and the open lists, nothing is asked of himalaya); `senders.lua` who sent a mail and what kind it is, from the envelope alone (a row's sender name, a folded run's subject, the sidebar's Senders and a sender's list grouped by kind, whether a mail is Feed, Paper trail or neither; nothing in it asks himalaya); `filters.lua` the filters' part that asks nothing: a list's search with the filters added, which terms a mail matches for the counts (flags, `has:attachment` where the mail says, `date:`), the views file split into filters and views, which lists leave the Feed and Paper trail out; `keymaps.lua` the keys; `config.lua` `:Mail` and the colours (`MailSubject` bold, `MailUnread`, `MailToMe` and `MailNew` in the mentions' colour, the rest links to the theme's groups) |
 | the sidebar's orders | `~/.local/state/nvim/messages/sidebar.json` | written by `user/messages/sidebar.lua` when `o` changes a section's order, shared with Slack: `{ "mail": { "<section key>": "<order>" } }`, the key naming the account; read at first use, a missing or broken file meaning every default and an order a section no longer has its default. The search text is kept in memory only |
 | what nvim keeps of mail | the messages cache, `~/.cache/nvim/messages/mail/<account>/` | written by `mail.lua` through `user/messages/cache.lua` (directories mode 700, files 600), one file per key: `list:<mailbox>:<search>` (the first page of each list's last answer: senders, subjects, flags, no bodies), `visit:list:…` (the newest mail the list had shown, for the new line), `boxes` (the sidebar's mailboxes and counts), `senders` (the Senders and Set aside sections and the Feed and Paper trail lists: the id, Message-ID, sender, To, subject, date and flags of the inbox's newest 200 mails, no Cc or text; an entry of an older shape is dropped and asked again), `me` (the account's own address); and `files/` with the attachments `gf` downloaded. A message's text is kept in memory only, for the 30 read last. `:Messages clear-cache mail` empties it |
 | how messages look | `config/nvim/lua/user/messages/` | shared with Slack ([slack](slack.md#config)): `markdown.lua` a mail's Markdown (or plain text) as styled text for the reader, and which part of it quotes the mail before (folded) and its first line (a folded mail of a thread), `wrap.lua` lays it out in lines of a width; `look.lua` the initials, day lines, current-message bar, status line and winbar focus; `sidebar.lua` and `keymaps.lua` the sidebar, its keys, and the orders and searches of its sections (mail's part is at the end of `mail.lua`: views, mailboxes, counts, what each order sorts by); `config.lua` their colours, made from the theme's |
@@ -418,6 +424,9 @@ To look out for
   wrote to send is never lost by quitting; killing nvim or the Mac losing power in those 10 seconds does lose it:
   it is neither sent nor saved as a draft. If himalaya refuses, the buffer opens again with the text and the
   error is shown. The wait is `send_delay` in `user/himalaya/mail.lua`.
+- **A Gmail store's archive needs curl and ortie**, and the account named the same in both (`gmail`): it asks
+  for a token with `ortie token show -a <account>`. When Gmail refuses (no token, the mail not found by its
+  Message-ID), the error is shown and the list read again, so the mail is back in the inbox.
 - **Triage sends your mail to Claude**: the first 60 lines of each unread mail and Slack conversation go to
   Anthropic in the batch (`batch.md` shows exactly what). On a work Mac, check that's allowed before running
   it; `inbox_triage slack` or `mail` limits it to one.
@@ -527,7 +536,12 @@ Decisions
   either way.
 - **IMAP and an app password, not the Gmail API**: no Google Cloud project or OAuth token to keep. Labels are
   mailboxes over IMAP; Gmail's own search syntax and categories need the API (`gmail.*` in himalaya). An
-  account that isn't allowed an app password stays on IMAP and gets its token from [ortie](ortie.md).
+  account that isn't allowed an app password gets its token from [ortie](ortie.md), and that token also reads
+  Gmail's API, through which neverest keeps its store ([neverest](neverest.md#decisions)).
+- **Archive on a Gmail store by Gmail's API, not himalaya**: the store syncs the labels as folders, and archive
+  is a label taken off, which no himalaya command does on a store. One API call by the Message-ID
+  (`rfc822msgid:`, then `batchModify`) does it, `u` the same call the other way, and the sync a second later
+  shows it. The one exception to "every action is a himalaya command": nothing else here talks to Google.
 - **Unread means not handled yet**: opening marks nothing, `e` marks read, `U` unread, `s` stars and marks
   read, the same verbs as Slack's, whose read position per conversation can't mark a message read on opening.
   So the bold `•` (and Gmail's bold on the phone) says what's left to look at, and a starred task isn't counted

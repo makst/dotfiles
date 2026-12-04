@@ -16,3 +16,17 @@ store.root = "~/.local/state/neverest/posteo"
 mail.filter.since = "365d"
 imap.server = "posteo.de"
 smtp.server = "posteo.de"
+
+[accounts.gmail]
+# Gmail through its own API, not IMAP: over IMAP a big inbox (tens of thousands of mails) took more than a
+# minute to list and timed out, while the API syncs from Gmail's change history, about a second when little
+# changed. The API sends mail itself, so there is no SMTP. Its login is ortie's (docs/ortie.md), the OAuth token
+# IMAP used too; a Gmail signed in with an app password can't use the API and stays on IMAP.
+store.root = "~/.local/state/neverest/gmail"
+gmail.auth.token.command = "ortie token show -a gmail"
+# The last 90 days: a busy work inbox holds about 8,000 mails in that time and its labels 5,000 more (about
+# 1 GB in all), synced once in 15 to 30 minutes. Every label is a folder of the store, so M files to a label as
+# before; Gmail has no All Mail folder here, and archive is done through the API by nvim (docs/himalaya.md,
+# "Reading from a store").
+mail.filter.since = "90d"
+gmail.collection.filter.exclude = ["SPAM"]
