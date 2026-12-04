@@ -60,7 +60,7 @@ local names = {}
 local names_dirty, names_loaded = {}, {}
 -- lookup(ws, rows, on_found): the names a list's rows still show as ids, asked of Slack (defined below whoami);
 -- handle[ws]: your own handle there (whoami), left out of a group DM's people
-local lookup
+local lookup, whoami
 local handle = {}
 
 -- row_id(row): a message's identity, "channel/ts": a reload makes new row tables, so rows are told apart by this
@@ -77,6 +77,7 @@ local reasons = {
   token_revoked = 'the browser session ended: log in again (docs/slack.md, "Once per Mac")',
   msg_too_long = 'the message is too long for Slack',
   message_not_found = 'Slack has no such message any more (deleted?)',
+  unsupported_auth_type = "Slack's scheduling needs an app token, not the browser session (docs/slack.md, 'To look out for')",
   already_reacted = 'you have reacted with that emoji already',
   no_reaction = "you haven't reacted with that emoji",
 }
@@ -337,6 +338,9 @@ local sources = {
   unread = { label = 'unread', empty = 'All caught up', unread = true, max = 15 },
   threads = { label = 'unread threads', empty = 'No unread thread replies' },
   saved = { label = 'saved for later', empty = 'Nothing saved for later' },
+  -- the messages waiting to be posted (:w, Later), soonest first; each row's time is when it goes (its ts: that time
+  -- and a number to tell two of one second apart), dd cancels one, and no other key has a message to act on
+  scheduled = { label = 'scheduled', empty = 'Nothing scheduled', ascending = true },
   -- what's unread, grouped by what inbox_triage suggested (user/messages/triage), a conversation's rows together
   triage = { label = 'unread, sorted', empty = 'All caught up', unread = true, max = 15, triage = true },
 }
@@ -824,6 +828,18 @@ local function fetch(state, ok, fail, quiet, set)
       end
       ok(rows)
     end, { on_fail = fail, quiet = quiet })
+  elseif state.kind == 'scheduled' then
+    run(ws, { 'messages', 'list-scheduled', '--limit', '100' }, function(data)
+      whoami(ws, function(uid)
+        local rows = {}
+        for i, m in ipairs(data.scheduled_messages or {}) do
+          table.insert(rows, { channel = m.channel_id, cname = channel_name(ws, m.channel_id),
+            ts = string.format('%d.%06d', m.post_at or 0, i), user = uid, text = m.text or '', scheduled_id = m.scheduled_message_id,
+            post_at = m.post_at })
+        end
+        ok(rows)
+      end)
+    end, { on_fail = fail, quiet = quiet })
   elseif state.kind == 'search' then
     run(ws, { 'search', 'messages', state.query, '--limit', '50', '--page', tostring(state.page) }, function(data)
       state.pages = data.pages
@@ -893,7 +909,11 @@ function M.reload(buf, on_done, quiet)
       local id = row_id(row)
       return not state.dropped[id] and not state.acting[id]
     end, rows)
-    table.sort(rows, function(a, b) return (tonumber(a.ts) or 0) > (tonumber(b.ts) or 0) end)
+    local soonest = sources[state.kind] and sources[state.kind].ascending
+    table.sort(rows, function(a, b)
+      if soonest then return (tonumber(a.ts) or 0) < (tonumber(b.ts) or 0) end
+      return (tonumber(a.ts) or 0) > (tonumber(b.ts) or 0)
+    end)
     -- the message under each window's cursor, to put it back on after the rows change
     local at = {}
     for _, w in ipairs(vim.fn.win_findbuf(buf)) do
@@ -1193,7 +1213,8 @@ function M.prefetch()
     for _, v in ipairs(views(found)) do
       local kind, key = target(v.source)
       local id = v.ws .. '\0' .. kind .. '\0' .. key
-      if not seen[id] then
+      -- the scheduled list needs an app token and changes only when you schedule: asked when it is opened
+      if not seen[id] and kind ~= 'scheduled' then
         seen[id] = true
         table.insert(queue, { ws = v.ws, kind = kind, key = key })
       end
@@ -1557,7 +1578,7 @@ function M.sidebar() sidebar.show(true) end
 local me = {}
 
 -- whoami(ws, on_done): calls on_done(your user id in the workspace)
-local function whoami(ws, on_done)
+whoami = function(ws, on_done)
   if me[ws or ''] then return on_done(me[ws or '']) end
   run(ws, { 'auth', 'whoami' }, function(data)
     if not data.user_id then return vim.notify('slackcli auth whoami gave no user', vim.log.levels.ERROR) end
@@ -1644,6 +1665,10 @@ local function context()
   local list = reader and reader.list or buf
   local state = lists[list]
   if not state then return nil end
+  if state.kind == 'scheduled' then
+    vim.notify("These messages haven't been sent yet: dd cancels one, R asks Slack again", vim.log.levels.INFO)
+    return nil
+  end
   local row, msg
   if reader then
     row = reader.row
@@ -2774,7 +2799,7 @@ local function show_sent(state, body)
 end
 
 -- finish(buf): turns the write buffer's @names and #channels into Slack's mentions (user/slack/mentions; the
--- words that match nobody stay text and the question says so), asks Send, Draft or Cancel, as mail's :w does, then
+-- words that match nobody stay text and the question says so), asks Send, Later, Draft or Cancel (Later: later), then
 -- posts the text (messages send, the text on stdin) or makes it a Slack draft (messages draft), which waits in
 -- Slack's composer, in the app's Drafts, to be sent from there. A draft closes the buffer once Slack has it. A
 -- message is sent on screen first: the buffer closes and the message shows as the thread's newest reply, or the
@@ -2791,10 +2816,11 @@ function M.finish(buf)
     local body, missed = mentions.to_slack(typed, list, channel_entries(state.ws))
     local note = #missed > 0 and ('  (' .. table.concat(missed, ', ') .. ' matches nobody: stays text)') or ''
     if state.edit then return M.save_edit(buf, state, typed, body, note) end
-    local choice = vim.fn.confirm('Send this message?' .. note, '&Send\n&Draft\n&Cancel', 1)
+    local choice = vim.fn.confirm('Send this message?' .. note, '&Send\n&Later\n&Draft\n&Cancel', 1)
     vim.cmd.redraw() -- clears the confirm prompt, which would make the next message wait for Enter
-    if choice ~= 1 and choice ~= 2 then return end
-    local draft = choice == 2
+    if choice < 1 or choice > 3 then return end
+    local draft = choice == 3
+    if choice == 2 then return M.later(buf, state, body, note) end
     local args = { 'messages', draft and 'draft' or 'send', '--recipient-id', state.channel, '--message-file', '-' }
     if state.thread_ts then vim.list_extend(args, { '--thread-ts', state.thread_ts }) end
     if draft then
@@ -2816,6 +2842,45 @@ function M.finish(buf)
       vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.split(typed, '\n', { plain = true }))
     end })
   end)
+end
+
+-- later(buf, state, body, note): the Later of :w: a time picked from a short list (user/slack/later: today 17:00
+-- while it's before that, tomorrow 09:00, next Monday 09:00) or typed (14:30, tomorrow 8, fri 9), then the text
+-- scheduled with messages schedule --at, which Slack posts without nvim running. The buffer closes once Slack
+-- has it and the message line says when it will go; a refusal (an app token is needed: slackcli's scheduling
+-- doesn't work with a browser session) leaves the buffer open. An open scheduled list reads itself again.
+function M.later(buf, state, body, note)
+  local later = require('user.slack.later')
+  local now = os.time()
+  local options = later.options(now)
+  local function schedule(at)
+    local args = { 'messages', 'schedule', '--recipient-id', state.channel, '--message-file', '-', '--at', tostring(at) }
+    if state.thread_ts then vim.list_extend(args, { '--thread-ts', state.thread_ts }) end
+    run(state.ws, args, function()
+      vim.notify('Scheduled: goes ' .. later.describe(at, os.time()) .. ' (' .. state.title .. ')' .. note, vim.log.levels.INFO)
+      close_write(buf)
+      for b, st in pairs(lists) do
+        if st.kind == 'scheduled' and st.ws == state.ws and vim.api.nvim_buf_is_valid(b) then reload_soon(b) end
+      end
+    end, { stdin = body })
+  end
+  local entries = {}
+  for i, o in ipairs(options) do table.insert(entries, string.format('%d\t%s', i, o.label)) end
+  -- after :w is over: the picker opened inside the write command didn't keep the focus
+  vim.schedule(function() require('fzf-lua').fzf_exec(entries, require('user.fzf-lua.config').picker('send later (or type: 14:30, tomorrow 8, fri 9)', {
+    fzf_opts = { ['--no-multi'] = true, ['--delimiter'] = '\t', ['--with-nth'] = '2..' },
+    actions = {
+      enter = function(selected, opts)
+        -- a time typed that makes sense wins over the entry fzf happens to match it to
+        local typed = opts.last_query and vim.trim(opts.last_query) or ''
+        local at, why
+        if typed ~= '' then at, why = later.parse(typed, os.time()) end
+        if not at and selected[1] then at = (options[tonumber(selected[1]:match('^(%d+)'))] or {}).at end
+        if not at then return vim.notify(why or 'Pick a time', vim.log.levels.WARN) end
+        schedule(at)
+      end,
+    },
+  })) end)
 end
 
 -- Your own messages: E edits one (the write buffer, holding its text with the mentions back as @names), dd deletes
@@ -2929,6 +2994,8 @@ end
 -- a reply in the reader, the reply leaves the thread; then `messages delete` runs, and when slackcli refuses it
 -- all comes back with slackcli's error.
 function M.delete()
+  local list = vim.api.nvim_get_current_buf()
+  if lists[list] and lists[list].kind == 'scheduled' then return M.cancel_scheduled(list) end
   local ctx = context()
   if not ctx then return end
   yours(ctx, 'delete', function()
@@ -2966,6 +3033,27 @@ function M.delete()
       vim.notify("Deleted  ·  it can't be taken back, u doesn't undo it", vim.log.levels.INFO)
     end, { on_fail = function() if undo then undo() end end })
   end)
+end
+
+-- cancel_scheduled(list): dd in the scheduled list: the message under the cursor cancelled, after a y/N that says when
+-- and where it would have gone. The row leaves at once, then `messages delete-scheduled` runs and the row
+-- comes back, with slackcli's error, if Slack refuses (it won't cancel in the last 60 seconds before the post).
+function M.cancel_scheduled(list)
+  local state = lists[list]
+  local row = state and state.rows[vim.fn.line('.')]
+  if not row then return end
+  local later = require('user.slack.later')
+  local choice = vim.fn.confirm('Cancel the message for ' .. conv(state.ws, row) .. ' that goes ' ..
+    later.describe(row.post_at or tonumber(row.ts), os.time()) .. '?  It will not be sent.', '&Yes\n&No', 2)
+  vim.cmd.redraw()
+  if choice ~= 1 then return end
+  local here = row_id(row)
+  local ctx = { list = list, ws = state.ws, row = row, msg = row }
+  local undo, settle = after(ctx, function(r) return row_id(r) == here end)
+  run(state.ws, { 'messages', 'delete-scheduled', row.scheduled_id, '--yes' }, function()
+    settle()
+    vim.notify('Cancelled: it will not be sent', vim.log.levels.INFO)
+  end, { on_fail = undo })
 end
 
 -- list_all(ws, types, mine, on_done, on_fail): every page of `conversations list --types <types>`, then

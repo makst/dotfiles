@@ -294,15 +294,15 @@ files, `,@` / `;@` write a message / list a mailbox (mail, [himalaya](himalaya.m
 message / list a channel (Slack, [slack](slack.md)), in which mail's keys do the same: one verb each, `e` done
 (read), `U` not done (unread), `s` a task (starred or saved for later, and read), and opening marks nothing,
 so unread means not handled yet; `u` takes the last `e`, `s` or `U` back, as vim's `u` undoes (in mail also
-`M` and `dd`; in Slack `dd` deletes your own message, asking first, and `u` can't take that back, and `E` edits
-it), and `za` opens and folds what a row holds (a sidebar's section, a thread or a run of mails in mail's list),
-as vim's folds. The lessons reader (`:Lessons`, [agent](agent.md#lessons-from-a-session))
-has the same shape and vim's verbs: `a` adds a lesson, `cc` rewords it first, `dd` drops it as it deletes a
-message, `u` takes the last one back, `q` closes. `,e` shows the tree of the place you are in: the file tree
-in nvim, yazi in zsh and, in the tab of mail or Slack, the sidebar of views and unread conversations (`l`
-or Enter opens, or switches a filter, `R` reads the counts again, `q` closes, as in the file
-tree; `g/` there narrows a section as it narrows a list and stays, and `o` switches a section to its next
-order, a key no other layer has, so it joins no family). `?` lists the keys,
+`M` and `dd`, and a sent mail for the 10 seconds it waits; in Slack `dd` deletes your own message, asking
+first, and `u` can't take that back, and `E` edits it), and `za` opens and folds what a row holds (a sidebar's
+section, a thread or a run of mails in mail's list), as vim's folds. The lessons reader (`:Lessons`,
+[agent](agent.md#lessons-from-a-session)) has the same shape and vim's verbs: `a` adds a lesson, `cc`
+rewords it first, `dd` drops it as it deletes a message, `u` takes the last one back, `q` closes. `,e` shows
+the tree of the place you are in: the file tree in nvim, yazi in zsh and, in the tab of mail or Slack, the
+sidebar of views and unread conversations (`l` or Enter opens, or switches a filter, `R` reads the counts
+again, `q` closes, as in the file tree; `g/` there narrows a section as it narrows a list and stays, and `o`
+switches a section to its next order, a key no other layer has, so it joins no family). `?` lists the keys,
 searchable: `;?` in nvim (VS Code and Android Studio too), `C-a ?` in tmux, `g?` in fugitive's buffers, and
 `?` in normal mode in every picker; in zsh, where you type commands rather than press keys, `;?` lists the
 commands; `ctrl+/` shows / hides a picker's preview.

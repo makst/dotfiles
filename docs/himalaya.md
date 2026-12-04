@@ -123,7 +123,10 @@ Writing mail
    the account: the senders the sidebar tallied and the senders and recipients of the mail in the lists that are
    open (a sent mailbox gives your recipients), most mail first, never a no-reply address or your own; Tab steps,
    Enter takes one in place of what you typed after the last comma. Nowhere else in the buffer: the body has none.
-3. `:w` and `s` sends it, `d` saves it to the drafts. Sent, the buffer closes. `:q!` drops it.
+3. `:w` and `s` sends it, `d` saves it to the drafts. Sending closes the buffer at once and the mail waits
+   10 seconds before himalaya sends it; the message line says `Sending to Ada L. in 10 s  ·  u unsends`, and `u`
+   in the list or the reader during those seconds cancels it and opens the buffer again with the text. A draft
+   is saved at once. `:q!` drops the buffer.
 4. A saved draft: open the drafts (`;@`, or `:Mail drafts`) and press Enter on it. It opens for writing, its
    attachments as `Attach:` lines; `:w` sends it or saves it again, and the old draft goes to the trash.
 
@@ -318,7 +321,7 @@ In a list and in the reader (`;?` lists them):
 | `U` | not done: mark unread; then the next message |
 | `g/` | search the mailbox (the filters that are on stay on top of it) |
 | `gS` | save what the list shows (its search and the filters that are on) as a view, for `;@`, `:Mail` and `inbox` |
-| `u` | undo the last `e`, `s`, `U`, `M` or `dd` (ten deep, while nvim runs): the flags go back to what each message had, a moved or deleted one is found in the mailbox it went to by its Message-ID and moved back, and triage's suggestion and the task's title and note come back; not a message deleted from the trash |
+| `u` | while a sent mail waits its 10 seconds: unsend it, the text back in a buffer ([Writing mail](#writing-mail)). Else undo the last `e`, `s`, `U`, `M` or `dd` (ten deep, while nvim runs): the flags go back to what each message had, a moved or deleted one is found in the mailbox it went to by its Message-ID and moved back, and triage's suggestion and the task's title and note come back; not a message deleted from the trash |
 | `za` / `zR` / `zM` | open or fold the thread or run under the cursor / open every one / fold every one (list) |
 | `R` | reload the list |
 | `,e` | show / hide the sidebar (and move into it when showing) |
@@ -375,6 +378,11 @@ To look out for
 ---
 - **`has:attachment` isn't a search IMAP has**: over IMAP (Gmail) himalaya refuses it, in `g/` or as a filter.
   A search himalaya refuses leaves the list empty with himalaya's reason as its one line.
+- **A sent mail waits 10 seconds in nvim** before himalaya is given it, so `u` can take it back. Quitting nvim
+  in that time (`:qa`, closing the terminal normally) sends it at once and waits for himalaya, so a mail you
+  wrote to send is never lost by quitting; killing nvim or the Mac losing power in those 10 seconds does lose it:
+  it is neither sent nor saved as a draft. If himalaya refuses, the buffer opens again with the text and the
+  error is shown. The wait is `send_delay` in `user/himalaya/mail.lua`.
 - **Triage sends your mail to Claude**: the first 60 lines of each unread mail and Slack conversation go to
   Anthropic in the batch (`batch.md` shows exactly what). On a work Mac, check that's allowed before running
   it; `inbox_triage slack` or `mail` limits it to one.
@@ -441,6 +449,11 @@ To look out for
 
 Decisions
 ---
+- **Send waits 10 seconds, nvim holds the mail**: himalaya sends the moment it is given a message and has no
+  unsend, so the only place to take a mail back is before it is handed over. The buffer closes at once (so it
+  feels sent) and `u`, the key that already takes `e`, `s`, `U`, `M` and `dd` back, comes first while a mail
+  waits. Quitting nvim sends it at once rather than asking: the question would be one more prompt on every exit,
+  and the mail was written to go. A draft isn't held, since saving one is safe.
 - **Triage from the shell only, one call without tools**: what it spends stays yours to predict, so nvim never
   starts it, and it is one `claude -p` turn with no tools, MCPs, settings or hooks, a hard budget and a capped
   batch, its cost logged. Not `agent_ask`: that's an interactive agent for a conversation, and it doesn't report

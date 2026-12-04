@@ -190,6 +190,13 @@ local function unseen(text)
   return (text:gsub('\226\128[\139\140]', ''):gsub('\239\187\191', ''):gsub('\205\143', ''):gsub('\194\173', ''))
 end
 
+-- parse_address(text): one address of a header as { name, email }: Name <ada@example.com>, "Name" <…> or a bare one
+local function parse_address(text)
+  local name, email = text:match('^"?(.-)"?%s*<([^>]+)>$')
+  if email then return { name = name ~= '' and name or nil, email = email } end
+  return { email = text }
+end
+
 -- addresses(list): the addresses as a To:, Cc: or Bcc: line holds them (senders.address)
 local function addresses(list) return table.concat(vim.tbl_map(senders.address, list or {}), ', ') end
 
@@ -1267,6 +1274,12 @@ local function settled(list)
   if inflight[list] == 0 and lists[list] then sync.reload(list) end
 end
 
+-- pending: the mails Send has closed the buffer of and himalaya has not been given yet, the newest last, each
+-- { state, lines, cursor, split, timer, sending, sent, send } (finish): u takes the newest back into a buffer
+-- (undo_send), and the timer, send_delay milliseconds after Send, hands it to himalaya; quitting nvim hands it
+-- over at once (the VimLeavePre autocmd at undo_send)
+local pending, send_delay = {}, 10000
+
 -- undos: what u takes back, the newest last, at most 10 (per nvim): each step { text, account, list, before,
 -- removed, key, inverse, side }: text what was done, before the envelopes as they were, removed whether they left
 -- the list, key the list's list_key then, inverse the queue items that put the mailbox back (flag_back, move_back), side() what puts back
@@ -1392,6 +1405,8 @@ end
 -- himalaya is asked to put them back (the flags as they were; a moved or deleted message moved back from where
 -- it went), and what was kept about them beside the mailbox comes back too
 function M.undo()
+  -- a mail still waiting to go comes first: it is the newest thing done, and the one that can't wait
+  if M.undo_send() then return end
   local step = table.remove(undos)
   if not step then return vim.notify('Nothing to undo', vim.log.levels.INFO) end
   local list, state = step.list, lists[step.list]
@@ -1878,6 +1893,66 @@ function M.edit(list, env)
   end)
 end
 
+-- close_write(buf): the write buffer and its windows closed, whether or not it was saved
+local function close_write(buf)
+  if not vim.api.nvim_buf_is_valid(buf) then return end
+  vim.bo[buf].modified = false
+  for _, w in ipairs(vim.fn.win_findbuf(buf)) do
+    if #vim.api.nvim_tabpage_list_wins(vim.api.nvim_win_get_tabpage(w)) > 1 or #vim.api.nvim_list_tabpages() > 1 then
+      vim.api.nvim_win_close(w, true)
+    end
+  end
+  if vim.api.nvim_buf_is_valid(buf) then vim.api.nvim_buf_delete(buf, { force = true }) end
+end
+
+-- undo_send(): u while a mail Send closed is still waiting (the newest, send_delay after Send): it isn't sent, and
+-- opens again in a buffer with its text, the cursor where it was. Returns whether there was one, so u goes on to
+-- undo e, s, U, M and dd when there was none.
+function M.undo_send()
+  local p
+  while #pending > 0 do
+    p = table.remove(pending)
+    if not (p.sent or p.sending) then break end
+    p = nil
+  end
+  if not p then return false end
+  if p.timer then
+    p.timer:stop()
+    p.timer:close()
+    p.timer = nil
+  end
+  open_write(p.lines, p.state, p.split, p.cursor)
+  vim.notify('Unsent: the message is back in its buffer', vim.log.levels.INFO)
+  return true
+end
+
+-- quitting nvim while a Send waits hands it to himalaya at once (pending), and waits for the answer: the mail
+-- was written to be sent, and :qa shouldn't lose it
+vim.api.nvim_create_autocmd('VimLeavePre', { group = vim.api.nvim_create_augroup('user.himalaya.pending', { clear = true }),
+  callback = function()
+    local waiting = {}
+    for _, p in ipairs(pending) do
+      if not p.sent and not p.sending then
+        if p.timer then
+          p.timer:stop()
+          p.timer:close()
+          p.timer = nil
+        end
+        table.insert(waiting, p)
+        p.send()
+      end
+    end
+    pending = {}
+    if #waiting > 0 then
+      vim.wait(60000, function()
+        for _, p in ipairs(waiting) do
+          if not p.sent then return false end
+        end
+        return true
+      end, 50)
+    end
+  end })
+
 -- with_thread(raw, thread): the raw message with the In-Reply-To and References of a draft's thread on top, so
 -- a reply written again still answers its thread (message compose, which builds it, has no flag for them)
 local function with_thread(raw, thread)
@@ -1893,7 +1968,8 @@ end
 -- to himalaya (message compose, or reply / forward of the message it started from, which keeps the thread and a
 -- forward's attachments). A draft written again is built by message compose, given its thread's headers
 -- (with_thread) and sent or saved as it is (message send / add, send leaving Bcc out of what goes out); the
--- old draft then goes to the trash. Done, the buffer closes and the list it came from reloads.
+-- old draft then goes to the trash. Done, the buffer closes and the list it came from reloads. A draft is saved
+-- at once; a Send waits send_delay first, the buffer already closed, so that u can take it back (undo_send).
 function M.finish(buf)
   local state = writes[buf]
   if not state then return end
@@ -1935,14 +2011,32 @@ function M.finish(buf)
     end
     vim.list_extend(args, { '--attach', file })
   end
-  local body_file = vim.fn.tempname()
-  vim.fn.writefile(vim.list_slice(lines, body_start), body_file)
-  vim.list_extend(args, { '--body-file', body_file })
-  if not draft then vim.list_extend(args, choice == 1 and { '--send' } or { '--save', 'drafts' }) end
-  local function done()
-    vim.fn.delete(body_file)
-    -- on a store a sent message or a draft is only queued until a sync delivers it, so the sync is run now and
-    -- the message says which it was
+  -- go(on_done, on_fail): hands the headers and the body (written to a file of its own now) to himalaya
+  local function go(on_done, on_fail)
+    local body_file = vim.fn.tempname()
+    vim.fn.writefile(vim.list_slice(lines, body_start), body_file)
+    local full = vim.list_extend(vim.deepcopy(args), { '--body-file', body_file })
+    if not draft then vim.list_extend(full, choice == 1 and { '--send' } or { '--save', 'drafts' }) end
+    local function done()
+      vim.fn.delete(body_file)
+      on_done()
+    end
+    local function failed(msg)
+      vim.fn.delete(body_file)
+      if on_fail then on_fail(msg) end
+    end
+    if not draft then return run(state.account, full, done, { on_fail = failed }) end
+    run(state.account, full, function(raw)
+      local put = choice == 1 and { 'message', 'send' } or { 'message', 'add', '-m', box(state.account, state.mailbox), '-f', 'seen', '-f', 'draft' }
+      run(state.account, put, function()
+        -- sent or saved anew: the old draft goes, and the buffer closes even if that fails
+        run(state.account, { 'message', 'delete', '-m', box(state.account, state.mailbox), state.id }, done, { quiet = true, on_fail = done })
+      end, { stdin = with_thread(raw, state.thread), on_fail = failed })
+    end, { raw = true, on_fail = failed })
+  end
+  -- finished(): on a store a sent message or a draft is only queued until a sync delivers it, so the sync is run now
+  -- and the message says which it was; then the list it came from reads again
+  local function finished()
     if stores[state.account] then
       sync.now(state.account, function(ok)
         vim.notify(ok and (choice == 1 and 'Sent' or 'Saved to the drafts') or
@@ -1952,25 +2046,45 @@ function M.finish(buf)
     else
       vim.notify(choice == 1 and 'Sent' or 'Saved to the drafts', vim.log.levels.INFO)
     end
-    if vim.api.nvim_buf_is_valid(buf) then
-      vim.bo[buf].modified = false
-      for _, w in ipairs(vim.fn.win_findbuf(buf)) do
-        if #vim.api.nvim_tabpage_list_wins(vim.api.nvim_win_get_tabpage(w)) > 1 or #vim.api.nvim_list_tabpages() > 1 then
-          vim.api.nvim_win_close(w, true)
-        end
-      end
-      if vim.api.nvim_buf_is_valid(buf) then vim.api.nvim_buf_delete(buf, { force = true }) end
-    end
     if state.list and lists[state.list] then M.reload(state.list) end
   end
-  if not draft then return run(state.account, args, done) end
-  run(state.account, args, function(raw)
-    local put = choice == 1 and { 'message', 'send' } or { 'message', 'add', '-m', box(state.account, state.mailbox), '-f', 'seen', '-f', 'draft' }
-    run(state.account, put, function()
-      -- sent or saved anew: the old draft goes, and the buffer closes even if that fails
-      run(state.account, { 'message', 'delete', '-m', box(state.account, state.mailbox), state.id }, done, { quiet = true, on_fail = done })
-    end, { stdin = with_thread(raw, state.thread) })
-  end, { raw = true })
+  if choice == 2 then
+    -- a draft is saved at once, and the buffer closes with it
+    return go(function()
+      close_write(buf)
+      finished()
+    end)
+  end
+  -- Send: the buffer closes and the mail waits send_delay for u (undo_send); then himalaya sends it
+  local lines_kept, cursor = lines, vim.api.nvim_win_get_cursor(0)
+  local shown = vim.api.nvim_get_current_buf() == buf
+  close_write(buf)
+  local p = { state = state, lines = lines_kept, cursor = shown and cursor or { 1, 0 }, split = state.list and 'belowright split' or 'tabnew' }
+  p.send = function()
+    p.timer = nil
+    p.sending = true
+    local function over()
+      p.sending, p.sent = false, true
+      for i, x in ipairs(pending) do
+        if x == p then table.remove(pending, i) break end
+      end
+    end
+    go(function()
+      over()
+      finished()
+    end, function()
+      -- himalaya refused (its error is shown): the text comes back in a buffer, not lost
+      over()
+      open_write(p.lines, p.state, p.split, p.cursor)
+    end)
+  end
+  table.insert(pending, p)
+  p.timer = vim.defer_fn(function()
+    if not p.sent and not p.sending then p.send() end
+  end, send_delay)
+  local first = to[1] and parse_address(to[1]) or {}
+  vim.notify('Sending to ' .. (sender_name(first) ~= '' and sender_name(first) or to[1]) .. (#to > 1 and (' +' .. (#to - 1)) or '') ..
+    ' in ' .. (send_delay / 1000) .. ' s  ·  u unsends', vim.log.levels.INFO)
 end
 
 -- pick_mailbox([title, on_pick, account]): the mailboxes of every account (or of one) in a picker, as

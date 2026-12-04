@@ -9,9 +9,11 @@
 -- is every kind again. `slack <name>` opens the unread list with it alone on. The name is what the sidebar and
 -- the list's bar show.
 -- Any other line is a view, a list saved under a name, its source unread, triage (unread, grouped by what
--- inbox_triage suggested), threads, saved (Later), a #channel, a conversation's id, or a search in Slack's
+-- inbox_triage suggested), threads, saved (Later), scheduled (the messages waiting to go, after :w and Later; dd
+-- cancels one; slackcli needs an app token for it), a #channel, a conversation's id, or a search in Slack's
 -- language (g/): listed first in ;#, opened by name with :Slack / `slack`, and in the sidebar under Views, except
 -- the triage source (its Triage section stands for it) and the view named todo (the last entry of Triage).
+-- A Mac's own ~/.config/dotfiles/slack-views.lua is never rewritten: add the scheduled line by hand, as for todo.
 -- gS adds its line before the closing brace: keep that on a line of its own.
 -- checks/nvim.lua ("views") checks this starting set: every workspace '*' (the repo can't name one), each name
 -- used once.
@@ -24,4 +26,5 @@ return {
   { 'threads', '*', 'threads' },
   { 'channels', '*', 'channels' },
   { 'saved', '*', 'saved' },
+  { 'scheduled', '*', 'scheduled' },
 }

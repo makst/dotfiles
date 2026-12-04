@@ -782,3 +782,51 @@ do
   end
 end
 count('completion', 1)
+
+-- later: user/slack/later.lua, the times Send later offers and reads: the short list (today 17:00 only while it is
+-- ahead, tomorrow 09:00, next Monday 09:00 at least two days away), what is typed (a clock, a day and a clock, a
+-- weekday, am/pm, a date; a time that passed or isn't one gives nil and a reason) and how a time is described.
+-- A fixed local Friday 10:00, so no clock or time zone of this machine matters.
+do
+  local ok, later = pcall(require, 'user.slack.later')
+  if not ok then
+    problem('later', 'user/slack/later.lua: ' .. tostring(later))
+  else
+    local function expect(what, got, want)
+      if not vim.deep_equal(got, want) then problem('later', what .. ' gave ' .. vim.inspect(got) .. ', not ' .. vim.inspect(want)) end
+    end
+    local function t(y, mo, d, h, mi) return os.time({ year = y, month = mo, day = d, hour = h, min = mi or 0, sec = 0 }) end
+    local friday = t(2026, 12, 4, 10)
+    expect('the fixture is a Friday', os.date('%a', friday), 'Fri')
+    local function labels(now) return vim.tbl_map(function(o) return o.label .. ' ' .. os.date('%d %H:%M', o.at) end, later.options(now)) end
+    expect('options on a Friday morning', labels(friday), { 'today 17:00 04 17:00', 'tomorrow 09:00 05 09:00', 'next Monday 09:00 07 09:00' })
+    expect('options after 17:00', labels(t(2026, 12, 4, 17, 30)), { 'tomorrow 09:00 05 09:00', 'next Monday 09:00 07 09:00' })
+    expect('options on a Sunday', labels(t(2026, 12, 6, 10)), { 'today 17:00 06 17:00', 'tomorrow 09:00 07 09:00', 'next Monday 09:00 14 09:00' })
+    expect('options on a Monday', labels(t(2026, 12, 7, 20)), { 'tomorrow 09:00 08 09:00', 'next Monday 09:00 14 09:00' })
+    local function parsed(text) local at, why = later.parse(text, friday) return at and os.date('%d %H:%M', at) or ('nil: ' .. tostring(why)) end
+    expect('a clock ahead is today', parsed('14:30'), '04 14:30')
+    expect('a clock gone is tomorrow', parsed('9:15'), '05 09:15')
+    expect('an hour', parsed('tomorrow 8'), '05 08:00')
+    expect('an hour and minutes', parsed('tomorrow 8:30'), '05 08:30')
+    expect('tmr', parsed('tmr 7'), '05 07:00')
+    expect('today', parsed('today 16'), '04 16:00')
+    expect('today gone', parsed('today 9'), 'nil: that time has passed')
+    expect('a weekday ahead', parsed('mon 9'), '07 09:00')
+    expect('the same weekday, gone, is next week', parsed('fri 9'), '11 09:00')
+    expect('the same weekday, ahead', parsed('Friday 17:00'), '04 17:00')
+    expect('next weekday', parsed('next fri 9'), '11 09:00')
+    expect('a long name', parsed('Wednesday 9am'), '09 09:00')
+    expect('pm', parsed('9pm'), '04 21:00')
+    expect('pm apart', parsed('tomorrow 9 pm'), '05 21:00')
+    expect('noon and midnight', { parsed('12pm'), parsed('12am') }, { '04 12:00', '05 00:00' })
+    expect('a day alone', parsed('tomorrow'), '05 09:00')
+    expect('a date', parsed('2026-12-24 08:00'), '24 08:00')
+    expect('not a time', parsed('soon'), 'nil: not a day: soon')
+    expect('a clock out of range', parsed('25:00'), 'nil: not a time: 25:00')
+    expect('describe today', later.describe(t(2026, 12, 4, 17), friday), 'today 17:00')
+    expect('describe tomorrow', later.describe(t(2026, 12, 5, 9), friday), 'tomorrow 09:00')
+    expect('describe later', later.describe(t(2026, 12, 7, 9), friday), 'Mon 7 Dec 09:00')
+    expect('describe next year', later.describe(t(2027, 1, 4, 9), friday), 'Mon 4 Jan 2027 09:00')
+  end
+end
+count('later', 1)
