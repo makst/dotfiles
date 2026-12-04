@@ -14,10 +14,10 @@
 -- A list's lines are rows of one or more envelopes (arrange: threads, runs of one sender's mails; za opens
 -- one). u takes the last action back (undos). Opening a message marks nothing: it stays
 -- unread until e (read), s (starred and read) or U (unread) says what was done with it. An action (mark, star,
--- move, delete) is done in the list and the reader first, which show the next message at once (but e: it stays), and then asked of
+-- move, delete) is done in the list and the reader first, which show the next message at once (but e and s: it stays), and then asked of
 -- himalaya; if that fails, the list is reloaded and the error shown. Writing is a buffer of headers and a body; :w asks whether to send it or save it to the drafts, and
 -- himalaya builds the message (encoding, threading headers, the answered flag, a forward's attachments). Enter
--- in the drafts writes a saved draft again; an action on the message being read goes on to the next one, except e. A
+-- in the drafts writes a saved draft again; an action on the message being read goes on to the next one, except e and s. A
 -- view (this Mac's ~/.config/dotfiles/himalaya-views.lua) is a mailbox opened with a search; gS saves the
 -- list's search as one.
 --
@@ -44,7 +44,7 @@ local triage = require('user.messages.triage')
 local tasks = require('user.messages.tasks')
 
 -- lists[buf] = { account, mailbox, page, query, envelopes, reader, drafts, loading, stayed }: a list buffer's state; reader is
--- its reader, stayed the message e took out of the list while the reader stayed on it (act), loading true while himalaya is asked (reload), drafts true when the mailbox is the account's drafts (Enter writes a message there instead of reading it)
+-- its reader, stayed the message e or s took out of the list while the reader stayed on it (act), loading true while himalaya is asked (reload), drafts true when the mailbox is the account's drafts (Enter writes a message there instead of reading it)
 -- readers[buf] = { list, id, html, msg, links }: a reader buffer's state, list being the list it was opened from,
 -- msg the message as himalaya read it (laid out again on a resize), links its links as layout put them ({ line,
 -- from, to, url }, for gx)
@@ -1181,7 +1181,7 @@ function M.step(delta)
   for i, env in ipairs(envs) do
     if env.id == ctx.ids[1] then to = i + delta end
   end
-  -- the message e took out of the list while the reader stayed on it: on from where it was
+  -- the message e or s took out of the list while the reader stayed on it: on from where it was
   if not to and state.stayed and state.stayed.id == ctx.ids[1] then
     local follows = #envs + 1
     for i, env in ipairs(envs) do
@@ -1234,7 +1234,7 @@ end
 -- shows the list's next one at once, found by id, so a mailbox is gone through one decision per message; else
 -- the list's cursor goes on to the row after the ones acted on (a row that left the list makes room for it).
 -- Without a next one (the end of the page), a message moved or deleted closes the reader that showed it, and
--- one starred or marked stays in it. With ctx.stay (e), nothing moves: the reader keeps showing its message and
+-- one starred or marked stays in it. With ctx.stay (e, s), nothing moves: the reader keeps showing its message and
 -- the cursor its line, and when the message left the list, state.stayed = { id, next } says which one followed
 -- it, for ]] and [[ (step). When the last action in flight on the list has finished, or one failed
 -- (himalaya's error is shown), the list is asked again so it is what the mailbox is. step, when the action can
@@ -1529,11 +1529,13 @@ end
 
 -- star(): s: stars the messages and marks them read, as a task is handled (it lives in the starred view, not
 -- among the unread); when they're all starred already, takes the star away and leaves them read. On a folded
--- thread or run the newest mail alone gets the star, so it is one task, and all its mails are read.
+-- thread or run the newest mail alone gets the star, so it is one task, and all its mails are read. Nothing
+-- moves after it (ctx.stay, see act), as after e.
 function M.star()
   local ctx = context()
   if not ctx then return end
   local n, back = #ctx.ids, side(ctx)
+  ctx.stay = true
   local all = true
   for _, env in ipairs(ctx.envelopes) do all = all and has_flag(env, 'flagged') end
   if all then

@@ -14,8 +14,8 @@
 -- The messages cache (user/messages/cache) keeps between sessions the conversations ;# lists (pick), each list's
 -- last answer and the names it shows, and each thread read; a list asks slackcli again (R).
 -- Opening a message doesn't mark it read, because Slack keeps one read cursor per channel, so marking one would
--- mark every message before it: `e` (done) moves the cursor up to the message on purpose. s on the message
--- being read goes on to the next one; e stays on it.
+-- mark every message before it: `e` (done) moves the cursor up to the message on purpose. After e or s the
+-- reader stays on the message; ]] goes on.
 local M = {}
 
 local ns = vim.api.nvim_create_namespace('user.slack')
@@ -30,7 +30,7 @@ local mrkdwn = require('user.slack.mrkdwn')
 -- end (older pages: a stack of them); more the unread conversations not read; loading true while slackcli is
 -- asked (reload), asked when it last was (os.time), dropped the rows ("channel/ts") actions took out since a
 -- reload began, acting the ones an action took out whose slackcli call hasn't returned (a reload keeps them out
--- of its answer too), again true when a reload is wanted after the one running, stayed the row e took out
+-- of its answer too), again true when a reload is wanted after the one running, stayed the row e or s took out
 -- while the reader stayed on it (after).
 -- A row is a message: { channel, cname, ts, thread_ts, user, text, replies, permalink }.
 -- readers[buf] = { list, row, msgs, at }: a reader's state: the thread of the list's row, its messages, and at[line]
@@ -1746,7 +1746,7 @@ function M.step(delta)
   for i, row in ipairs(rows) do
     if row_id(row) == here then to = i + delta end
   end
-  -- the row e took out of the list while the reader stayed on it: on from where it was
+  -- the row e or s took out of the list while the reader stayed on it: on from where it was
   if not to and state.stayed and state.stayed.id == here then
     local follows = #rows + 1
     for i, row in ipairs(rows) do
@@ -1762,7 +1762,7 @@ end
 -- after(ctx, drop[, stay]): what follows an action on a row: the rows drop(row) is true for leave the list
 -- (without asking slackcli again, which for what's unread is one call per conversation), and when the action
 -- was on the row the reader shows, the reader goes on to the next row left; without one, it closes. With stay
--- (e), the reader keeps showing what it shows and nothing moves: state.stayed = { id, next } says which row
+-- (e, s), the reader keeps showing what it shows and nothing moves: state.stayed = { id, next } says which row
 -- followed the one that left, for ]] and [[ (step). Actions are done
 -- on screen first and sent to Slack after (docs/slack.md, "To look out for"), so it returns undo(), which
 -- puts the rows back (and the reader on its row) when slackcli refuses, and settle(), to call when slackcli
@@ -1894,19 +1894,18 @@ end
 -- marks every older one too, and in a newest-first list those are below it, unseen; so the cursor goes to the
 -- conversation's newest message and all its rows leave the list. In a channel, it's marked read up to this
 -- message; in the saved items, it's completed. The reader keeps showing what it shows and the cursor stays (]]
--- goes on); called by s, it goes on to the next one. A search's results have no read state: e says so. Thread
+-- goes on), after s too. A search's results have no read state: e says so (s there only saves). Thread
 -- replies keep their own read state in Slack, which slackcli can't change: e marks the channel.
 function M.done(ctx)
   ctx = ctx or context()
   if not ctx then return end
-  local stay = not ctx.saving
   local state = lists[ctx.list]
   local row = ctx.row
   if not ctx.saving then triage.handled(triage.key_slack(ctx.ws, row.channel), 'read', about(ctx.ws, row)) end
   local here = row_id(row)
   if state.kind == 'saved' then
     tasks.finished(tasks.key_saved(ctx.ws, row.channel, row.ts))
-    local undo, settle = after(ctx, function(r) return row_id(r) == here end, stay)
+    local undo, settle = after(ctx, function(r) return row_id(r) == here end, true)
     return run(ctx.ws, { 'saved', 'complete', '--channel-id', row.channel, '--timestamp', row.ts }, function()
       settle()
       remember_undo({ ws = ctx.ws, cname = conv(ctx.ws, row), completed = { channel = row.channel, ts = row.ts },
@@ -1915,11 +1914,10 @@ function M.done(ctx)
     end, { on_fail = undo })
   end
   if state.kind == 'search' then
-    if stay then return vim.notify('A search result: nothing to mark read here', vim.log.levels.INFO) end
-    return after(ctx)
+    return vim.notify(ctx.saved and 'Saved for later' or 'A search result: nothing to mark read here', vim.log.levels.INFO)
   end
   if state.kind == 'threads' then
-    local undo, settle = after(ctx, function(r) return row_id(r) == here end, stay)
+    local undo, settle = after(ctx, function(r) return row_id(r) == here end, true)
     remember_undo({ ws = ctx.ws, cname = conv(ctx.ws, row), rows = undo })
     return settle() -- nothing is asked of Slack, so nothing is in flight
   end
@@ -1931,7 +1929,7 @@ function M.done(ctx)
     end
   end
   local restore = inbox and forget(ctx.ws, row.channel) or function() end
-  local undo, settle = after(ctx, inbox and function(r) return r.channel == row.channel end or nil, stay)
+  local undo, settle = after(ctx, inbox and function(r) return r.channel == row.channel end or nil, true)
   run(ctx.ws, { 'conversations', 'mark-read', row.channel, '--ts', ts, '--yes' }, function(data)
     settle()
     if not inbox then forget(ctx.ws, row.channel) end
@@ -1965,7 +1963,7 @@ end
 
 -- save(): s, the message (in a reader: the one on the cursor's line) added to Later as a to-do and then marked
 -- read as e marks it (done(ctx): in what's unread the whole conversation), since a task is handled: it lives in
--- Later, not among the unread, with triage's title when it suggested the task (user/messages/triage). In Later itself it's only saved again; then the next one.
+-- Later, not among the unread, with triage's title when it suggested the task (user/messages/triage). In Later itself it's only saved again. Nothing moves after it, as after e.
 function M.save(ctx)
   ctx = ctx or context()
   if not ctx then return end
@@ -1982,7 +1980,6 @@ function M.save(ctx)
     ctx.saved = { channel = ctx.msg.channel, ts = ts }
     if lists[ctx.list] and lists[ctx.list].kind ~= 'saved' then return M.done(ctx) end
     vim.notify('Saved for later', vim.log.levels.INFO)
-    after(ctx)
   end)
 end
 

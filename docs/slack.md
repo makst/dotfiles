@@ -54,7 +54,7 @@ What it is
   shows what Slack has; only the conversations `;#` lists are kept, as listing them takes minutes.
 - **The keys are mail's.** The same action has the same key as in [himalaya](himalaya.md#keys): `e` done, `s`
   a task (for later), `U` unread, `r` reply, `g/` search, `]]` the next message. Going through what's unread is
-  going through an inbox: one key per message, and `]]` (or `s`, by itself) goes on to the next one.
+  going through an inbox: one key per message, and `]]` goes on to the next one.
 
 Once per Mac
 ---
@@ -81,8 +81,8 @@ Going through what's unread
    list takes the focus), `R` reads the counts again, `,e` hides it.
    Enter on the first message: its thread opens below. Then one key per message: `e` done, `r` and `:w` `s` to
    answer in the thread, `s` to do later (saved, then read as `e` marks it), `+` to react (`-` takes it back),
-   `]]` to go on or skip it. `s` opens the next one by itself; after `e` the reader keeps showing the thread
-   and the cursor stays, until `]]` ([himalaya](himalaya.md#decisions), "But `e` stays"); `u` takes the last
+   `]]` to go on or skip it. After `e` or `s` the reader keeps showing the thread
+   and the cursor stays, until `]]` ([himalaya](himalaya.md#decisions), "But `e` and `s` stay"); `u` takes the last
    one back.
 3. `e` is done with the whole conversation: it's marked read and all its messages leave the list, the older
    ones further down too. Slack keeps one read cursor per channel, so marking one message marks every older
@@ -170,7 +170,7 @@ In a list and in the reader (`;?` lists them):
 | `r` | reply in the message's thread |
 | `c` | write a new message in the message's channel |
 | `e` | done: in the unread lists, the whole conversation marked read and its messages gone from the list; in a channel, read up to here; in Later, completed. The reader keeps showing it and the cursor stays (`]]` goes on, also from a conversation that left the list); in a search's results there is nothing to mark, and it says so |
-| `s` | a task: save for later (a to-do in Later), then mark read as `e` does (in the unread lists the whole conversation; in Later it's only saved); in `triage` the message the suggestion named is saved; then the next message |
+| `s` | a task: save for later (a to-do in Later), then mark read as `e` does (in the unread lists the whole conversation; in Later it's only saved); in `triage` the message the suggestion named is saved; the reader keeps showing it and the cursor stays, as after `e` |
 | `e` / `s` on a selection | the same for each conversation in it (`vip` in `triage`: a group) |
 | `U` | the channel marked unread from this message on; then the next message |
 | `u` | undo the last `e`, `s` or `U` (ten deep, while nvim runs): the channel's read cursor goes back to where Slack had it, what `s` saved leaves Later (what `e` completed in Later is reopened) and the rows come back; the message line after each of them says `u undoes` |
