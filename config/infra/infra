@@ -17,8 +17,12 @@
 # environment shown is in $INFRA_ENV, a file --env writes (empty: the first tab).
 #
 # A line's key is the path to it, "|"-separated, nothing a shell would read (fzf puts it into the keys'
-# commands): T|<team>, S|<team>|<app>, R|<team>|<app>|<kind>|<name>. <team> is - for services no team owns,
-# <app> is Argo CD's name for the service in one environment.
+# commands): T|<team>, S|<team>|<app>, R|<team>|<app>|<kind>|<name>[|<location>]. <team> is - for services no
+# team owns, <app> the catalog's id for the service in one environment (Argo CD's name for a k8s one), and
+# <location> the region of a Google Cloud service's member (a Cloud Run service runs in several). Google
+# Cloud's services (Cloud Functions codebases, Cloud Run, App Engine, Cloud SQL, Memorystore) are lines
+# like the k8s ones, with their kind in a column; going into one lists its members from the catalog. Only
+# c, f and R act on them for now; the logs, shells and pages are kubectl's and Argo CD's.
 source ${0:A:h}/../tmux/picker.zsh
 
 # kubectl logs in to GKE through gke-gcloud-auth-plugin, in gcloud's own bin (zsh/.exports adds it for the
@@ -28,18 +32,37 @@ gcloud_bin=${HOMEBREW_PREFIX:-/opt/homebrew}/share/google-cloud-sdk/bin
 [[ -d $gcloud_bin && ${path[(I)$gcloud_bin]} -eq 0 ]] && path+=($gcloud_bin)
 
 catalog=${XDG_STATE_HOME:-$HOME/.local/state}/infra/catalog.json
-config=$HOME/.config/dotfiles/infra.json
+config=${INFRA_CONFIG:-$HOME/.config/dotfiles/infra.json}
 self=${0:A}
 
-# key <key>: sets level, team, app, kind and name from a line's key, and, for a service, the catalog's fields:
-# svc (its JSON), sname, env, ctx, ns and repo
+# key <key>: sets level, team, app, kind, name and loc from a line's key, and, for a service, the catalog's
+# fields: svc (its JSON), sname, skind (k8s, function, run, …), env, ctx, ns, repo and project
 key() {
   local -a f=("${(@ps:|:)1}")
-  level=$f[1] team=$f[2] app=$f[3] kind=$f[4] name=$f[5]
+  level=$f[1] team=$f[2] app=$f[3] kind=$f[4] name=$f[5] loc=$f[6]
   [[ -n $app ]] || return 0
   svc=$(jq -c --arg app $app '.services[] | select(.app == $app)' $catalog)
-  local -a v=("${(@f)$(jq -r '.name, .env, .context, .namespace, .repo' <<< $svc)}")
-  sname=$v[1] env=$v[2] ctx=$v[3] ns=$v[4] repo=$v[5]
+  local -a v=("${(@f)$(jq -r '.name, .kind // "k8s", .env, .context, .namespace, .repo, .project' <<< $svc)}")
+  sname=$v[1] skind=$v[2] env=$v[3] ctx=$v[4] ns=$v[5] repo=$v[6] project=$v[7]
+}
+
+# k8s_only: stops a key that needs kubectl, with a message, on a service that isn't in Kubernetes
+k8s_only() {
+  [[ $skind == k8s ]] && return 0
+  say "$sname is $(kind_name $skind): only c, f and R work on it for now"
+  exit 0
+}
+
+# kind_name <kind>: the catalog's kind, as a person says it
+kind_name() {
+  case $1 in
+    (function) print -r -- 'a Cloud Functions codebase' ;;
+    (run) print -r -- 'a Cloud Run service' ;;
+    (appengine) print -r -- 'an App Engine service' ;;
+    (sql) print -r -- 'a Cloud SQL instance' ;;
+    (redis) print -r -- 'a Memorystore instance' ;;
+    (*) print -r -- 'in Kubernetes' ;;
+  esac
 }
 
 # k <kubectl args…>: kubectl in the service's cluster and namespace
@@ -63,7 +86,24 @@ jq_lib='
     | if $s < 3600 then "\($s / 60 | floor)m" elif $s < 86400 then "\($s / 3600 | floor)h"
       else "\($s / 86400 | floor)d" end end;
   def grey: "\u001b[90m\(.)\u001b[0m";
-  def owned($team): if $team == "-" then .teams == [] else .teams | index($team) end;'
+  def owned($team): if $team == "-" then .teams == [] else .teams | index($team) end;
+  # a service needing a look: Unknown is what Cloud Run and App Engine always are (Asset Inventory gives
+  # them no state), so it counts as fine
+  def bad: .health | IN("Healthy", "Unknown") | not;
+  # the kind column: short, in its own colour
+  def kind_mark: (.kind // "k8s") as $k | {k8s: "34m k8s", function: "33m fn ", run: "36m run",
+    appengine: "35m gae", sql: "90m sql", redis: "90m redis"}[$k] // "90m \($k)"
+    | "\u001b[\(.[:3])\(.[3:] | pad(5))\u001b[0m";
+  # what a Google Cloud service is made of, where the health word says little
+  def members: (.resources | map(select(.kind != "Preview"))) as $m
+    | ($m | map(select(.state == "FAILED")) | length) as $failed
+    | ([.resources[] | select(.kind == "Preview")] | length) as $previews
+    | if .kind == "function" then "\($m | length) functions" + (if $failed > 0 then ", \($failed) failed" else "" end)
+      elif .kind == "run" then ([$m[].location] | unique | length) as $r
+        | (if $r > 1 then "\($r) regions" else $m[0].location // "" end)
+          + (if $previews > 0 then ", \($previews) previews" else "" end)
+      elif .kind == "appengine" then $m[0].location // ""
+      else ($m[0].state // "" | ascii_downcase) end;'
 
 # envs: the environments, one per line, in the tabs' order: as infra.json's clusters name them, the ones
 # called prod… last, so the picker opens on another; then any only the catalog has
@@ -101,8 +141,9 @@ moved() {
     (T) jq -e --arg team $f[2] --arg env "$(current_env)" "$jq_lib"'
           any(.services[]; .env == $env and owned($team))' $catalog > /dev/null && print -r -- $1 ;;
     (S) local app=$(jq -r --arg team $f[2] --arg app $f[3] --arg env "$(current_env)" "$jq_lib"'
-          (.services[] | select(.app == $app) | .name) as $name
-          | first(.services[] | select(.env == $env and .name == $name and owned($team)) | .app) // ""' $catalog)
+          (.services[] | select(.app == $app)) as $s
+          | first(.services[] | select(.env == $env and .name == $s.name and .kind == $s.kind and owned($team))
+            | .app) // ""' $catalog)
         [[ -n $app ]] && print -r -- "S|$f[2]|$app" ;;
   esac
 }
@@ -114,20 +155,37 @@ list() {
   case $f[1] in
     ('')
       jq -r --arg env "$(current_env)" "$jq_lib"'
-        [.services[] | select(.env == $env) | (.teams | if . == [] then ["-"] else . end)[] as $t | {t: $t, h: .health, n: .name}]
-        | group_by(.t) | map({t: .[0].t, n: (map(.n) | unique | length), bad: map(select(.h != "Healthy")) | length})
+        [.services[] | select(.env == $env) | (.teams | if . == [] then ["-"] else . end)[] as $t
+          | {t: $t, bad: bad, n: .app}]
+        | group_by(.t) | map({t: .[0].t, n: (map(.n) | unique | length), bad: map(select(.bad)) | length})
         | sort_by(.t == "-", .t) | (map(.t | length) | max) as $w | .[]
-        | "T|\(.t)\t\(if .t == "-" then "no team" else .t end | pad($w))  \("\(.n) services" | grey)"
+        | "T|\(.t)\t\(if .t == "-" then "no team" else .t end | pad($w))  \("\(.n) service\(if .n == 1 then "" else "s" end)" | grey)"
           + (if .bad > 0 then "  \u001b[33m\(.bad) not healthy\u001b[0m" else "" end)' $catalog ;;
     (T)
       jq -r --arg team $f[2] --arg env "$(current_env)" "$jq_lib"'
-        [.services[] | select(.env == $env and owned($team))] | sort_by(.name)
+        [.services[] | select(.env == $env and owned($team))] | sort_by(.name, .kind)
         | (map(.name | length) | max) as $w | .[]
-        | "S|\($team)|\(.app)\t\(.name | pad($w))  \u001b[\(.health | colour)m●\u001b[0m \(.health)"
-          + (if .sync != "Synced" then "  \u001b[33m\(.sync)\u001b[0m" else "" end)
+        | "S|\($team)|\(.app)\t\(.name | pad($w))  \(kind_mark) \u001b[\(.health | colour)m●\u001b[0m "
+          + (if (.kind // "k8s") == "k8s" then .health
+               + (if .sync != "Synced" then "  \u001b[33m\(.sync)\u001b[0m" else "" end)
+             else members end)
           + "  \("\(.version)  \(.deployed | ago)" | grey)"' $catalog ;;
     (S)
       key $1
+      if [[ $skind != k8s ]]; then
+        # a Google Cloud service: its members as the catalog has them, the team shown first (a codebase is
+        # listed under every team that owns one of its functions), then the previews
+        jq -r --arg base "R|$f[2]|$f[3]" --arg team $f[2] "$jq_lib"'
+          .resources | sort_by(.kind == "Preview", ((.teams // []) | index($team) | not), .name)
+          | (map(.name | length) | max) as $w | .[]
+          | ((.teams // []) | index($team) or $team == "-") as $own
+          | "\($base)|\(.kind)|\(.name)|\(.location)\t"
+            + "\(.kind | pad(8)) " + (.name | pad($w) | if $own then . else grey end) + "  "
+            + (if .state == "FAILED" then "\u001b[31m● failed\u001b[0m  " elif .state == "" then ""
+               else "\u001b[32m●\u001b[0m " end)
+            + ("\(.location)  \((.teams // []) | join(", "))" | grey)' <<< $svc
+        return
+      fi
       # pods first, live; then what Argo CD manages, the ones you look at most first
       k get pods -o json 2> /dev/null | jq -r --arg base "R|$f[2]|$f[3]" "$jq_lib"'
         # ready / all as kubectl counts them: the containers and the sidecars (init containers that keep
@@ -210,18 +268,31 @@ if [[ $1 == --keys ]]; then
       | [.[] | .name | select(IN($here[]) | not)] | unique | length' $catalog)
     (( elsewhere )) && elsewhere=" · +$elsewhere not in $(current_env)" || elsewhere=
   fi
-  if [[ -n $shown ]]; then
+  if [[ $shown == S\|* ]] && jq -e --arg app ${shown##*|} \
+      'any(.services[]; .app == $app and (.kind // "k8s") != "k8s")' $catalog > /dev/null; then
+    print -r -- "h back · [ ] env · c code · f agent · R reload"
+  elif [[ -n $shown ]]; then
     print -r -- "l opens · h back · [ ] env · t logs · s shell · o Argo CD · m metrics · c code · f agent · R reload$elsewhere"
   else
-    print -r -- 'l opens · [ ] env · R reload'
+    # the projects gcp.projects doesn't list, so a new one gets noticed
+    local unmapped=$(jq -r '.unmapped // [] | length' $catalog)
+    (( unmapped )) && unmapped=" · $unmapped Google Cloud projects not in infra.json" || unmapped=
+    print -r -- "l opens · [ ] env · R reload$unmapped"
   fi
   exit 0
 fi
 [[ -n $2 ]] && key $2
+# the keys that need kubectl or Argo CD stop here on a Google Cloud service; the picker's bindings ask --k8s
+# first, so the popup stays open
+[[ $1 == --(logs|shell|manifest|url) ]] && k8s_only
 case $1 in
   --list)
     list $2
     exit 0 ;;
+  --k8s)
+    # exits 0 for a line of a service in Kubernetes
+    [[ $skind == k8s ]]
+    exit ;;
   --enter)
     # into a team or a service, at its first line, without the filter that found it: it would hide the new
     # level's lines; on a pod its logs, on another resource its manifest. The label and the cursor wait for fzf's load event (--landing): with --track and --id-nth, which every
@@ -230,7 +301,9 @@ case $1 in
       (T|S) print -rl -- $2 '' > $INFRA_LANDING
             print -rn -- $2 > $INFRA_SHOWN
             print -r -- "clear-query+reload-sync($self --list '$2')" ;;
-      (R) [[ $kind == Pod ]] && print -r -- "become($self --logs '$2')" ||
+      # a Google Cloud service's member has nothing below it: the preview shows it
+      (R) [[ $skind == k8s ]] || exit 0
+          [[ $kind == Pod ]] && print -r -- "become($self --logs '$2')" ||
             print -r -- "become($self --manifest '$2')" ;;
     esac
     exit 0 ;;
@@ -260,7 +333,10 @@ case $1 in
     # the frame's label: the environment, in its tab's colour, and the path to the level
     local now=$(current_env) colour=34
     [[ $now == prod* ]] && colour=31
-    local label=" infra · "$'\e['"$colour;1m$now"$'\e[0m'"${shown:+ › ${${shown#*|}//|/ › }} "
+    # a Google Cloud service by its name: its id (kind:project:name) is for the keys
+    local trail=${${shown#*|}//|/ › }
+    [[ $shown == S\|*\|*:*:* ]] && trail="${trail% › *} › ${shown##*:}"
+    local label=" infra · "$'\e['"$colour;1m$now"$'\e[0m'"${shown:+ › $trail} "
     print -r -- "change-header($(tabs))+change-border-label($label)+pos($at)"
     exit 0 ;;
   --env)
@@ -290,6 +366,26 @@ case $1 in
     print -r -- "reload-sync($self --list '$(parent $2)')"
     exit 0 ;;
   --preview)
+    if [[ $level == [SR] && $skind != k8s ]]; then
+        # a Google Cloud service or member, from the catalog: Asset Inventory's view, up to 15 minutes old
+        jq -r --arg kind "$(kind_name $skind)" --arg r "$kind|$name|$loc" '
+          if $r == "||" then
+            "\(.name), \($kind) in \(.env)", "project \(.project)",
+            "repo \(if .repo == "" then "unknown" else .repo end)",
+            "teams \(if .teams == [] then "none" else .teams | join(", ") end)",
+            "last deployed \(if .deployed == "" then "unknown" else .deployed end)", "",
+            (.resources | group_by(.kind) | map("\(length) \(.[0].kind)") | join(", ")),
+            (.resources | map(select(.state == "FAILED")) | if length > 0 then "failed: \(map(.name) | join(", "))"
+              else empty end)
+          else
+            ($r | split("|")) as [$k, $n, $l]
+            | .resources[] | select(.kind == $k and .name == $n and .location == $l)
+            | "\(.name), \($k) in \($l)", "state \(if .state == "" then "unknown" else .state end)",
+              (if .url != "" then "url \(.url)" else empty end),
+              "teams \((.teams // []) | join(", "))"
+          end' <<< $svc
+        exit 0
+    fi
     case $level in
       (T) list "$2" | cut -f 2- ;;
       (S)
@@ -365,6 +461,10 @@ sh -c 'command -v bash > /dev/null && exec bash || exec sh'"
     dir=$(clone_of $repo) || exit 0
     local prompt="Look into $sname in $env: is it healthy, and if not, why? Argo CD application $app, cluster \
 $(jq -r .cluster <<< $svc), namespace $ns, kubectl context $ctx. Read only: change nothing in the cluster or the cloud."
+    [[ $skind == k8s ]] || prompt="Look into $sname in $env: is it healthy, and if not, why? It is \
+$(kind_name $skind) in the Google Cloud project $project: $(jq -r '[.resources[] | "\(.kind) \(.name) \
+(\(.location)\(if .state != "" then ", \(.state)" else "" end))"] | .[:40] | join("; ")' <<< $svc). Use gcloud \
+(logs: gcloud logging read). Read only: change nothing in the cloud."
     local error=$(cd $dir && zsh -i -c "agent check-$sname-$env ${(q)prompt}" 2>&1 > /dev/tty |
       grep -v "can't change option: zle")
     [[ -z $error ]] || say "agent: ${error//$'\n'/ }"
@@ -397,10 +497,10 @@ choice=$(list | picker infra \
   --preview "$self --preview {1}" --preview-window "$picker_preview,wrap" \
   --bind "enter:transform:$self --enter {1}" --bind "alt-l:transform:$self --enter {1}" \
   --bind "alt-h:transform:$self --back {1}" --bind "load:+transform:$self --landing" \
-  --bind "alt-t:transform:[[ {1} == [SR]* ]] && echo \"become($self --logs {1})\"" \
-  --bind "alt-s:transform:[[ {1} == [SR]* ]] && echo \"become($self --shell {1})\"" \
-  --bind "alt-o:transform:[[ {1} == [SR]* ]] && echo \"execute-silent($self --url {1} argocd)\"" \
-  --bind "alt-m:transform:[[ {1} == [SR]* ]] && echo \"execute-silent($self --url {1} metrics)\"" \
+  --bind "alt-t:transform:[[ {1} == [SR]* ]] && $self --k8s {1} && echo \"become($self --logs {1})\"" \
+  --bind "alt-s:transform:[[ {1} == [SR]* ]] && $self --k8s {1} && echo \"become($self --shell {1})\"" \
+  --bind "alt-o:transform:[[ {1} == [SR]* ]] && $self --k8s {1} && echo \"execute-silent($self --url {1} argocd)\"" \
+  --bind "alt-m:transform:[[ {1} == [SR]* ]] && $self --k8s {1} && echo \"execute-silent($self --url {1} metrics)\"" \
   --bind "alt-c:transform:[[ {1} == [SR]* ]] && echo \"become($self --code {1})\"" \
   --bind "alt-f:transform:[[ {1} == [SR]* ]] && echo \"become($self --agent {1})\"" \
   --bind "alt-r:transform:$self --refresh {1}" "$@")

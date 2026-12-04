@@ -1,10 +1,12 @@
 #!/bin/zsh -f
-# Usage: catalog (by hand for now; prints where it wrote the catalog)
+# Usage: catalog (the LaunchAgent runs it every 15 minutes; prints where it wrote the catalog)
 # What runs on the infrastructure, by team (docs/infra.md): every Argo CD application, read as Kubernetes objects
-# from the cluster Argo CD runs in (no Argo CD login needed, only kubectl read access there), joined with the
+# from the cluster Argo CD runs in (no Argo CD login needed, only kubectl read access there), and, where
+# infra.json has a gcp block, what runs on Google Cloud outside Kubernetes (Cloud Functions, Cloud Run, App
+# Engine, Cloud SQL, Memorystore), read from Cloud Asset Inventory in one search. Each is joined with the
 # GitHub team that owns it, found the way GitHub finds a pull request's reviewers: the CODEOWNERS of the repo
-# that holds the application's Helm values, matched against the folder they're in. Needs kubectl, gh (logged
-# in) and jq.
+# that holds its code or Helm values, matched against the folder they're in. Needs kubectl, gh (logged in),
+# jq, and gcloud for the gcp block.
 #
 # What it reads: ~/.config/dotfiles/infra.json, this Mac's (made from config/machine/infra.json by setup_machine):
 #   argocd.context    the kubectl context of the cluster Argo CD runs in
@@ -13,19 +15,36 @@
 #                     (prod, stg) and the kubectl context that reaches the cluster, for the logs and shells.
 #                     A cluster not listed keeps its own name as env and no context; Argo CD's own cluster
 #                     (in-cluster) gets argocd.context.
+#   gcp.scope         where to search: organizations/<id>, folders/<id> or projects/<id>
+#   gcp.projects      {<project id>: <env>}: only these projects' resources are listed; the others are counted
+#   gcp.previews      a regex for the names of branch deployments: removed from the name, they fold into the
+#                     service it leaves (nero-svc-feature-x → nero-svc), marked Preview
+#   gcp.repos         {<project id>: "owner/repo"}: the repo of that project's functions; its CODEOWNERS owns each
+#                     by a line for a folder named as the function (any case), else by its catch-all line.
+#                     Without one, a function with no codebase label is a service of its own. Cloud Run's
+#                     repository label names the repo of a service, under gcp.github_owner when it has no owner
+#   gcp.owners        {<service name>: <team> or [<team>…]}: owners for what no CODEOWNERS covers; wins
 #
 # What it writes, under ${XDG_STATE_HOME:-~/.local/state}/infra/:
-#   catalog.json  {at, services}; at is the run's time in epoch seconds. services: one per application,
-#                 [{app (Argo CD's name), name (the service's, app.kubernetes.io/name), env, cluster, context,
-#                 namespace, project, health Healthy|Degraded|Progressing|Missing|Suspended|Unknown, sync
-#                 Synced|OutOfSync|Unknown, version (the chart's), deployed (ISO time of the last deploy, or ""),
-#                 repo "owner/name" or "", path (the folder of its values in repo, or ""), teams (the owners'
-#                 team slugs, or users without the @), resources [{kind, name, namespace}]}].
-#   error         one line, "<date> <time> <reason>", there only while the last run failed.
+#   catalog.json  {at, services, unmapped}; at is the run's time in epoch seconds. services: one per application
+#                 or Google Cloud service, [{app (a unique id: Argo CD's name, or <kind>:<project>:<name>), kind
+#                 k8s|function|run|appengine|sql|redis, name (the service's, app.kubernetes.io/name; a
+#                 function's codebase), env, cluster, context, namespace, project (Argo CD's project; the
+#                 Google Cloud project), health Healthy|Degraded|Progressing|Missing|Suspended|Unknown, sync
+#                 Synced|OutOfSync|Unknown (k8s; "" otherwise), version (the chart's, or ""), deployed (ISO time
+#                 of the last deploy, or ""), repo "owner/name" or "", path (the folder of its values in repo, or
+#                 ""), teams (the owners' team slugs, or users without the @; a codebase's by how many of its
+#                 functions each owns), resources [{kind, name, namespace}; Google Cloud's also location,
+#                 state, url and teams]}]. unmapped: [{project, count}], what the search found in projects
+#                 gcp.projects doesn't list.
+#   error         one line, "<date> <time> <reason>", there only while the last run failed. When only the
+#                 Google Cloud search fails, the catalog is still written, with the last run's Google Cloud
+#                 services, and error says so.
 # A failed run keeps the last good catalog.
 
 dir=${XDG_STATE_HOME:-$HOME/.local/state}/infra
-config=$HOME/.config/dotfiles/infra.json
+# $INFRA_CONFIG: another infra.json, to try a change without touching this Mac's (with XDG_STATE_HOME elsewhere)
+config=${INFRA_CONFIG:-$HOME/.config/dotfiles/infra.json}
 mkdir -p $dir
 
 # fail <message>: keeps the last good catalog and leaves the reason in $dir/error
@@ -58,6 +77,7 @@ jq --slurpfile config $config '
     | ([$sources[] | select(.ref == "values") | .repoURL][0]
        // ([$sources[] | select(.repoURL | test("^https://github.com/")) | .repoURL][0]) // "") as $url
     | {app: .metadata.name,
+       kind: "k8s",
        name: (.metadata.labels["app.kubernetes.io/name"] // .metadata.name),
        env: ($clusters[$cluster].env // $cluster),
        cluster: $cluster,
@@ -76,9 +96,76 @@ jq --slurpfile config $config '
        resources: [.status.resources[]? | {kind, name, namespace: (.namespace // "")}]}]
 ' $tmp/apps.json > $tmp/services.json || fail 'jq could not read the applications'
 
+# Google Cloud, outside Kubernetes: one Cloud Asset Inventory search over the scope (about 20 s for an
+# organisation), grouped into services. When it fails, the last catalog's Google Cloud services stay
+gcp_error=
+print -r -- '{"services": [], "unmapped": []}' > $tmp/gcp.json
+scope=$(jq -r '.gcp.scope // empty' $config)
+if [[ -n $scope ]]; then
+  if (( ! $+commands[gcloud] )); then
+    gcp_error='gcloud is missing'
+  elif ! gcloud asset search-all-resources --scope=$scope --quiet --format=json \
+      --asset-types=cloudfunctions.googleapis.com/Function,run.googleapis.com/Service,appengine.googleapis.com/Service,sqladmin.googleapis.com/Instance,redis.googleapis.com/Instance \
+      --read-mask=name,assetType,displayName,location,labels,state,createTime,updateTime,additionalAttributes \
+      > $tmp/assets.json 2> $tmp/err; then
+    gcp_error="gcloud: $(grep -m1 ERROR $tmp/err || head -1 $tmp/err)"
+  elif ! jq --slurpfile config $config '
+      ($config[0].gcp) as $g | ($g.projects // {}) as $envs | ($g.previews // "") as $prev
+      | {"cloudfunctions.googleapis.com/Function": "function", "run.googleapis.com/Service": "run",
+         "appengine.googleapis.com/Service": "appengine", "sqladmin.googleapis.com/Instance": "sql",
+         "redis.googleapis.com/Instance": "redis"} as $kinds
+      | [.[] | . + {gp: (.name | capture("/projects/(?<p>[^/]+)/").p)}] as $all
+      | {unmapped: ($all | map(select($envs[.gp] == null)) | group_by(.gp)
+                     | map({project: .[0].gp, count: length}) | sort_by(-.count)),
+         services: [$all[] | select($envs[.gp] != null)
+           | $kinds[.assetType] as $k
+           # a 2nd-generation function is also a Cloud Run service: listed once, as the function
+           | select($k != "run" or (.labels["goog-managed-by"] // "") != "cloudfunctions")
+           | (.displayName // (.name | split("/") | last)) as $n
+           | ($prev != "" and ($n | test($prev))) as $preview
+           | (.labels.repository // "") as $label
+           | {kind: $k, env: $envs[.gp], project: .gp, member: $n, location: (.location // ""),
+              state: (.state // ""), time: (.updateTime // .createTime // ""),
+              url: (.additionalAttributes.statusUrl // ""), preview: $preview,
+              # a function without a codebase is in the default one of its repo; with no repo, it stands alone
+              group: (if $k == "function" then .labels["firebase-functions-codebase"]
+                        // (if ($g.repos // {})[.gp] then "default" else $n end)
+                      elif $k == "run" then (.labels.application // $n) | (if $prev != "" then sub($prev; "") else . end)
+                      else $n end),
+              repo: (if $k == "function" then ($g.repos // {})[.gp] // ""
+                     elif $label | contains("/") then $label
+                     elif $label != "" and ($g.github_owner // "") != "" then "\($g.github_owner)/\($label)"
+                     else "" end)}]
+           | group_by([.env, .kind, .project, .group])
+           | map(. as $m | $m[0] as $f
+             | {app: "\($f.kind):\($f.project):\($f.group)", kind: $f.kind, name: $f.group, env: $f.env,
+                cluster: "", context: "", namespace: "", project: $f.project,
+                health: (if any($m[]; .state == "FAILED") then "Degraded"
+                         elif all($m[]; .state | IN("ACTIVE", "READY", "RUNNABLE")) then "Healthy"
+                         elif any($m[]; .state | IN("DEPLOYING", "CREATING", "UPDATING")) then "Progressing"
+                         else "Unknown" end),
+                sync: "", version: "", deployed: ([$m[].time] | max), path: "",
+                repo: ([$m[].repo | select(. != "")][0] // ""),
+                resources: [$m[] | {kind: (if .preview then "Preview"
+                                           elif .kind == "function" then "Function"
+                                           elif .kind | IN("sql", "redis") then "Instance" else "Service" end),
+                                    name: .member, namespace: "", location, state, url}]
+                           | sort_by(.kind == "Preview", .name, .location)})}
+    ' $tmp/assets.json > $tmp/gcp.json 2> $tmp/err; then
+    gcp_error="jq could not read the Google Cloud resources: $(head -1 $tmp/err)"
+  fi
+fi
+if [[ -n $gcp_error ]]; then
+  # the last run's, so a lapsed gcloud login doesn't empty the list
+  jq '{services: [.services[] | select((.kind // "k8s") != "k8s")], unmapped: (.unmapped // [])}' \
+    $dir/catalog.json > $tmp/gcp.json 2> /dev/null ||
+    print -r -- '{"services": [], "unmapped": []}' > $tmp/gcp.json
+fi
+
 # each repo's CODEOWNERS, from wherever GitHub looks for it, all at once
 mkdir $tmp/owners
-for repo in ${(f)"$(jq -r '[.[].repo | select(. != "")] | unique[]' $tmp/services.json)"}; do
+for repo in ${(f)"$(jq -rn --slurpfile k $tmp/services.json --slurpfile g $tmp/gcp.json \
+    '[$k[0][].repo, $g[0].services[].repo | select(. != "")] | unique[]')"}; do
   {
     # gh prints GitHub's error to stdout too, so the file is kept only when the request worked. A repo
     # without one gets no owners: listing a repo's teams instead needs admin rights on it
@@ -95,10 +182,12 @@ for file in $tmp/owners/*(N); do
   jq -Rs --arg repo ${${file:t}/:/\/} '{($repo): .}' $file
 done | jq -s 'add // {}' > $tmp/owners.json
 
-# owners <path>: GitHub's rules, the last line whose pattern matches the folder wins. A pattern is a gitignore
+# owners: GitHub's rules, the last line whose pattern matches the file wins. A pattern is a gitignore
 # pattern: * is anything but /, ** anything, a / anywhere but at the end ties it to the repo's top, and one at
-# the end matches only folders
-jq --slurpfile owners $tmp/owners.json '
+# the end matches only folders. Google Cloud's services: a function by its folder, matched without case (a
+# 2nd-generation function's name is lower case), a codebase by its functions' teams, most functions first; a
+# service with a repo but no folder by the repo's catch-all line; gcp.owners before all of them
+jq --slurpfile owners $tmp/owners.json --slurpfile gcp $tmp/gcp.json --slurpfile config $config '
   def pattern_re:
     (test("/.") ) as $anchored
     | (endswith("/")) as $folder
@@ -107,14 +196,38 @@ jq --slurpfile owners $tmp/owners.json '
     | gsub("\\*\\*"; "\u0000") | gsub("\\*"; "[^/]*") | gsub("\u0000"; ".*")
     | (if $anchored then "^" else "(^|/)" end) + . + (if $folder then "/" else "(/|$)" end);
   def lines: split("\n") | map(sub("#.*"; "") | [splits("\\s+")] | map(select(. != "")) | select(length > 1));
+  def slugs: if . then .[1:] | map(sub("^@[^/]*/"; "") | sub("^@"; "")) else [] end;
   ($owners[0] | map_values(lines)) as $rules
+  # owners_of($repo; [files]; flags): the teams of the last line matching any of the files
+  | def owners_of($repo; $files; $flags):
+      [($rules[$repo] // [])[] | select(.[0] as $p | any($files[]; test($p | pattern_re; $flags)))] | last | slugs;
+  ($config[0].gcp.owners // {}) as $manual
+  # the folder lines of each function repo, by the name of the folder in lower case, the later line winning: a regex
+  # per line and function took a minute for a thousand functions
+  | ([$gcp[0].services[] | select(.kind == "function" and .repo != "") | .repo] | unique
+     | map({(.): (. as $r | reduce ($rules[$r] // [])[] as $l ({};
+         if $l[0] | test("^/?([^*?\\[\\]]+/)*[^/*?\\[\\]]+/$")
+         then . + {($l[0] | sub("/$"; "") | split("/") | last | ascii_downcase): ($l | slugs)} else . end))})
+     | add // {}) as $folders
   | map(. as $s
     | ((if $s.path == "" then "" else $s.path + "/" end) + "values.yaml") as $file
-    | . + {teams: ([($rules[$s.repo] // [])[] | select(.[0] as $p | $file | test($p | pattern_re))] | last
-                   | if . then .[1:] | map(sub("^@[^/]*/"; "") | sub("^@"; "")) else [] end)})
-  | {at: now | floor, services: .}
+    | . + {teams: owners_of($s.repo; [$file]; "")})
+  | . + [$gcp[0].services[] | . as $s
+    | if .kind == "function" then
+        owners_of(.repo; ["\u0000/\u0000"]; "") as $catchall
+        | .resources |= map(. + {teams: ($folders[$s.repo][.name | ascii_downcase] // $catchall)})
+        | . + {teams: [.resources[].teams[]] | group_by(.) | sort_by(-length) | map(.[0])}
+      elif .repo != "" then . + {teams: owners_of(.repo; ["\(.name)/main"]; "")}
+      else . + {teams: []} end
+    | if $manual[.name] then .teams = ([$manual[.name]] | flatten) else . end]
+  | {at: now | floor, services: ., unmapped: $gcp[0].unmapped}
 ' $tmp/services.json > $tmp/catalog.json || fail 'jq could not match the owners'
 
 mv $tmp/catalog.json $dir/catalog.json
-rm -f $dir/error
+if [[ -n $gcp_error ]]; then
+  print -r -- "$(date '+%F %T') $gcp_error (the Google Cloud services are the last run's)" > $dir/error
+  print -ru2 -- "catalog: $gcp_error"
+else
+  rm -f $dir/error
+fi
 print -r -- $dir/catalog.json
