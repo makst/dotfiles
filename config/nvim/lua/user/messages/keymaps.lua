@@ -3,7 +3,8 @@
 -- user/himalaya/keymaps; here it hides the sidebar again. ;? shows them all.
 --
 -- They are the file tree's keys where there is one (Enter and l open, q closes, R reads again), so the sidebar
--- is learnt with the tree; j/k, za and the rest are nvim's own.
+-- is learnt with the tree; j/k, za and the rest are nvim's own. g/ is the lists' search that narrows and stays
+-- (mail's and Slack's g/), here on one section; o has no family to join (docs/design.md, "Same key, every layer").
 local M = {}
 
 local function sidebar() return require('user.messages.sidebar') end
@@ -14,6 +15,8 @@ function M.sidebar_keys(buf)
   map('<CR>', function() sidebar().activate() end, 'open the entry in the list on the right (a section: fold it)')
   map('l', function() sidebar().activate() end, 'open the entry in the list on the right (a section: fold it)')
   map('R', function() sidebar().reload() end, 'read the counts again')
+  map('o', function() sidebar().cycle_order() end, "the section's next order (most unread, name, …)")
+  map('g/', function() sidebar().search() end, "search the section: narrows it, stays until an empty search")
   map('q', function() sidebar().close() end, 'close the tab')
   map('<leader>e', function() sidebar().hide() end, 'hide the sidebar')
 end

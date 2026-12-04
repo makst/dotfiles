@@ -46,7 +46,8 @@ What it is
   *Triage* section (what `inbox_triage` left, by group, and the todo view), the *Senders* of the newest inbox
   mail (most mails first; Enter lists one sender's mail grouped by the kind of mail it is) and each account's
   mailboxes with their unread counts, a mailbox below another (Gmail's nested labels, `notifications/jira`)
-  indented under it without the part they share, and `[Gmail]/` left out; `,e` shows and hides it.
+  indented under it without the part they share, and `[Gmail]/` left out; `,e` shows and hides it. `o` puts a
+  section of senders or mailboxes in its next order and `g/` narrows it by text.
 - **Writing is a buffer.** It starts with `To`, `Cc`, `Bcc`, `Subject` and `Attach` lines, then the body (a
   reply's quote under it); the bar above it and its status line say which account it goes out from and what
   it is (`gmail · reply to Ada L.`), as Slack's do. `:w` asks Send, Draft or Cancel. himalaya builds the
@@ -144,6 +145,17 @@ Going through a mailbox
    `vip` selects a group as in the `triage` view; the keys act as in any list. The senders are asked when the
    sidebar opens, on `R` and after a list of the account reloads, at most every 5 minutes; until the first
    answer, the last nvim's show.
+   The Senders and the mailboxes of each account are lists you can order and search. A dim line under the
+   header says how: `by most mail`. `o` on the header or any line of the section switches to its next order and
+   wraps: Senders go `most mail`, `most unread`, `newest` (by the sender's newest mail) and `name`; the
+   mailboxes go `server order` (the inbox first, nested labels indented), `most unread` and `name`, the last two
+   as a flat list with the full names. `g/` asks for text and narrows the section to what holds it, as you
+   type (`Esc` puts the previous text back): the Senders' name or address, over every sender of the 200 mails
+   and not only the 12 shown, with all matches listed; a mailbox's full name, matches flat. The line then reads
+   `by most unread · /ji`, or `nothing matches /ji`. Lower case matches any case, a capital makes it exact.
+   The narrowing stays through refreshes, opening a list and hiding the sidebar, until an empty `g/` clears
+   it; each account and each section has its own. The order is kept for the next nvim. Filters and Triage have
+   neither: `o` and `g/` only say so.
 3. Enter on the first message, then one key per message: `e` done, `dd` not wanted, `r` / `a` and `:w` `s` to
    answer, `s` to do later, `U` to come back to, `M` to file it. `dd`, `U` and `M` open the next message (which
    marks nothing); after `e` or `s` the message stays in the reader, and `]]` goes on or skips one.
@@ -250,6 +262,16 @@ Everywhere in nvim:
 | `;@` | pick a saved view or a mailbox of any account and list it |
 | `,@` | write a new message (asks the account, outside a list) |
 
+In the sidebar (`C-w h`, `;?` lists them):
+
+| Key | Does |
+|---|---|
+| `Enter` / `l` | open the entry as the list on the right (a section: fold it) |
+| `o` | the section's next order, wrapping (Senders, mailboxes), kept for the next nvim |
+| `g/` | narrow the section by text, live; it stays until an empty `g/` (Senders, mailboxes) |
+| `R` | read the counts again |
+| `q` | close the tab |
+
 In a list and in the reader (`;?` lists them):
 
 | Key | Does |
@@ -313,8 +335,9 @@ Config
 | triage in nvim | `config/nvim/lua/user/messages/triage.lua` | shared with Slack: reads the suggestions, orders a list into groups with a heading each, counts them for the sidebar's Triage section, `ip` / `ap` select a group, and on `e` / `s` removes the suggestion and logs a disagreement to `overrides.log` |
 | the tasks in nvim | `config/nvim/lua/user/messages/tasks.lua` | shared with Slack: what's kept about a task (triage's title and ask, your `,n` note) in `~/.local/state/inbox-tasks/tasks/`, the agent's drafts in `~/.local/state/inbox-tasks/agent/drafts/`, a row's label, and `p`'s prompt file for `agent_inbox`; its top comment describes the files |
 | nvim's mail | `config/nvim/lua/user/himalaya/` | `mail.lua` the lists, reader and writing; `senders.lua` who sent a mail and what kind it is, from the envelope alone (a row's sender name, a folded run's subject, the sidebar's Senders and a sender's list grouped by kind; nothing in it asks himalaya); `keymaps.lua` the keys; `config.lua` `:Mail` and the colours (`MailSubject` bold, `MailUnread`, `MailToMe` and `MailNew` in the mentions' colour, the rest links to the theme's groups) |
+| the sidebar's orders | `~/.local/state/nvim/messages/sidebar.json` | written by `user/messages/sidebar.lua` when `o` changes a section's order, shared with Slack: `{ "mail": { "<section key>": "<order>" } }`, the key naming the account; read at first use, a missing or broken file meaning every default and an order a section no longer has its default. The search text is kept in memory only |
 | what nvim keeps of mail | the messages cache, `~/.cache/nvim/messages/mail/<account>/` | written by `mail.lua` through `user/messages/cache.lua` (directories mode 700, files 600), one file per key: `list:<mailbox>:<search>` (the first page of each list's last answer: senders, subjects, flags, no bodies), `visit:list:…` (the newest mail the list had shown, for the new line), `boxes` (the sidebar's mailboxes and counts), `senders` (the Senders section: each sender's name, address, unread and total, not the mails), `me` (the account's own address); and `files/` with the attachments `gf` downloaded. A message's text is kept in memory only, for the 30 read last. `:Messages clear-cache mail` empties it |
-| how messages look | `config/nvim/lua/user/messages/` | shared with Slack ([slack](slack.md#config)): `markdown.lua` a mail's Markdown (or plain text) as styled text for the reader, `wrap.lua` lays it out in lines of a width; `look.lua` the initials, day lines, current-message bar, status line and winbar focus; `sidebar.lua` and `keymaps.lua` the sidebar and its keys (mail's part is at the end of `mail.lua`: views, mailboxes, counts); `config.lua` their colours, made from the theme's |
+| how messages look | `config/nvim/lua/user/messages/` | shared with Slack ([slack](slack.md#config)): `markdown.lua` a mail's Markdown (or plain text) as styled text for the reader, `wrap.lua` lays it out in lines of a width; `look.lua` the initials, day lines, current-message bar, status line and winbar focus; `sidebar.lua` and `keymaps.lua` the sidebar, its keys, and the orders and searches of its sections (mail's part is at the end of `mail.lua`: views, mailboxes, counts, what each order sorts by); `config.lua` their colours, made from the theme's |
 | this Mac's views | `~/.config/dotfiles/himalaya-views.lua` (from `config/machine/himalaya-views.lua`) | the saved views, one `{ name, account, mailbox, search[, 'triage' | 'todo'] }` per line, read by nvim's mail each time and added to by `gS`; a view of an account this Mac doesn't have is left out |
 
 To look out for
@@ -432,6 +455,13 @@ Decisions
   would name a work account (which the repo can't), and the accounts are per Mac already. himalaya has no
   saved searches and its config refuses keys it doesn't know, so the views are a Lua file of nvim's mail,
   next to the accounts; the repo only has the set a new Mac starts with.
+- **Orders and a search for the sidebar's lists, not a picker**: Senders shows 12 and a mailbox list can run to
+  dozens of labels, so what to look at depends on the day: the most unread, the newest, one name. `o` and `g/`
+  change the section in place and keep it that way, where `;@` and the senders picker leave the sidebar as it
+  was. `g/` is the lists' search that narrows and stays, `o` has no family to join (no other list has orders).
+  The provider sorts and narrows, not the sidebar, since only it has the whole tally and the counts; the order
+  is remembered across restarts because it is a taste, the search is not because it is a question of the
+  moment. Filters and Triage have no orders: they are your own order and what `inbox_triage` made.
 - **A sidebar of views and mailboxes, `;@` for any**: the sidebar shows what to look at (views, what triage
   left, unread counts) and `;@` picks any mailbox by name, so neither does the other's job
   ([design](design.md#one-tool-per-job)). Triage and todo are sections of their own, not lines among the views:

@@ -477,3 +477,56 @@ do
   end
 end
 count('senders', 1)
+
+-- sidebar: the pure helpers of user/messages/sidebar.lua, which mail's and Slack's sidebar share for a section's
+-- order (o) and search (g/): next_order wraps and takes an unknown name for the default, matches is smart-case
+-- (a capital in the query makes it exact), narrow keeps the order, sort by comparators is stable, and view reads
+-- an order back from the state file (a missing, broken or stale one meaning the default, the search being empty).
+-- Run against a throwaway state directory (XDG_STATE_HOME), never the real one.
+do
+  local state = vim.fn.tempname()
+  vim.uv.os_setenv('XDG_STATE_HOME', state)
+  local ok, bars = pcall(require, 'user.messages.sidebar')
+  if not ok then
+    problem('sidebar', 'user/messages/sidebar.lua: ' .. tostring(bars))
+  else
+    local function expect(what, got, want)
+      if not vim.deep_equal(got, want) then problem('sidebar', what .. ' gave ' .. vim.inspect(got) .. ', not ' .. vim.inspect(want)) end
+    end
+    local orders = { 'most mail', 'most unread', 'name' }
+    expect('next_order', bars.next_order(orders, 'most mail'), 'most unread')
+    expect('next_order wraps', bars.next_order(orders, 'name'), 'most mail')
+    expect('next_order of an unknown name', bars.next_order(orders, 'newest'), 'most unread')
+    expect('matches ignores case', bars.matches('Ada Lindqvist', 'ada'), true)
+    expect('matches with a capital is exact', bars.matches('Ada Lindqvist', 'ADA'), false)
+    expect('matches with a capital finds it', bars.matches('Ada Lindqvist', 'Lind'), true)
+    expect('matches is not a pattern', bars.matches('a.c', 'a.c') and not bars.matches('abc', 'a.c'), true)
+    expect('matches nothing', bars.matches('Ada', 'zz'), false)
+    expect('matches with no query', bars.matches('Ada', ''), true)
+    local list = { { n = 'Jira', u = 2 }, { n = 'ada', u = 5 }, { n = 'Jenkins', u = 2 }, { n = 'bob', u = 5 } }
+    local function names(l) return vim.tbl_map(function(x) return x.n end, l) end
+    expect('narrow keeps the order', names(bars.narrow(list, 'j', function(x) return x.n end)), { 'Jira', 'Jenkins' })
+    expect('narrow to nothing', #bars.narrow(list, 'zz', function(x) return x.n end), 0)
+    expect('sort by unread keeps ties in order', names(bars.sort(list, { bars.by(function(x) return x.u end, true) })),
+      { 'ada', 'bob', 'Jira', 'Jenkins' })
+    expect('sort by two keys', names(bars.sort(list, { bars.by(function(x) return x.u end), bars.by(function(x) return x.n:lower() end) })),
+      { 'Jenkins', 'Jira', 'ada', 'bob' })
+    expect('sort leaves the list alone', names(list), { 'Jira', 'ada', 'Jenkins', 'bob' })
+    -- view: defaults without a file; the file's order when the section still has it
+    expect('view without a file', bars.view('mail', 'senders\0a', orders), { order = 'most mail', search = '' })
+    vim.fn.mkdir(state .. '/nvim/messages', 'p')
+    -- the module reads its file once, so the file is tried through a fresh copy of it
+    local function fresh(text)
+      vim.fn.writefile({ text }, state .. '/nvim/messages/sidebar.json')
+      package.loaded['user.messages.sidebar'] = nil
+      return require('user.messages.sidebar')
+    end
+    local kept = fresh(vim.json.encode({ mail = { ['senders\0a'] = 'name' } }))
+    expect('view reads the kept order', kept.view('mail', 'senders\0a', orders).order, 'name')
+    expect('view of another account', kept.view('mail', 'senders\0b', orders).order, 'most mail')
+    expect('view of an order the section lost', kept.view('mail', 'senders\0a', { 'x', 'y' }).order, 'x')
+    expect('view of a broken file', fresh('not json {').view('mail', 'senders\0a', orders).order, 'most mail')
+    expect('view of a file of the wrong shape', fresh('[1, 2]').view('mail', 'senders\0a', orders).order, 'most mail')
+  end
+end
+count('sidebar', 1)

@@ -2143,11 +2143,15 @@ end
 -- sections(): the sidebar's sections, top to bottom: Filters (every view but the triage and todo ones, with
 -- the unread count of those that list a mailbox's unread), a Triage section per account (what inbox_triage
 -- left, by group, then the todo view), a Senders section per account (the first senders_shown of the tally,
--- each with its unread count, then `N more…` for the picker), then each account's mailboxes. A view's kind (fifth field) 'triage' or
--- 'todo' puts it in Triage; a todo view without the field stays in Filters.
+-- each with its unread count, then `N more…` for the picker), then each account's mailboxes. A view's kind (fifth
+-- field) 'triage' or 'todo' puts it in Triage; a todo view without the field stays in Filters. Senders and an
+-- account's mailboxes have orders and a search (sidebar.view): Senders by most mail, most unread, newest or
+-- name, and searched over every sender of the tally, all matches listed; the mailboxes in the server's order
+-- (nested), by most unread or by name (flat, full names), a search listing matches flat.
 function sidebar.sections()
   local _, cur = tab_list()
   local names = sidebar_accounts()
+  local bars = require('user.messages.sidebar')
   local out = {}
   local function same(account, a, b) return box(account, a or ''):lower() == box(account, b or ''):lower() end
   local all = views(names)
@@ -2191,10 +2195,25 @@ function sidebar.sections()
   end
   for _, account in ipairs(names) do
     local w = whom_of(account)
-    local section = { name = #names > 1 and (account .. ' senders') or 'Senders', entries = {},
+    local orders = { 'most mail', 'most unread', 'newest', 'name' }
+    local key = 'senders\0' .. account
+    local v = bars.view('mail', key, orders)
+    local section = { name = #names > 1 and (account .. ' senders') or 'Senders', entries = {}, key = key, orders = orders,
       note = not w.tally and (w.failed and 'not loaded: R tries again' or 'loading…') or nil }
+    -- the tally is in the order of 'most mail'; every sender of it is searched, but only the first senders_shown
+    -- are listed, unless the search narrows them
     local tally = w.tally or {}
-    local shown = vim.list_slice(tally, 1, senders_shown)
+    local by_order = {
+      ['most unread'] = { bars.by(function(s) return s.unread end, true) },
+      ['newest'] = { bars.by(function(s) return s.first or math.huge end) },
+      ['name'] = { bars.by(function(s) return s.name:lower() end), bars.by(function(s) return s.email end) },
+    }
+    local listed = bars.sort(tally, by_order[v.order] or {})
+    local searched = v.search ~= ''
+    if searched then
+      listed = bars.narrow(listed, v.search, function(s) return s.name .. ' ' .. s.email end)
+    end
+    local shown = searched and listed or vim.list_slice(listed, 1, senders_shown)
     -- two addresses of one name: each with its domain, or its part before the @ when that is the same too
     local named = {}
     for _, s in ipairs(shown) do named[s.name] = (named[s.name] or 0) + 1 end
@@ -2213,25 +2232,39 @@ function sidebar.sections()
         open = function() open_sender(account, s) end,
         current = cur ~= nil and cur.account == account and sender_of(cur) == s.email and same(account, cur.mailbox, 'inbox') })
     end
-    if #tally > #shown then
+    if not searched and #tally > #shown then
       table.insert(section.entries, { id = 'senders\0' .. account, text = (#tally - #shown) .. ' more…',
         open = function() pick_sender(account) end })
     end
-    if section.note or #section.entries > 0 then table.insert(out, section) end
+    if section.note or searched or #section.entries > 0 then table.insert(out, section) end
   end
   for _, account in ipairs(names) do
     local b = box_of(account)
-    local section = { name = account, entries = {},
+    local orders = { 'server order', 'most unread', 'name' }
+    local key = 'boxes\0' .. account
+    local v = bars.view('mail', key, orders)
+    local section = { name = account, entries = {}, key = key, orders = orders,
       note = not b.names and (b.failed and 'not loaded: R tries again' or 'loading…') or nil }
     -- a mailbox below another (Gmail's nested labels: notifications/jira) is indented under it without the
-    -- part they share; a first part that is no mailbox itself ([Gmail]/) is left out
+    -- part they share; a first part that is no mailbox itself ([Gmail]/) is left out. Only in the server's
+    -- order, unsearched: any other order or a search lists the mailboxes flat, by their full names.
+    local nested = v.order == 'server order' and v.search == ''
     local known, depth = {}, {}
     for _, box in ipairs(b.names or {}) do known[box] = true end
-    for _, box in ipairs(b.names or {}) do
+    local listed = b.names or {}
+    if v.order == 'most unread' then
+      listed = bars.sort(listed, { bars.by(function(box) return b.unread[box:lower()] or 0 end, true) })
+    elseif v.order == 'name' then
+      listed = bars.sort(listed, { bars.by(function(box) return box:lower() end) })
+    end
+    listed = bars.narrow(listed, v.search, function(box) return box end)
+    for _, box in ipairs(listed) do
       local count = b.unread[box:lower()]
       local text, parent = box, nil
-      for cut in box:gmatch('()/') do
-        if known[box:sub(1, cut - 1)] then parent = box:sub(1, cut - 1) end
+      if nested then
+        for cut in box:gmatch('()/') do
+          if known[box:sub(1, cut - 1)] then parent = box:sub(1, cut - 1) end
+        end
       end
       if parent then
         depth[box] = (depth[parent] or 0) + 1

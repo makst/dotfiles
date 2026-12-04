@@ -1210,10 +1210,13 @@ local function view_badge(s, kind, key)
 end
 
 -- sections(): the sidebar's sections: every workspace's Filters and Triage first, then each workspace's channel
--- groups, Channels and DMs (a workspace's name prefixes the sections' names when there are several)
+-- groups, Channels and DMs (a workspace's name prefixes the sections' names when there are several). Those
+-- have orders and a search (sidebar.view): mentions first (then by name), most unread, name; a search matches
+-- the conversation's full name. No `newest`: a conversation of the summary carries no time of its newest message.
 function sidebar.sections()
   local _, cur = tab_list()
   local found = ws_names or (cur and { cur.ws }) or {}
+  local bars = require('user.messages.sidebar')
   local out = {}
   local function name(ws, n) return #found > 1 and (ws .. ': ' .. n) or n end
   for _, ws in ipairs(found) do
@@ -1278,11 +1281,20 @@ function sidebar.sections()
     table.insert(parts, { lists_of.dms, 'DMs' })
     for _, part in ipairs(parts) do
       local cs, prefix = part[1], part[3]
-      table.sort(cs, function(a, b)
-        if (a.mentions > 0) ~= (b.mentions > 0) then return a.mentions > 0 end
-        return a.name:lower() < b.name:lower()
-      end)
-      local section = { name = name(part[2]), note = note or (#cs == 0 and 'nothing unread' or nil), entries = {} }
+      local orders = { 'mentions first', 'most unread', 'name' }
+      local key = 'convs\0' .. ws .. '\0' .. part[2]
+      local v = bars.view('slack', key, orders)
+      local by_name = bars.by(function(c) return c.name:lower() end)
+      local by_mentions = bars.by(function(c) return c.mentions > 0 and 1 or 0 end, true)
+      local comparators = ({
+        ['mentions first'] = { by_mentions, by_name },
+        ['most unread'] = { bars.by(function(c) return c.count or 0 end, true), by_mentions, by_name },
+        ['name'] = { by_name },
+      })[v.order]
+      local total = #cs
+      cs = bars.narrow(bars.sort(cs, comparators), v.search, function(c) return c.name end)
+      local section = { name = name(part[2]), key = key, orders = orders,
+        note = note or (total == 0 and 'nothing unread' or nil), entries = {} }
       for _, c in ipairs(cs) do
         local text = prefix and c.name:sub(#prefix + 1) or c.name
         table.insert(section.entries, { id = 'conv\0' .. ws .. '\0' .. c.id, text = text, badge = badge(c),

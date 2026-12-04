@@ -47,7 +47,8 @@ What it is
   each with a count in bold on the right (the number of unread messages, `3+` when more are unread than were
   read, `•` when Slack only says there are some, `@1` in orange for mentions of you; a DM with mentions shows
   only the `@1`). Three or more unread channels whose names start with the same word (`#alert-…`, `#ext-…`) have
-  a section of their own, named for the word, their entries without it. The header names the workspace; a
+  a section of their own, named for the word, their entries without it. `o` puts a section of conversations in
+  its next order and `g/` narrows it by text. The header names the workspace; a
   section folds with `za`, and the entry of the list on the
   right has the green bar. `,e` shows and hides it. Only the focused bar is a filled block: counts and
   initials are coloured text, so the one colour that stands out is a mention.
@@ -84,6 +85,14 @@ Going through what's unread
    several workspaces, every workspace's Filters and Triage come before the channels. `C-w h` goes into it,
    Enter on one opens it as the list on the right (the list takes the focus), `R` reads the counts again, `,e`
    hides it.
+   Each section of conversations (a word's channels, Channels, DMs) can be ordered and searched. A dim line under
+   its header says how: `by mentions first`. `o` on the header or any line of the section switches to its next
+   order and wraps: `mentions first` (then by name), `most unread` (the highest count first, mentions and name
+   breaking ties) and `name`. `g/` asks for text and narrows the section to the conversations whose name holds
+   it, as you type (`Esc` puts the previous text back); the line then reads `by name · /dev`, or `nothing
+   matches /dev`. Lower case matches any case, a capital makes it exact. The narrowing stays through refreshes,
+   opening a conversation and hiding the sidebar, until an empty `g/` clears it; each workspace and section has
+   its own. The order is kept for the next nvim. Filters and Triage have neither: `o` and `g/` only say so.
    Enter on the first message: its thread opens below. Then one key per message: `e` done, `r` and `:w` `s` to
    answer in the thread, `s` to do later (saved, then read as `e` marks it), `+` to react (`-` takes it back),
    `]]` to go on or skip it. After `e` or `s` the reader keeps showing the thread
@@ -170,6 +179,16 @@ Everywhere in nvim:
 | `;#` | pick a view (★) or a channel, DM or group DM (`@`) of any workspace and list it |
 | `,#` | write a new message to a conversation picked from the same list |
 
+In the sidebar (`C-w h`, `;?` lists them):
+
+| Key | Does |
+|---|---|
+| `Enter` / `l` | open the conversation or view as the list on the right (a section: fold it) |
+| `o` | the section's next order, wrapping (channels and DMs), kept for the next nvim |
+| `g/` | narrow the section by text, live; it stays until an empty `g/` (channels and DMs) |
+| `R` | read the counts again |
+| `q` | close the tab |
+
 In a list and in the reader (`;?` lists them):
 
 | Key | Does |
@@ -228,7 +247,8 @@ Config
 | `slack` | `zsh/functions/slack.zsh` | `nvim +Slack` |
 | nvim's Slack | `config/nvim/lua/user/slack/` | `chat.lua` the lists, reader and writing; `mrkdwn.lua` Slack's markup as styled text for them; `emoji.lua` Slack's emoji by name, generated from iamcal/emoji-data (its top comment has the command); `keymaps.lua` the keys; `config.lua` `:Slack` and the colours (`SlackReaction`, `SlackReactionMine` for the chips, `SlackLink`, `SlackBold`, `SlackItalic`, `SlackStrike`, `SlackCode`, `SlackQuoteBar` for the reader's text, links to the `Messages*` groups mail's reader uses too, `SlackMention` in the accent, `SlackNew` a channel's new line in the mentions' colour, the rest links to the theme's groups) |
 | how messages look | `config/nvim/lua/user/messages/` | shared with mail: `markdown.lua` mail's Markdown as styled text (mrkdwn.lua's shape); `wrap.lua` lays styled text out in lines of a width, with an indent or a quote's bar on each; `cache.lua` the messages cache (`get`, `put`, `folder`, `clear`; its top comment says what it writes); `files.lua` a message's files in yazi (`gf`); `triage.lua` the `triage` view's groups, `ip` / `ap` and what `e` / `s` tell `inbox_triage` ([himalaya](himalaya.md#config)); `look.lua` the initials, day lines, current-message bar, status line (a lualine extension, listed in `lualine.lua`) and winbar focus; `config.lua` the colours `MessagesAvatar1`–`6` and `MessagesName1`–`6` (made from the theme's red, yellow, green, cyan, blue and magenta), `MessagesQuiet` (times, bots, the day lines' rule: the comment colour without italics), `MessagesBar`, `MessagesBold`, `MessagesItalic`, `MessagesStrike`, `MessagesCode`, `MessagesLink` (underlined in the accent) and `MessagesQuoteBar` for both readers' text, `MessagesDay` (bold, the text colour), `MessagesDayRule`, `MessagesWinBar`, `MessagesStatus*`, `MessagesSide*` and `MessagesBadge*` for the sidebar |
-| the sidebar | `config/nvim/lua/user/messages/sidebar.lua`, `keymaps.lua` | the window on the left (30 columns, manual folds) and its keys, shared with mail; Slack's part is at the end of `chat.lua`'s lists: which views and conversations, and the counts |
+| the sidebar | `config/nvim/lua/user/messages/sidebar.lua`, `keymaps.lua` | the window on the left (30 columns, manual folds), its keys, and the orders and searches of its sections, shared with mail; Slack's part is at the end of `chat.lua`'s lists: which views and conversations, the counts, and what each order sorts by |
+| the sidebar's orders | `~/.local/state/nvim/messages/sidebar.json` | written by `user/messages/sidebar.lua` when `o` changes a section's order, shared with mail: `{ "slack": { "<section key>": "<order>" } }`, the key naming the workspace and the section; read at first use, a missing or broken file meaning every default. The search text is kept in memory only |
 
 To look out for
 ---
@@ -307,6 +327,11 @@ Decisions
   [himalaya](himalaya.md), so going through Slack is going through mail and nothing new is learnt. A message
   is a line, as in mail, rather than a chat window: the job is catching up and answering, not chatting live,
   which the Slack app does better.
+- **Orders and a search for the sidebar's conversations**: in a big workspace the unread channels run to dozens,
+  and what to open first changes: the mentions, the busiest, one name. `o` and `g/` change a section in place and
+  keep it, as in mail ([himalaya](himalaya.md#decisions)). There is no `newest` order here: the counts say how
+  many messages are unread, not when the newest came, and asking Slack for that per conversation is what the
+  sidebar avoids.
 - **A sidebar for what's unread, `;#` for any conversation**: a terminal Slack client has a column of
   conversations; here it holds the views, what triage left (a section of its own, replacing the one `Views`
   section, so the first thing to go through has its counts) and only the channels and DMs with unread

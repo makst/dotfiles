@@ -11,9 +11,11 @@
 --                                 Traders, Example (service@example.com)
 --   senders.subject_key(subject)  the subject lower case without Re:, Fwd: … marks, and whether it had one
 --   senders.run_subject(envs)     one subject for several mails: "Your invoice … is ready"
---   senders.tally(envelopes)      one entry per sender, { { email, name, total, unread } }: email the address
---                                 lower case, name its newest mail's sender_name, unread the mails without the
---                                 seen flag; most mails first (who fills the inbox), then most unread, then by name
+--   senders.tally(envelopes)      one entry per sender, { { email, name, total, unread, first } }: email the
+--                                 address lower case, name its newest mail's sender_name, unread the mails
+--                                 without the seen flag, first the place of its newest mail in the list given
+--                                 (1 is the newest of all; the sidebar's `newest` order); most mails first (who
+--                                 fills the inbox), then most unread, then by name
 --   senders.types(envelopes)      one sender's envelopes (newest first) put in groups by the kind of mail they
 --                                 are, in place; returns { { label, from, to } } (indexes). See types below.
 local M = {}
@@ -141,14 +143,14 @@ end
 -- tally(envelopes): the senders of the envelopes (see the top comment); a mail without a sender is left out
 function M.tally(envelopes)
   local by, out = {}, {}
-  for _, env in ipairs(envelopes or {}) do
+  for place, env in ipairs(envelopes or {}) do
     local from = env.from and env.from[1]
     local email = from and from.email and from.email:lower()
     if email and email ~= '' then
       local s = by[email]
       if not s then
         -- the first mail met is the newest: himalaya lists newest first
-        s = { email = email, name = M.sender_name(from), total = 0, unread = 0 }
+        s = { email = email, name = M.sender_name(from), total = 0, unread = 0, first = place }
         by[email] = s
         table.insert(out, s)
       end
