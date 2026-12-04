@@ -5,24 +5,28 @@
 # all in one environment, picked by the tabs above the list: [ and ] switch to the previous / next, 1-9 by
 # number. l or Enter goes into a line, h back out; on a pod Enter follows its logs, on another
 # resource it opens its manifest in nvim. On a service or anything in it: t follows the logs of its pods (on
-# a pod that pod's, on a Deployment or other workload that one's), s opens a shell in one, o opens it in
-# Argo CD, m its metrics, c the repo's tmux session, f starts an agent that looks into it; R runs the catalog
-# again. The footer lists the keys that work at the level
-# shown: on the teams, only l, [ ] and R. Each opens in a new tmux window of this session; o and
-# m in the browser, through the url templates in ~/.config/dotfiles/infra.json. Keys as in every picker
+# a pod that pod's, on a Deployment or other workload that one's; a Google Cloud service's from Cloud
+# Logging), T opens them in the Logs Explorer, e in Error Reporting, s opens a shell in a pod, o opens
+# the line's first web page (Argo CD, or the Cloud Console), m its metrics (Grafana; the Cloud
+# Console for Google Cloud), c the repo's tmux session, f starts an agent that looks into it; R runs the
+# catalog again. The footer lists the keys that work at the level shown: on the teams, only l, [ ] and R. t,
+# s and a manifest open in a new tmux window of this session; the pages in the browser, Argo CD's and the
+# metrics' through the url templates in ~/.config/dotfiles/infra.json. Keys as in every picker
 # (config/tmux/picker.zsh): it opens in normal mode, j/k move, / filters. Bound to prefix i (cmd+i,
 # config/tmux/tmux.conf); arguments go to fzf. `infra --list [key]` prints the lines of a level, for fzf's
-# reload; --preview, --enter, --back, --env, --landing, --refresh, --logs, --shell, --url, --code and --agent
-# take a line's key and are the keys' actions; --keys prints the footer's keys for the level shown. The
-# environment shown is in $INFRA_ENV, a file --env writes (empty: the first tab).
+# reload; --preview, --enter, --back, --env, --landing, --refresh, --logs, --shell, --open <letter>,
+# --code and --agent take a line's key and are the keys' actions; --tail <project> <filter> follows Cloud
+# Logging; --keys prints the footer's keys for the level shown. The environment shown is in $INFRA_ENV, a
+# file --env writes (empty: the first tab).
 #
 # A line's key is the path to it, "|"-separated, nothing a shell would read (fzf puts it into the keys'
 # commands): T|<team>, S|<team>|<app>, R|<team>|<app>|<kind>|<name>[|<location>]. <team> is - for services no
 # team owns, <app> the catalog's id for the service in one environment (Argo CD's name for a k8s one), and
 # <location> the region of a Google Cloud service's member (a Cloud Run service runs in several). Google
 # Cloud's services (Cloud Functions codebases, Cloud Run, App Engine, Cloud SQL, Memorystore) are lines
-# like the k8s ones, with their kind in a column; going into one lists its members from the catalog. Only
-# c, f and R act on them for now; the logs, shells and pages are kubectl's and Argo CD's.
+# like the k8s ones, with their kind in a column; going into one lists its members from the catalog. Every
+# key but s acts on them. Cloud Logging needs gcloud, signed in; a k8s service's needs its cluster's project
+# and GKE name in infra.json's clusters.
 source ${0:A:h}/../tmux/picker.zsh
 
 # kubectl logs in to GKE through gke-gcloud-auth-plugin, in gcloud's own bin (zsh/.exports adds it for the
@@ -46,11 +50,127 @@ key() {
   sname=$v[1] skind=$v[2] env=$v[3] ctx=$v[4] ns=$v[5] repo=$v[6] project=$v[7]
 }
 
-# k8s_only: stops a key that needs kubectl, with a message, on a service that isn't in Kubernetes
+# k8s_only: stops a key that needs kubectl (a shell, a manifest), with a message, on a service that isn't in
+# Kubernetes
 k8s_only() {
   [[ $skind == k8s ]] && return 0
-  say "$sname is $(kind_name $skind): only c, f and R work on it for now"
+  say "$sname is $(kind_name $skind): no pods, so no shell or manifest"
   exit 0
+}
+
+# log_scope: sets lproject and lfilter, the Cloud Logging project and filter of the line's logs: a k8s
+# service's namespace in its GKE cluster (a pod's or a workload's pods on their lines), a Google Cloud
+# service's members, previews left out (a member's own on its line). Fails with the reason in lerror when
+# infra.json's clusters don't give a k8s cluster's project and GKE name.
+log_scope() {
+  lproject= lfilter= lerror=
+  if [[ $skind == k8s ]]; then
+    local cluster=$(jq -r .cluster <<< $svc) gke
+    lproject=$(jq -r --arg c $cluster '.clusters[$c].project // ""' $config)
+    gke=$(jq -r --arg c $cluster '.clusters[$c].gke // ""' $config)
+    if [[ -z $lproject || -z $gke ]]; then
+      lerror="no project or gke for $cluster in infra.json's clusters (docs/infra.md)"
+      return 1
+    fi
+    lfilter="resource.type=\"k8s_container\" AND resource.labels.cluster_name=\"$gke\" AND resource.labels.namespace_name=\"$ns\""
+    case $kind in
+      (Pod) lfilter+=" AND resource.labels.pod_name=\"$name\"" ;;
+      # a workload's pods are named after it
+      (Deployment|Rollout|StatefulSet|DaemonSet) lfilter+=" AND resource.labels.pod_name:\"$name-\"" ;;
+    esac
+    return 0
+  fi
+  lproject=$project
+  # a 2nd-generation function logs as the Cloud Run service it runs on, named as the function in lower case
+  lfilter=$(jq -r --arg member "$name" --arg loc "$loc" '
+    def any_of: map("\"\(.)\"") | "(" + join(" OR ") + ")";
+    .project as $p
+    | [.resources[] | select(if $member != "" then .name == $member and .location == $loc
+        else .kind != "Preview" end)] as $m
+    | (if $m == [] then .resources else $m end) as $m
+    | ($m | map(.name) | unique) as $n
+    | {function: "(resource.type=\"cloud_function\" AND resource.labels.function_name=\($n | any_of)) OR (resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\($n | map(ascii_downcase) | any_of))",
+       run: "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\($n | any_of)",
+       appengine: "resource.type=\"gae_app\" AND resource.labels.module_id=\($n | any_of)",
+       sql: "resource.type=\"cloudsql_database\" AND resource.labels.database_id=\($n | map("\($p):\(.)") | any_of)",
+       redis: "resource.type=\"redis_instance\" AND resource.labels.instance_id=\($m
+         | map("projects/\($p)/locations/\(.location)/instances/\(.name)") | any_of)"}[.kind]' <<< $svc)
+}
+
+# log_jq: jq's program that prints Cloud Logging's entries (gcloud logging read --format json), a line each:
+# the local time, the severity in its colour, who logged it (the function, service or pod), the message: its
+# first line only with --argjson short true (a stack trace filled the preview)
+log_jq='
+  def colour: {DEBUG: 90, DEFAULT: 90, NOTICE: 36, WARNING: 33, ERROR: 31, CRITICAL: 31, ALERT: 31,
+    EMERGENCY: 31}[.] // 0;
+  .[] | (.severity // "DEFAULT") as $s
+  | (.resource.labels | .function_name // .service_name // .module_id // .pod_name // .database_id
+      // .instance_id // "" | split("/") | last) as $who
+  | (.textPayload // .jsonPayload.message // .jsonPayload.msg // (.jsonPayload | if . then tostring else null end)
+      // (.httpRequest | if . then "\(.requestMethod) \(.status) \(.requestUrl)" else null end)
+      // (.protoPayload | if . then "\(.methodName // "") \(.status.message // "")" else null end) // "") as $text
+  | "\(.timestamp | sub("\\.[0-9]+"; "") | fromdateiso8601 | strflocaltime("%H:%M:%S")) "
+    + "\u001b[\($s | colour)m\($s[:4] | . + " " * (4 - length))\u001b[0m \u001b[90m\($who)\u001b[0m "
+    + ($text | if $short then split("\n")[0] else . end)'
+
+# pages: the line's web pages, one per line, "<letter>\t<what>\t<url>", the one o opens first: Argo CD
+# for a k8s service, the Cloud Console for a Google Cloud one. Argo CD's and the metrics' addresses are
+# infra.json's urls templates; Google's are its own and the same for everyone
+pages() {
+  local console=https://console.cloud.google.com
+  case $skind in
+    (k8s)
+      local argocd=$(urlfor argocd) metrics=$(urlfor metrics)
+      [[ -n $argocd ]] && print -r -- "a"$'\t'"Argo CD"$'\t'"$argocd"
+      [[ -n $metrics ]] && print -r -- "m"$'\t'"metrics"$'\t'"$metrics" ;;
+    (function)
+      if [[ -n $name ]]; then
+        print -r -- "m"$'\t'"Cloud Console: the function"$'\t'"$console/functions/details/$loc/$name?project=$project"
+      else
+        print -r -- "m"$'\t'"Cloud Console: the project's functions"$'\t'"$console/functions/list?project=$project"
+      fi
+      print -r -- "f"$'\t'"Firebase console: functions"$'\t'"https://console.firebase.google.com/project/$project/functions/list" ;;
+    (run)
+      # on the service's line, its first region's
+      local -a m=(${(f)"$(jq -r --arg member "$name" --arg loc "$loc" '[.resources[]
+        | select(if $member != "" then .name == $member and .location == $loc else .kind != "Preview" end)][0]
+        // .resources[0] | .name, .location, .url' <<< $svc)"})
+      print -r -- "m"$'\t'"Cloud Console: metrics, revisions"$'\t'"$console/run/detail/$m[2]/$m[1]/metrics?project=$project"
+      [[ -n $m[3] ]] && print -r -- "u"$'\t'"the service's address"$'\t'"$m[3]" ;;
+    (appengine)
+      print -r -- "m"$'\t'"Cloud Console: versions"$'\t'"$console/appengine/versions?project=$project&serviceId=$sname" ;;
+    (sql)
+      print -r -- "m"$'\t'"Cloud Console: the instance"$'\t'"$console/sql/instances/$sname/overview?project=$project" ;;
+    (redis)
+      local where=$(jq -r '.resources[0].location' <<< $svc)
+      print -r -- "m"$'\t'"Cloud Console: the instance"$'\t'"$console/memorystore/redis/locations/$where/instances/$sname/details/overview?project=$project" ;;
+  esac
+  if log_scope; then
+    print -r -- "l"$'\t'"Logs Explorer, the last hour"$'\t'"$console/logs/query;query=$(jq -rn --arg q $lfilter '$q | @uri');duration=PT1H?project=$lproject"
+    # Error Reporting groups by service: a function's, Cloud Run's or App Engine's own name; a codebase has
+    # many, so the project's list
+    local service=$sname
+    [[ $skind == function ]] && service=$name
+    [[ $skind == run ]] && service=$m[1]
+    [[ $skind == (sql|redis) ]] ||
+      print -r -- "e"$'\t'"Error Reporting"$'\t'"$console/errors?project=$lproject${service:+&service=$service}"
+  fi
+  local folder=$(jq -r .path <<< $svc)
+  [[ -n $repo ]] && print -r -- "r"$'\t'"GitHub: ${folder:+the values in }the repo"$'\t'"https://github.com/$repo${folder:+/tree/HEAD/$folder}"
+}
+
+# errors: the preview's last part, the last hour's errors in the line's logs: how many (up to 20), the newest 3
+errors() {
+  log_scope || { print -r -- $lerror; return }
+  local json
+  json=$(gcloud logging read "($lfilter) AND severity>=ERROR" --project $lproject --freshness 1h --limit 20 \
+    --format json 2>&1) || { print -r -- "gcloud: ${${(f)json}[1]}"; return }
+  local -i n=$(jq length <<< $json)
+  if (( n == 0 )); then print -r -- $'\e[32m'"no errors in the last hour"$'\e[0m'; return; fi
+  local count=$n
+  (( n == 20 )) && count=20+
+  print -r -- $'\e[31m'"$count errors in the last hour"$'\e[0m'", the newest:"
+  jq -r --argjson short true ".[:3] | $log_jq" <<< $json
 }
 
 # kind_name <kind>: the catalog's kind, as a person says it
@@ -270,9 +390,9 @@ if [[ $1 == --keys ]]; then
   fi
   if [[ $shown == S\|* ]] && jq -e --arg app ${shown##*|} \
       'any(.services[]; .app == $app and (.kind // "k8s") != "k8s")' $catalog > /dev/null; then
-    print -r -- "h back · [ ] env · c code · f agent · R reload"
+    print -r -- "h back · [ ] env · t logs · T explorer · e errors · o console · m console · c code · f agent · R reload"
   elif [[ -n $shown ]]; then
-    print -r -- "l opens · h back · [ ] env · t logs · s shell · o Argo CD · m metrics · c code · f agent · R reload$elsewhere"
+    print -r -- "l opens · h back · [ ] env · t logs · T explorer · e errors · s shell · o Argo CD · m metrics · c code · f agent · R reload$elsewhere"
   else
     # the projects gcp.projects doesn't list, so a new one gets noticed
     local unmapped=$(jq -r '.unmapped // [] | length' $catalog)
@@ -284,7 +404,7 @@ fi
 [[ -n $2 ]] && key $2
 # the keys that need kubectl or Argo CD stop here on a Google Cloud service; the picker's bindings ask --k8s
 # first, so the popup stays open
-[[ $1 == --(logs|shell|manifest|url) ]] && k8s_only
+[[ $1 == --(shell|manifest) ]] && k8s_only
 case $1 in
   --list)
     list $2
@@ -384,6 +504,8 @@ case $1 in
               (if .url != "" then "url \(.url)" else empty end),
               "teams \((.teams // []) | join(", "))"
           end' <<< $svc
+        print
+        errors
         exit 0
     fi
     case $level in
@@ -394,7 +516,9 @@ case $1 in
           "repo \(.repo)  \(.path)", "teams \(.teams | join(", "))", "",
           (.resources | group_by(.kind) | map("\(length) \(.[0].kind)") | join(", "))' <<< $svc
         print
-        k get pods 2>&1 ;;
+        k get pods 2>&1
+        print
+        errors ;;
       (R)
         if [[ $kind == Pod ]]; then
           k logs $name --tail 60 2>&1 || k describe pod $name 2>&1
@@ -405,7 +529,13 @@ case $1 in
     exit 0 ;;
   --logs)
     # one pod's logs, or those of every pod of the line's workloads, each line prefixed with its pod: a
-    # kubectl per workload, all in one window, where ctrl+c stops them together
+    # kubectl per workload, all in one window, where ctrl+c stops them together. A Google Cloud service's from
+    # Cloud Logging, through --tail
+    if [[ $skind != k8s ]]; then
+      log_scope
+      window "logs:$sname" "${(q)self} --tail $lproject ${(q)lfilter}"
+      exit 0
+    fi
     if [[ $kind == Pod ]]; then
       window "logs:$sname" "kubectl --context $ctx -n $ns logs -f --tail 100 $name"
       exit 0
@@ -441,10 +571,30 @@ sh -c 'command -v bash > /dev/null && exec bash || exec sh'"
   --manifest)
     window "$kind:$name" "kubectl --context $ctx -n $ns get $kind $name -o yaml | nvim -R -c 'set ft=yaml' -"
     exit 0 ;;
-  --url)
-    # o: Argo CD, m: metrics; $3 says which
-    local url=$(urlfor $3)
-    [[ -n $url ]] && open $url || say "no urls.$3 in $config (docs/infra.md)"
+  --tail)
+    # --tail <project> <filter>: Cloud Logging's entries as they come, as kubectl logs -f does: the last hour's
+    # last 50, then every 5 s the new ones. gcloud's own tail needs its beta component and grpc
+    local project=$2 filter=$3 json last=
+    json=$(gcloud logging read $filter --project $project --freshness 1h --limit 50 --format json) &&
+      jq -r --argjson short false "reverse | $log_jq" <<< $json
+    last=$(jq -r '.[0].timestamp // empty' <<< ${json:-[]})
+    while sleep 5; do
+      json=$(gcloud logging read "($filter)${last:+ AND timestamp>\"$last\"}" --project $project --freshness 1h \
+        --order asc --limit 500 --format json) || continue
+      jq -r --argjson short false $log_jq <<< $json
+      last=$(jq -r --arg last "$last" '.[-1].timestamp // $last' <<< $json)
+    done ;;
+  --open)
+    # --open <key> <letter>: one of the line's pages: T the Logs Explorer (l), e Error Reporting, m metrics;
+    # o the first
+    local line url=
+    for line in ${(f)"$(pages)"}; do
+      [[ ${line%%$'\t'*} == $3 || $3 == o ]] && { url=${line##*$'\t'}; break }
+    done
+    if [[ -n $url ]]; then open $url
+    elif [[ $skind == k8s && $3 == m ]]; then say "no urls.metrics in $config (docs/infra.md)"
+    elif [[ $3 == [le] ]]; then log_scope && say "$sname has no Error Reporting" || say $lerror
+    fi
     exit 0 ;;
   --code)
     # the repo's session, named as the sessionizer (cmd+k) names it
@@ -464,7 +614,7 @@ $(jq -r .cluster <<< $svc), namespace $ns, kubectl context $ctx. Read only: chan
     [[ $skind == k8s ]] || prompt="Look into $sname in $env: is it healthy, and if not, why? It is \
 $(kind_name $skind) in the Google Cloud project $project: $(jq -r '[.resources[] | "\(.kind) \(.name) \
 (\(.location)\(if .state != "" then ", \(.state)" else "" end))"] | .[:40] | join("; ")' <<< $svc). Use gcloud \
-(logs: gcloud logging read). Read only: change nothing in the cloud."
+(logs: gcloud logging read --project $project '$(log_scope; print -r -- $lfilter)'). Read only: change nothing in the cloud."
     local error=$(cd $dir && zsh -i -c "agent check-$sname-$env ${(q)prompt}" 2>&1 > /dev/tty |
       grep -v "can't change option: zle")
     [[ -z $error ]] || say "agent: ${error//$'\n'/ }"
@@ -491,16 +641,18 @@ for (( n = 1; n <= count && n <= 9; n++ )); do
 done
 # t s o m c f R act on the line's service (h and l move between levels); in normal mode only, as picker's --keys
 choice=$(list | picker infra \
-  --keys "l:alt-l,h:alt-h,t:alt-t,s:alt-s,o:alt-o,m:alt-m,c:alt-c,f:alt-f,R:alt-r,[:alt-p,]:alt-n,${(j:,:)by_number}" \
+  --keys "l:alt-l,h:alt-h,t:alt-t,T:alt-g,e:alt-e,s:alt-s,o:alt-o,m:alt-m,c:alt-c,f:alt-f,R:alt-r,[:alt-p,]:alt-n,${(j:,:)by_number}" \
   --keys-of "$self --keys" --header="$(tabs)" --header-first \
   --bind "alt-n:transform:$self --env {1} next" --bind "alt-p:transform:$self --env {1} prev" \
   --preview "$self --preview {1}" --preview-window "$picker_preview,wrap" \
   --bind "enter:transform:$self --enter {1}" --bind "alt-l:transform:$self --enter {1}" \
   --bind "alt-h:transform:$self --back {1}" --bind "load:+transform:$self --landing" \
-  --bind "alt-t:transform:[[ {1} == [SR]* ]] && $self --k8s {1} && echo \"become($self --logs {1})\"" \
+  --bind "alt-t:transform:[[ {1} == [SR]* ]] && echo \"become($self --logs {1})\"" \
   --bind "alt-s:transform:[[ {1} == [SR]* ]] && $self --k8s {1} && echo \"become($self --shell {1})\"" \
-  --bind "alt-o:transform:[[ {1} == [SR]* ]] && $self --k8s {1} && echo \"execute-silent($self --url {1} argocd)\"" \
-  --bind "alt-m:transform:[[ {1} == [SR]* ]] && $self --k8s {1} && echo \"execute-silent($self --url {1} metrics)\"" \
+  --bind "alt-o:transform:[[ {1} == [SR]* ]] && echo \"execute-silent($self --open {1} o)\"" \
+  --bind "alt-g:transform:[[ {1} == [SR]* ]] && echo \"execute-silent($self --open {1} l)\"" \
+  --bind "alt-e:transform:[[ {1} == [SR]* ]] && echo \"execute-silent($self --open {1} e)\"" \
+  --bind "alt-m:transform:[[ {1} == [SR]* ]] && echo \"execute-silent($self --open {1} m)\"" \
   --bind "alt-c:transform:[[ {1} == [SR]* ]] && echo \"become($self --code {1})\"" \
   --bind "alt-f:transform:[[ {1} == [SR]* ]] && echo \"become($self --agent {1})\"" \
   --bind "alt-r:transform:$self --refresh {1}" "$@")
