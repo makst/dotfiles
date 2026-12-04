@@ -16,13 +16,11 @@
 return {
   { 'unread', 'gmail', '*', 'is:unread' },
   { 'starred', 'gmail', '*', 'is:flagged' },
-  { 'attachments', 'gmail', '*', 'has:attachment' },
   { 'last 2 weeks', 'gmail', '*', 'date:2w' },
   { 'triage', 'gmail', 'inbox', 'is:unread', 'triage' },
   { 'todo', 'gmail', 'archive', 'is:flagged', 'todo' },
   { 'unread', 'posteo', '*', 'is:unread' },
   { 'starred', 'posteo', '*', 'is:flagged' },
-  { 'attachments', 'posteo', '*', 'has:attachment' },
   { 'last 2 weeks', 'posteo', '*', 'date:2w' },
   { 'triage', 'posteo', 'inbox', 'is:unread', 'triage' },
   { 'todo', 'posteo', 'inbox', 'is:flagged', 'todo' },

@@ -516,7 +516,9 @@ function render(buf)
   end
   local search = full(state)
   if #lines == 0 then
-    lines = { state.loading and 'Asking mail…' or search and 'No message matches ' .. search or 'No messages' }
+    -- an ask that failed says why, in himalaya's words (its first line), rather than that nothing matches
+    lines = { state.loading and 'Asking mail…' or state.failed and ('himalaya: ' .. state.failed) or
+      search and 'No message matches ' .. search or 'No messages' }
   end
   vim.bo[buf].modifiable = true
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
@@ -598,7 +600,7 @@ function M.reload(buf, page, on_done, quiet)
   local args = search and { 'envelope', 'search', '--sort', 'newest-first' } or { 'envelope', 'list' }
   vim.list_extend(args, { '-m', box(state.account, state.mailbox), '--page', tostring(state.page) })
   if search then table.insert(args, search) end
-  state.loading = not quiet
+  state.loading, state.failed = not quiet, nil
   state.seq = (state.seq or 0) + 1
   local seq = state.seq
   render(buf)
@@ -634,9 +636,11 @@ function M.reload(buf, page, on_done, quiet)
     if on_done then on_done() end
     finished()
   end, { quiet = quiet, relearn = true, relearned = function() M.reload(buf, page, on_done, quiet) end,
-    on_fail = function()
+    on_fail = function(msg)
       if state.seq ~= seq then return end
       state.loading, state.want_group = false, nil
+      state.failed = vim.split(tostring(msg or 'failed'), '\n', { plain = true })[1]
+      if vim.api.nvim_buf_is_valid(buf) then render(buf) end
       look.redraw()
       finished()
     end })
@@ -2278,28 +2282,39 @@ local function more_pages(state)
   return n >= page_size
 end
 
--- filter_count(f, cur): the count of the filter f's entry, and whether it is a lower bound: over the list on
--- the right (cur) when it is of f's account and takes filters, how many of its loaded mails f leaves (on: all
--- of them, it is on) or would leave (off; nil when filters.keep can't test f); `unread` alone (no other filter
--- on, a plain mailbox or no list of the account) is the mailbox's unread count instead, the truer number
-local function filter_count(f, cur)
-  local account, is_on = f[2], (on[f[2]] or {})[f[1]] == true
-  local others = 0
-  for _, o in ipairs(on_filters(account)) do
-    if o[1] ~= f[1] then others = others + 1 end
+-- place_page(cur): the mails of the list on the right's place without any filter, as a state more_pages reads
+-- ({ envelopes, total, page }): the list's own when no filter is on, else the place's last answer in the
+-- messages cache (its first page); nil when there is none, or the list is still asking for its first
+local function place_page(cur)
+  if #on_filters(cur.account) == 0 then
+    if #cur.envelopes == 0 and cur.loading then return nil end
+    return cur
   end
-  local unread_only = f[4]:match('^%s*is:unread%s*$') and others == 0
+  local kept = cache.get('mail', cur.account,
+    list_key({ account = cur.account, mailbox = cur.mailbox, query = cur.query, kind = cur.kind, bare = true }))
+  if type(kept) ~= 'table' or type(kept.envelopes) ~= 'table' then return nil end
+  return { envelopes = kept.envelopes, total = kept.total, page = 1 }
+end
+
+-- filter_count(f, cur, page): the count of the filter f's entry, and whether it is a lower bound: how many
+-- mails of the place on the right (cur) f leaves by itself, the same whichever filters are on, so the numbers
+-- stay put while you switch (what the ones on leave together is the list's bar). Counted over the place's
+-- mails without filters (page, from place_page: one page, so `12+` when there are more); nil when there is no
+-- such page, the list is of another account or a task list, or filters.keep can't test f. `unread` over a
+-- plain mailbox, or with no list of the account, is the mailbox's unread count instead, the truer number.
+local function filter_count(f, cur, page)
+  local account = f[2]
+  local unread = f[4]:match('^%s*is:unread%s*$')
   if not cur or cur.account ~= account then
-    if unread_only then return sidebar.unread(account, 'inbox') end
+    if unread then return sidebar.unread(account, 'inbox') end
     return nil
   end
   if not takes_filters(cur) then return nil end
-  if unread_only and not cur.query and not cur.kind then return sidebar.unread(account, cur.mailbox) end
-  if #cur.envelopes == 0 and cur.loading then return nil end
-  if is_on then return #cur.envelopes, more_pages(cur) end
-  local kept = filters.keep(cur.envelopes, { f[4] }, os.time())
+  if unread and not cur.query and not cur.kind then return sidebar.unread(account, cur.mailbox) end
+  if not page then return nil end
+  local kept = filters.keep(page.envelopes, { f[4] }, os.time())
   if not kept then return nil end
-  return #kept, more_pages(cur)
+  return #kept, more_pages(page)
 end
 
 -- sections(): the sidebar's sections, top to bottom: Filters (the views file's lines with mailbox '*', each a
@@ -2331,9 +2346,10 @@ function sidebar.sections()
         cur.kind == (v[5] == 'triage' and 'triage' or nil) }
   end
   local switches = {}
+  local page = cur and takes_filters(cur) and place_page(cur) or nil
   for _, f in ipairs(fs) do
     local is_on = (on[f[2]] or {})[f[1]] == true
-    local count, more = filter_count(f, cur)
+    local count, more = filter_count(f, cur, page)
     table.insert(switches, { id = 'filter\0' .. f[2] .. '\0' .. f[1],
       text = (is_on and '● ' or '○ ') .. (#names > 1 and (f[2] .. '  ') or '') .. f[1],
       badge = count and count > 0 and (count .. (more and '+' or '')) or nil, unread = is_on, stay = true,

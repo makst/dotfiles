@@ -112,7 +112,7 @@ Reading mail
    keys, and a folded thread or run counts as all its mails.
    `u` takes the last of these back, ten deep: the flags as they were, a moved or deleted message back in its
    mailbox, and what triage or you kept about it; the message line after each says `u undoes`.
-4. `g/` searches the mailbox: `from:alice is:unread has:attachment date:2w "a phrase"`; an empty search lists
+4. `g/` searches the mailbox: `from:alice is:unread date:2w "a phrase"`; an empty search lists
    everything again. The filters that are on in the sidebar stay on top of what you type.
 
 Writing mail
@@ -139,11 +139,12 @@ Going through a mailbox
    so you can switch several in a row; they add up (`unread` and `last 2 weeks` is what is both). They stay on
    when you open another sender, mailbox, view or the triage list, until you switch them off, and are off
    again after a restart; each account has its own. The todo list (and any list searched with `is:flagged`)
-   ignores them, so a task can't hide behind `unread`; its bar says so. The badge of a filter that is off is
-   how many mails of the list on the right it would leave, of one that is on how many it leaves, counted over
-   the mails the list has loaded (`12+` when there are more pages); `unread` alone over a mailbox shows the
-   mailbox's unread count instead. A filter nvim can't check on a mail (`attachments`: himalaya's list doesn't
-   say which mails have one) has no badge while off. With filters on, the Senders list only who has mail they
+   ignores them, so a task can't hide behind `unread`; its bar says so. A filter's badge is how many
+   mails of the place on the right it leaves by itself, the same whichever filters are on (what the ones on
+   leave together is the list's bar): counted over the place's first page without filters (`12+` when there
+   are more pages; none while filters are on over a place never listed without them), and for `unread` over a
+   mailbox the mailbox's unread count. A filter nvim can't check on a mail (a word, `from:`) has no badge.
+   With filters on, the Senders list only who has mail they
    leave, each with how many, and `most mail` orders by that (a dim line says `what the filters leave`); with
    one nvim can't check on, they stay as without filters. Without any filter, the section says
    `none: mailbox '*' in views` ([Saved views](#saved-views)).
@@ -231,7 +232,7 @@ Saved views
 A view is a mailbox with a search, saved under a name; a filter is a search alone, switched on and off over
 whatever list is open. Both are lines of `~/.config/dotfiles/himalaya-views.lua`, each Mac its own:
 `{ name, account, mailbox, search[, kind] }`, and a line whose mailbox is `'*'` is a filter. A new Mac starts
-with the filters `unread`, `starred`, `attachments` and `last 2 weeks` and the views `triage` and `todo` for
+with the filters `unread`, `starred` and `last 2 weeks` and the views `triage` and `todo` for
 each account (and Posteo's `Services unread`).
 1. `;@` lists the views first, as `★ gmail  todo`, then the filters, as `○ gmail  unread`; Enter on a view
    opens its mailbox with only what matches, on a filter the inbox with that filter alone on. In the shell,
@@ -368,6 +369,8 @@ Config
 
 To look out for
 ---
+- **`has:attachment` isn't a search IMAP has**: over IMAP (Gmail) himalaya refuses it, in `g/` or as a filter.
+  A search himalaya refuses leaves the list empty with himalaya's reason as its one line.
 - **Triage sends your mail to Claude**: the first 60 lines of each unread mail and Slack conversation go to
   Anthropic in the batch (`batch.md` shows exactly what). On a work Mac, check that's allowed before running
   it; `inbox_triage slack` or `mail` limits it to one.
@@ -507,9 +510,12 @@ Decisions
   `starred` doesn't make `e` take stars away. A filter is a views line with the mailbox `'*'`, as a Slack
   view's workspace already is: one file for both, which you edit yourself, an old file keeps working (its
   lines stay views), and any search can be a filter rather than a set built into nvim. The counts come from
-  what nvim already has (the list's loaded mails, the 200 the Senders tally) and are marked as a lower bound
-  where there are more pages: one more search per filter just for a badge would be one more IMAP round trip
-  each.
+  what nvim already has (the place's first page without filters, the 200 the Senders tally) and are marked as
+  a lower bound where there are more pages: one more search per filter just for a badge would be one more IMAP
+  round trip each. A badge is the filter's own count, not what it leaves together with the ones on: counted
+  that way every number moved with every switch and all went blank when nothing matched, as Slack's did
+  ([slack](slack.md#decisions)). There is no `attachments` filter in the starting set: IMAP has no search for
+  it, so Gmail refuses `has:attachment`.
 - **Senders grouped by the subject's shape**: himalaya's envelopes give the sender, subject, date and flags,
   nothing of the headers or the body, and a mail's body for each of a sender's mails would be one read per
   mail. So a kind is read from the subject (`senders.types`): a tag in brackets at its start, the words before
