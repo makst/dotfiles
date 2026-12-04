@@ -2702,7 +2702,8 @@ local function open_write(state, title, split)
   local where = label(state.ws) .. ': ' .. title
   look.window(vim.api.nvim_get_current_win(), 'write', { key = 'slack:' .. state.ws, title = function() return where end,
     span = function() end })
-  vim.wo.winbar = ' ' .. where:gsub('%%', '%%%%') .. '   %#MessagesQuiet#:w sends · :q! drops it'
+  vim.wo.winbar = ' ' .. where:gsub('%%', '%%%%') .. '   %#MessagesQuiet#' ..
+    (state.edit and ':w saves the change' or ':w sends') .. ' · :q! drops it'
   vim.wo.fillchars = 'eob: '
   writes[buf] = state
   vim.api.nvim_create_autocmd('BufWipeout', { buffer = buf, callback = function() writes[buf] = nil end })
@@ -2789,6 +2790,7 @@ function M.finish(buf)
     if not (vim.api.nvim_buf_is_valid(buf) and writes[buf] == state) then return end
     local body, missed = mentions.to_slack(typed, list, channel_entries(state.ws))
     local note = #missed > 0 and ('  (' .. table.concat(missed, ', ') .. ' matches nobody: stays text)') or ''
+    if state.edit then return M.save_edit(buf, state, typed, body, note) end
     local choice = vim.fn.confirm('Send this message?' .. note, '&Send\n&Draft\n&Cancel', 1)
     vim.cmd.redraw() -- clears the confirm prompt, which would make the next message wait for Enter
     if choice ~= 1 and choice ~= 2 then return end
@@ -2813,6 +2815,156 @@ function M.finish(buf)
       open_write(state, state.title, state.split)
       vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.split(typed, '\n', { plain = true }))
     end })
+  end)
+end
+
+-- Your own messages: E edits one (the write buffer, holding its text with the mentions back as @names), dd deletes
+-- one. Both act on the message under the cursor (in the reader a reply too, as r and + do) and only on yours:
+-- on someone else's they say so and change nothing.
+
+-- change_text(ws, channel, ts, text): the message's text set to text everywhere nvim shows it, at once: the rows of
+-- the workspace's lists and the messages of the readers (redrawn). Returns undo(), which puts the old text back,
+-- and persist(), which keeps what the lists and threads show in the cache once Slack took the change.
+local function change_text(ws, channel, ts, text)
+  local old, bufs, readers_hit = {}, {}, {}
+  for buf, st in pairs(lists) do
+    if st.ws == ws then
+      for _, r in ipairs(st.all) do
+        if r.channel == channel and r.ts == ts then
+          table.insert(old, { r, r.text })
+          r.text = text
+          bufs[buf] = true
+        end
+      end
+    end
+  end
+  for buf, rd in pairs(readers) do
+    local st = lists[rd.list]
+    if st and st.ws == ws and rd.row.channel == channel then
+      for _, m in ipairs(rd.msgs) do
+        if m.ts == ts then
+          table.insert(old, { m, m.text })
+          m.text = text
+          readers_hit[buf] = rd.msgs
+        end
+      end
+    end
+  end
+  local function draw()
+    for buf in pairs(bufs) do
+      if vim.api.nvim_buf_is_valid(buf) then render(buf) end
+    end
+    for buf, msgs in pairs(readers_hit) do
+      if vim.api.nvim_buf_is_valid(buf) then redraw(buf, msgs) end
+    end
+  end
+  draw()
+  return function()
+    for _, o in ipairs(old) do o[1].text = o[2] end
+    draw()
+  end, function()
+    for buf in pairs(bufs) do
+      local st = lists[buf]
+      local key = st and result_key(st)
+      if key then remember(st, st.all, (results[key] or {}).more) end
+    end
+    for buf, msgs in pairs(readers_hit) do
+      local rd = readers[buf]
+      if rd and rd.msgs == msgs then save_thread(ws, rd.row, msgs) end
+    end
+  end
+end
+
+-- yours(ctx, what, on_yours): on_yours(uid) when the message ctx names is yours; else the message line says it is
+-- someone else's and what you wanted ("edit") isn't done
+local function yours(ctx, what, on_yours)
+  whoami(ctx.ws, function(uid)
+    if ctx.msg.user == uid then return on_yours(uid) end
+    vim.notify("That isn't your message: you can only " .. what .. ' your own', vim.log.levels.INFO)
+  end)
+end
+
+-- edit(): E, your own message (the list's row, or in the reader the message under the cursor) in a write buffer, its
+-- text in Slack's markup with the mentions as @names; :w asks Save or Cancel (save_edit). The bar says `edit your
+-- message in #channel`.
+function M.edit()
+  local ctx = context()
+  if not ctx then return end
+  yours(ctx, 'edit', function()
+    load_people(ctx.ws, function(list)
+      local msg = ctx.msg
+      local text = mentions.to_text(msg.text or '', list, channel_entries(ctx.ws))
+      open_write({ ws = ctx.ws, channel = msg.channel, list = ctx.list, reader = ctx.reader,
+        edit = { ts = msg.ts, original = vim.trim(text) } }, 'edit your message in ' .. conv(ctx.ws, ctx.row), 'belowright split')
+      vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.split(text, '\n', { plain = true }))
+      vim.bo.modified = false
+    end)
+  end)
+end
+
+-- save_edit(buf, state, typed, body, note): :w of an edit buffer, once its mentions are made: asks Save or Cancel,
+-- then shows the new text at once and runs `messages edit`, the way + shows a chip before Slack has it; when slackcli
+-- refuses, the old text comes back and the buffer opens again with what you typed, with slackcli's error.
+-- typed is the buffer's text, body what goes to Slack, note what the Save question adds (words that matched nobody).
+function M.save_edit(buf, state, typed, body, note)
+  if typed == state.edit.original then return vim.notify('Nothing changed', vim.log.levels.INFO) end
+  local choice = vim.fn.confirm('Save this change?' .. note, '&Save\n&Cancel', 1)
+  vim.cmd.redraw()
+  if choice ~= 1 then return end
+  local undo, persist = change_text(state.ws, state.channel, state.edit.ts, body)
+  close_write(buf)
+  run(state.ws, { 'messages', 'edit', '--channel-id', state.channel, '--timestamp', state.edit.ts, '--message-file', '-' },
+    function()
+      vim.notify('Edited' .. note, vim.log.levels.INFO)
+      persist()
+    end, { stdin = body, on_fail = function()
+      undo()
+      open_write(state, state.title, state.split)
+      vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.split(typed, '\n', { plain = true }))
+    end })
+end
+
+-- delete(): dd, your own message deleted, after a y/N (default N) that says it can't be taken back: Slack has no
+-- undo and u doesn't undo it either. At once the row leaves the list (the reader moves on, as after e's ]]) or, for
+-- a reply in the reader, the reply leaves the thread; then `messages delete` runs, and when slackcli refuses it
+-- all comes back with slackcli's error.
+function M.delete()
+  local ctx = context()
+  if not ctx then return end
+  yours(ctx, 'delete', function()
+    local msg = ctx.msg
+    local choice = vim.fn.confirm("Delete your message?  Slack can't take it back, and u can't undo it.", '&Yes\n&No', 2)
+    vim.cmd.redraw()
+    if choice ~= 1 then return end
+    local undo, settle
+    if msg.ts == ctx.row.ts then
+      local here = row_id(ctx.row)
+      undo, settle = after(ctx, function(r) return row_id(r) == here end)
+    else
+      -- a reply in the reader: it leaves the thread, and the row's count of replies goes down by one
+      local m, reader = find_msg(ctx)
+      local at
+      for i, x in ipairs(reader and reader.msgs or {}) do if x == m then at = i end end
+      if at then
+        local msgs, replies = reader.msgs, ctx.row.replies
+        table.remove(msgs, at)
+        ctx.row.replies = math.max(0, (replies or 1) - 1)
+        redraw(ctx.reader, msgs)
+        render(ctx.list)
+        settle = function() end
+        undo = function()
+          table.insert(msgs, at, m)
+          ctx.row.replies = replies
+          redraw(ctx.reader, msgs)
+          if vim.api.nvim_buf_is_valid(ctx.list) then render(ctx.list) end
+        end
+      end
+    end
+    cache.remove('slack', ctx.ws, thread_key(ctx.row))
+    run(ctx.ws, { 'messages', 'delete', '--channel-id', msg.channel, '--timestamp', msg.ts, '--yes' }, function()
+      if settle then settle() end
+      vim.notify("Deleted  ·  it can't be taken back, u doesn't undo it", vim.log.levels.INFO)
+    end, { on_fail = function() if undo then undo() end end })
   end)
 end
 

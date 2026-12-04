@@ -200,7 +200,14 @@ Writing
    `@everyone` Slack's notices. Code, links and addresses are left as they are. A word that matches nobody
    (or two people) stays text, and the question says so: `Send this message?  (@zed matches nobody: stays
    text)`; the buffer shows what you typed either way.
-5. When Slack refuses, the buffer opens again with your text, and the message line and status line say why in
+5. `E` on your own message opens the same buffer with its text, mentions turned back into `@ada` and `#deploys`
+   (the bar says `edit your message in #deploys`). `:w` asks Save or Cancel (the same words that match nobody
+   are noted there); the list and the reader show the new text at once and slackcli's `messages edit` runs
+   after. `dd` on your own message asks `Delete your message?` (default No) and then deletes it: the row leaves,
+   or the reply, at once, and `messages delete` runs after. Deleting can't be taken back (Slack has no undo for
+   it), so `u` doesn't bring it back. Someone else's message: the message line says it isn't yours and nothing
+   is changed.
+6. When Slack refuses, the buffer opens again with your text, and the message line and status line say why in
    words (`the conversation is archived, so it takes no new messages (is_archived)`); Slack's code follows.
 
 Keys
@@ -235,6 +242,8 @@ In a list and in the reader (`;?` lists them):
 | `e` / `s` on a selection | the same for each conversation in it (`vip` in `triage`: a group) |
 | `U` | the channel marked unread from this message on; then the next message |
 | `u` | undo the last `e`, `s` or `U` (ten deep, while nvim runs): the channel's read cursor goes back to where Slack had it, what `s` saved leaves Later (what `e` completed in Later is reopened) and the rows come back; the message line after each of them says `u undoes` |
+| `E` | edit your own message (the list's row, in the reader the message under the cursor): a write buffer with its text, the mentions back as `@name`; `:w` asks Save or Cancel. On someone else's message the message line says so and nothing happens |
+| `dd` | delete your own message, after `Delete your message?` (default No): Slack can't take it back and `u` doesn't undo it. The row leaves the list (the reader goes on to the next message), or the reply leaves the thread. On someone else's message the message line says so |
 | `+` | react with an emoji, picked from a list (Slack's emoji and the workspace's own, the usual ones first: 👀 👍 ✅ 🙏 🎉 …); a name typed that matches nothing is sent as it is |
 | `-` | take one of your reactions away; with more than one of yours on the message, pick it from a list |
 | `g/` | search the workspace |
@@ -250,9 +259,9 @@ In a list and in the reader (`;?` lists them):
 | `,e` | show / hide the sidebar (and move into it when showing) |
 | `q` | close the reader, or the list and its tab |
 
-In the reader, `r`, `s`, `+`, `-` and `go` act on the message under the cursor, which may be a reply; `e` and `U`
-on the list's message. In a write buffer, `:w` sends it or saves it as a Slack draft; `@`, `#` and `:` open the
-menu of people, channels and emoji ([Writing](#writing)).
+In the reader, `r`, `s`, `E`, `dd`, `+`, `-` and `go` act on the message under the cursor, which may be a
+reply; `e` and `U` on the list's message. In a write buffer, `:w` sends it or saves it as a Slack draft; `@`, `#`
+and `:` open the menu of people, channels and emoji ([Writing](#writing)).
 
 Commands
 ---
@@ -345,9 +354,10 @@ To look out for
   channel or an unread list, where Slack leaves the counts out of a message without replies; a row of a
   search, of the saved items or the threads, or one that is itself a reply, has nothing to compare, so the
   thread is asked for again and replaces the cached one. `-` asks Slack for your reactions first.
-- `e`, `+`, `-` and sending change the screen first and ask Slack after; when slackcli refuses, the change is
-  undone (the line, the chip, the message, the sidebar entry come back, a message you wrote reopens in its
-  buffer) and slackcli's error is shown, so for a moment the screen can say something Slack hasn't done yet.
+- `e`, `+`, `-`, sending, `E` (saving the change) and `dd` change the screen first and ask Slack after; when
+  slackcli refuses, the change is undone (the line, the chip, the message, the sidebar entry come back, a
+  message you wrote or edited reopens in its buffer) and slackcli's error is shown, so for a moment the screen
+  can say something Slack hasn't done yet.
   `U`, `s` and drafts still wait for Slack.
 - A draft needs the browser session; with an app token `d` fails.
 - An unread list takes 20–30 s: slackcli waits between calls (at most two at once, 200 ms apart, about
@@ -410,6 +420,11 @@ Decisions
   list row says there is a newer reply, as one call per thread is what makes reading a long list slow.
 - **Views prefetched, one at a time**: slackcli is rate limited, so the views are asked for in a row, never
   together, a few seconds after start so nvim's start-up doesn't change; `prefetch` in `config.lua` turns it off.
+- **`dd` asks, `E` doesn't ask twice**: a deleted message can't come back, so `dd` is the one key here that
+  asks before it acts (default No), and `u` can't undo it; an edit can be edited again, so it asks only the Save
+  question `:w` always asks. They join mail's keys by the verb: `dd` deletes, as in mail (where the trash and
+  `u` bring it back), and `E` is Slack's own shortcut for editing; mail has no edit, since a sent mail can't
+  be changed.
 - **Act first, ask after**: `e` and `+` waiting a minute for Slack made the keys feel broken; they change the
   screen at once and undo it, with slackcli's error, when Slack says no.
 - **A paperclip for files, not `@`**: `@` marked a message with files in both lists, while everywhere else it

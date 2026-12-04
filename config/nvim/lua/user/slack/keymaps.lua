@@ -7,7 +7,9 @@
 -- from here, g/ search, gS save the list as a view, R reload, ]] / [[ next / previous (a page in the list, a
 -- message in the reader), go open it in Slack, gf the files in yazi (the whole thread's), q close, ,e show / hide
 -- the sidebar (the file tree's key: it is that tab's tree). + reacts and - takes your reaction away, gc shows
--- the message in its channel (Ctrl-o back), which mail has no use for, and u undoes the last e, s or U.
+-- the message in its channel (Ctrl-o back), which mail has no use for, and u undoes the last e, s or U. E edits
+-- your own message (Slack's own shortcut for it; vim's E, end of a WORD, has no use in a read-only list) and dd
+-- deletes it, as dd deletes in mail, asking first; both only on a message of yours.
 local M = {}
 
 local function chat() return require('user.slack.chat') end
@@ -21,6 +23,8 @@ local function shared(buf)
   map('s', function() chat().save() end, 'a task: save for later and mark read as e does; the reader stays on it')
   map('U', function() chat().unread() end, 'mark the channel unread from this message')
   map('u', function() chat().undo() end, 'undo the last e, s or U: the read cursor and Later as Slack had them')
+  map('E', function() chat().edit() end, 'edit your own message (:w saves it; on someone else\'s it says so)')
+  map('dd', function() chat().delete() end, 'delete your own message, after a y/N: it can\'t be taken back, u doesn\'t undo it')
   map('+', function() chat().react() end, 'react with an emoji, picked from a list')
   map('-', function() chat().unreact() end, 'take one of your reactions away (more than one: pick it)')
   map('go', function() chat().browser() end, 'open the message in Slack')
