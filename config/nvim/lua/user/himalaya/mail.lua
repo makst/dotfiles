@@ -45,6 +45,10 @@ local cache = require('user.messages.cache')
 local files = require('user.messages.files')
 local triage = require('user.messages.triage')
 local tasks = require('user.messages.tasks')
+-- who sent a mail and what its subject says (user/himalaya/senders), used throughout as if they were local
+local senders = require('user.himalaya.senders')
+local has_flag, automated, sender_name = senders.has_flag, senders.automated, senders.sender_name
+local subject_key, run_subject = senders.subject_key, senders.run_subject
 
 -- lists[buf] = { account, mailbox, page, query, envelopes, reader, drafts, loading, stayed }: a list buffer's state; reader is
 -- its reader, stayed the message e or s took out of the list while the reader stayed on it (act), want_group the
@@ -211,27 +215,6 @@ local function split_addresses(text)
   return vim.tbl_filter(function(a) return a ~= '' end, out)
 end
 
-local function has_flag(env, flag)
-  for _, f in ipairs(env.flags or {}) do
-    if f.iana == flag then return true end
-  end
-  return false
-end
-
--- automated(email): true for an address that only sends (no-reply, notifications, mailer-daemon, a calendar's
--- notification, a service's or newsletter's sender): the part before the @ holds one of those words as a whole,
--- with prefixes or suffixes after - . _ or + (no-reply-aws, calendar-notification, donotreply)
-local function automated(email)
-  local local_part = (email or ''):match('^([^@]+)@')
-  if not local_part then return false end
-  local text = '-' .. local_part:lower():gsub('[._+]', '-') .. '-'
-  for _, pattern in ipairs({ '%-no%-?reply%-', '%-do%-?not%-?reply%-', '%-notifications?%-', '%-mailer%-?daemon%-',
-    '%-service%-', '%-alerts?%-', '%-newsletters?%-', '%-digest%-', '%-updates?%-', '%-bounces?%-' }) do
-    if text:find(pattern) then return true end
-  end
-  return false
-end
-
 -- me[account] = the account's own address, lower case (false while it isn't known): what `message compose` puts
 -- in From. Kept in the messages cache, so the first list of an nvim has it at once, and asked once per nvim.
 local me = {}
@@ -260,103 +243,6 @@ local function to_me(account, env)
     if mine(account, a) then return true end
   end
   return false
-end
-
--- clean_name(name): a sender's name without what mail programs wrap it in: Google Groups' " via <group>", quotes
--- around it and a bracket at its end ("'App Store Connect' via AppStore" is App Store Connect)
-local function clean_name(name)
-  local out = vim.trim(name or ''):gsub('%s+via%s.*$', '')
-  out = vim.trim(out):gsub('^[\'"]+', ''):gsub('[\'"]+$', '')
-  local bare = vim.trim((out:gsub('%s*%b()%s*$', '')))
-  return bare ~= '' and bare or vim.trim(out)
-end
-
--- person(name, email): whether the name is a person's rather than a company's or a product's: two to four words
--- of letters, none of them a word companies sign with (Stripe Support, Northwind Team, App Store Connect), and
--- either one of them is in the address before the @ (ada.lindqvist@…, alindqvist@…) or each is written as a
--- name is (Ada Lindqvist, not IT Administrator). A name it takes for a company's is shown whole, which is never
--- wrong; a company it takes for a person (Northwind Berlin: Northwind B.) still reads.
-local signs = {}
-for word in ('the support team service services customer customers administrator admin notifications notification ' ..
-  'store connect council group sales billing security news newsletter info office payroll accounts account mail ' ..
-  'press legal help community club inc ltd gmbh llc bv ag se app apps cloud bot alerts updates'):gmatch('%S+') do
-  signs[word] = true
-end
-local function person(name, email)
-  local words = vim.split(name, '%s+')
-  if #words < 2 or #words > 4 or automated(email) then return false end
-  local written = true
-  for _, w in ipairs(words) do
-    if not w:match("^[%a\128-\255][%a\128-\255.'%-]*,?$") or signs[vim.fn.tolower(w)] then return false end
-    written = written and w:match("^[%u\128-\255][%l\128-\255.'%-]+,?$") ~= nil
-  end
-  if written then return true end
-  -- a part of the address is one of the words, alone or with an initial or two, not inside a longer word
-  local parts = vim.split(((email or ''):match('^([^@]+)@') or ''):lower(), '[._+-]')
-  for _, w in ipairs(words) do
-    local word = vim.fn.tolower(w):gsub('[.,]', '')
-    for _, part in ipairs(parts) do
-      local from, to = part:find(word, 1, true)
-      if #word >= 3 and from and (from == 1 or to == #part) and #part - #word <= 2 then return true end
-    end
-  end
-  return false
-end
-
--- sender_name(a): an address as a list's row names it: a person as Slack's list does (look.short: Penelope C.),
--- a company or product whole (Northwind Traders Council; fit cuts it), and an address without a name by its
--- handle (ada.lindqvist: Ada L.) or, when it only sends, by where it is from (service@example.com: Example)
-local function sender_name(a)
-  if not a then return '' end
-  local name = clean_name(a.name)
-  if name ~= '' and name ~= a.email then return person(name, a.email) and look.short(name) or name end
-  local local_part, domain = (a.email or ''):match('^([^@]+)@(.+)$')
-  if not local_part then return a.email or '' end
-  if not automated(a.email) then return look.short(local_part) end
-  local parts = vim.split(domain, '.', { plain = true })
-  local label = parts[#parts - 1] or parts[1]
-  if #parts >= 3 and vim.tbl_contains({ 'co', 'com', 'org', 'ac', 'gov' }, label) then label = parts[#parts - 2] end
-  return label:sub(1, 1):upper() .. label:sub(2)
-end
-
--- subject_key(subject): the subject without its reply and forward marks (Re:, AW:, Sv:, Fwd: …), lower case,
--- and whether it had one
-local reply_marks = { re = true, aw = true, sv = true, fw = true, fwd = true, wg = true, antw = true, tr = true, rv = true }
-local function subject_key(subject)
-  local s, reply = vim.trim((subject or ''):lower():gsub('%s+', ' ')), false
-  while true do
-    local mark, rest = s:match('^(%a+):%s*(.*)$')
-    if not (mark and reply_marks[mark]) then break end
-    s, reply = rest, true
-  end
-  return s, reply
-end
-
--- run_subject(envs): one subject for a run of mails from one sender: the words they all start and end with
--- around a … ("Your invoice … is ready"), the newest's when they share fewer than two
-local function run_subject(envs)
-  local split = {}
-  for i, e in ipairs(envs) do split[i] = vim.split(vim.trim(((e.subject or ''):gsub('%s+', ' '))), ' ') end
-  local first = split[1]
-  local function same(get)
-    local word = get(first)
-    if not word then return false end
-    for i = 2, #split do
-      if get(split[i]) ~= word then return false end
-    end
-    return true
-  end
-  local pre = 0
-  while same(function(w) return w[pre + 1] end) do pre = pre + 1 end
-  local whole = true
-  for i = 2, #split do whole = whole and #split[i] == #first end
-  if pre == #first and whole then return envs[1].subject or '' end
-  local suf = 0
-  while same(function(w) return #w - suf > pre and w[#w - suf] or nil end) do suf = suf + 1 end
-  if pre + suf < 2 then return envs[1].subject or '' end
-  local head = table.concat(vim.list_slice(first, 1, pre), ' ')
-  local tail = table.concat(vim.list_slice(first, #first - suf + 1, #first), ' ')
-  return vim.trim(head .. ' … ' .. tail)
 end
 
 local function refs_of(env)

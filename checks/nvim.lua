@@ -19,6 +19,8 @@
 --             throwaway state directory
 --   cache:    user/messages/cache.lua makes directories mode 700 and files 600, gives back what it was given,
 --             drops a corrupt file (in a throwaway cache directory)
+--   senders:  user/himalaya/senders.lua names senders, tallies them (most unread first) and groups one sender's
+--             mail by the kind its subject's shape says, from made-up envelopes
 local repo = arg[1]
 local files = { unpack(arg, 2) }
 local config = repo .. '/config/nvim'
@@ -388,3 +390,90 @@ do
   end
 end
 count('triage', 1)
+
+-- senders: user/himalaya/senders.lua reads a sender and the kind of mail from the envelopes alone (the sidebar's
+-- Senders section and a sender's list grouped by type): tally's order and unread counts, sender_name's forms,
+-- types' groups for a service (colon kinds, numbered invoices, singles to other), for a person (a thread) and
+-- for a sender whose every mail differs (one group, no heading). Made-up mail, no himalaya.
+do
+  local ok, senders = pcall(require, 'user.himalaya.senders')
+  if not ok then
+    problem('senders', 'user/himalaya/senders.lua: ' .. tostring(senders))
+  else
+    local function env(email, name, subject, seen)
+      return { from = { { email = email, name = name } }, subject = subject, flags = seen and { { iana = 'seen' } } or {} }
+    end
+    local function said(groups, envs)
+      local out = {}
+      for _, g in ipairs(groups) do
+        local subjects = {}
+        for i = g.from, g.to do table.insert(subjects, envs[i].subject) end
+        table.insert(out, (g.label or '-') .. ': ' .. table.concat(subjects, ' / '))
+      end
+      return table.concat(out, ' | ')
+    end
+    local function expect(what, got, want)
+      if got ~= want then problem('senders', what .. ' gave ' .. vim.inspect(got) .. ', not ' .. vim.inspect(want)) end
+    end
+    -- sender_name: a person shortened, a company whole, a handle as a name, a sending address by its domain
+    expect('sender_name of a person', senders.sender_name({ name = 'Ada Lindqvist', email = 'ada@example.com' }), 'Ada L.')
+    expect('sender_name of a company', senders.sender_name({ name = 'Northwind Billing', email = 'billing@example.com' }),
+      'Northwind Billing')
+    expect('sender_name via a group', senders.sender_name({ name = "'Harbor CI' via builds", email = 'ci@example.com' }),
+      'Harbor CI')
+    expect('sender_name of a handle', senders.sender_name({ email = 'ada.lindqvist@example.com' }), 'Ada L.')
+    expect('sender_name of a no-reply', senders.sender_name({ email = 'no-reply@mail.example.com' }), 'Example')
+    -- tally: most unread first, then most mails, then by name; one entry per address whatever its case
+    local all = {
+      env('ci@example.com', 'Harbor CI', 'a', true), env('CI@example.com', 'Harbor CI', 'b', true),
+      env('ci@example.com', 'Harbor CI', 'c', true), env('ada@example.com', 'Ada Lindqvist', 'd'),
+      env('cal@example.com', 'Calendar', 'e'), env('ada@example.com', 'Ada Lindqvist', 'f', true),
+      env('bill@example.com', 'Billing', 'g'),
+    }
+    local tally = senders.tally(all)
+    local order = vim.tbl_map(function(s) return s.email .. ' ' .. s.unread .. '/' .. s.total end, tally)
+    expect('tally', table.concat(order, ', '),
+      'ada@example.com 1/2, bill@example.com 1/1, cal@example.com 1/1, ci@example.com 0/3')
+    -- types: a service's kinds
+    local ci = {
+      env('ci@example.com', 'Harbor CI', 'Run failed: deploy on main (4f2c1d)'),
+      env('ci@example.com', 'Harbor CI', 'Your invoice 2026-114 is ready'),
+      env('ci@example.com', 'Harbor CI', 'Run fixed: deploy on main'),
+      env('ci@example.com', 'Harbor CI', 'Run failed: deploy on main (9a01bb)'),
+      env('ci@example.com', 'Harbor CI', 'Your plan renews on 1 January'),
+      env('ci@example.com', 'Harbor CI', 'Your invoice 2026-113 is ready'),
+      env('ci@example.com', 'Harbor CI', 'Welcome to Harbor'),
+    }
+    expect('types of a service', said(senders.types(ci), ci),
+      'Run failed: deploy on main …: Run failed: deploy on main (4f2c1d) / Run failed: deploy on main (9a01bb)'
+      .. ' | Your invoice … is ready: Your invoice 2026-114 is ready / Your invoice 2026-113 is ready'
+      .. ' | other: Run fixed: deploy on main / Your plan renews on 1 January / Welcome to Harbor')
+    -- a tag in brackets is the kind, unless every mail has the same one
+    local cloud = {
+      env('alerts@example.com', 'Cloud', '[Action Required] Rotate your keys'),
+      env('alerts@example.com', 'Cloud', '[Reminder] [Action Required] Update the agent'),
+      env('alerts@example.com', 'Cloud', 'Action required: card expires'),
+      env('alerts@example.com', 'Cloud', '[Billing-42] Usage report'),
+    }
+    expect('types of tags', said(senders.types(cloud), cloud),
+      'Action Required: [Action Required] Rotate your keys / [Reminder] [Action Required] Update the agent'
+      .. ' / Action required: card expires | other: [Billing-42] Usage report')
+    -- a person: one subject is one thread, whatever its reply marks
+    local ada = {
+      env('ada@example.com', 'Ada Lindqvist', 'Re: Lunch on Friday?'),
+      env('ada@example.com', 'Ada Lindqvist', 'Slides for the review'),
+      env('ada@example.com', 'Ada Lindqvist', 'Lunch on Friday?'),
+    }
+    expect('types of a person', said(senders.types(ada), ada),
+      'Lunch on Friday?: Re: Lunch on Friday? / Lunch on Friday? | other: Slides for the review')
+    -- every mail its own kind: one group without a label, the order kept
+    local news = {
+      env('news@example.com', 'Northwind', 'Five ideas for winter'),
+      env('news@example.com', 'Northwind', 'Last chance: the sale ends'),
+      env('news@example.com', 'Northwind', 'Meet the team'),
+    }
+    expect('types of singles', said(senders.types(news), news),
+      '-: Five ideas for winter / Last chance: the sale ends / Meet the team')
+  end
+end
+count('senders', 1)
