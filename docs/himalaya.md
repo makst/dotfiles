@@ -42,9 +42,10 @@ What it is
   subject in bold, then the sender's initials and name
   in its colour with the address and the day and time dim (`Fri 28 Nov 23:10`), then `to` and `cc` dim under
   the name; no block behind them. The winbar says the account and mailbox, and `7 of 50` on the right. A
-  sidebar on the left of the tab lists this Mac's views and each account's mailboxes with their unread
-  counts, a mailbox below another (Gmail's nested labels, `notifications/jira`) indented under it without the
-  part they share, and `[Gmail]/` left out; `,e` shows and hides it.
+  sidebar on the left of the tab lists, top to bottom, the *Filters* (this Mac's views but triage and todo), a
+  *Triage* section (what `inbox_triage` left, by group, and the todo view) and each account's mailboxes with
+  their unread counts, a mailbox below another (Gmail's nested labels, `notifications/jira`) indented under it
+  without the part they share, and `[Gmail]/` left out; `,e` shows and hides it.
 - **Writing is a buffer.** It starts with `To`, `Cc`, `Bcc`, `Subject` and `Attach` lines, then the body (a
   reply's quote under it); the bar above it and its status line say which account it goes out from and what
   it is (`gmail · reply to Ada L.`), as Slack's do. `:w` asks Send, Draft or Cancel. himalaya builds the
@@ -123,10 +124,16 @@ Going through a mailbox
 1. Open it and narrow it: `g/` `is:unread` (or `from:…`, `date:2w`); `ggVG` and `e` marks a whole sender's
    mail read, `d` deletes it. In a list that shows only unread mail, what `e` or `s` marks read leaves it. An
    empty `g/` lists everything again.
-2. The sidebar (`C-w h`) lists every account's mailboxes with their unread counts; Enter or `l` on one opens it
-   as the list on the right, `R` reads the counts again, `za` folds an account. The names come at once, the
-   counts a moment later (himalaya asks the server one mailbox at a time). In a view that finds `is:unread`,
-   the badge is its mailbox's count.
+2. The sidebar (`C-w h`) lists the Filters (your views: `unread`, `starred`, ...), the Triage and every
+   account's mailboxes with their unread counts; Enter or `l` on one opens it as the list on the right, `R`
+   reads the counts again, `za` folds a section. The names come at once, the counts a moment later (himalaya
+   asks the server one mailbox at a time). In a view that finds `is:unread`, the badge is its mailbox's count.
+   The Triage section (`Triage`, or `<account> triage` with several accounts) says when `inbox_triage` last ran
+   (`sorted 14:02`, `inbox_triage never ran`), then one entry per group that has mail, *mark read*, *tasks*,
+   *you decide*, *not sorted yet*, with how many; Enter opens the `triage` view with the cursor on that
+   group's first row. Last comes `todo`. The counts are those of the `triage` view's list as it is open or
+   was last shown (nothing is asked of himalaya for them): without a list yet, only the note and `todo` show.
+   `todo` has no count: nothing keeps one without listing the starred mail.
 3. Enter on the first message, then one key per message: `e` done, `dd` not wanted, `r` / `a` and `:w` `s` to
    answer, `s` to do later, `U` to come back to, `M` to file it. `dd`, `U` and `M` open the next message (which
    marks nothing); after `e` or `s` the message stays in the reader, and `]]` goes on or skips one.
@@ -189,7 +196,10 @@ A view is a mailbox with a search, saved under a name. Each Mac has its own set,
 2. To save one: in a list, `g/` and the search, then `gS` and a name. It's added to this Mac's
    `himalaya-views.lua` as a line.
 3. To change or drop one, edit that line: name, account, mailbox, search, and `'triage'` last for a list grouped
-   by [Triage](#triage)'s suggestions.
+   by [Triage](#triage)'s suggestions, or `'todo'` last for the view tasks land in. The sidebar lists those two
+   under Triage and every other view under Filters; each still opens by name (`:Mail <name>`, `inbox <name>`,
+   `;@`). A new Mac gets the `todo` field on its `todo` views, but a Mac's own `himalaya-views.lua` is never
+   rewritten: add `, 'todo'` to the `todo` line by hand, or it stays under Filters.
 
 Reading from a store
 ---
@@ -290,12 +300,12 @@ Config
 | `setup_himalaya`, `inbox` | `zsh/functions/himalaya.zsh` | the links (`inbox_triage` too); `nvim +Mail` |
 | `inbox_triage` | `zsh/bin/inbox_triage`, linked as `~/.local/bin/inbox_triage` | reads the unread with `himalaya` and `slackcli` (no flag changed), sends one batch to `claude -p --restricted --tools "" --strict-mcp-config --max-budget-usd`, keeps one suggestion per item in `~/.local/state/inbox-tasks/triage/` with `batch.md`, `runs.log` and `overrides.log`; its comment describes the files |
 | this Mac's triage rules | `~/.config/dotfiles/inbox-rules.md` (from `config/machine/inbox-rules.md`) | plain-word rules put before the batch |
-| triage in nvim | `config/nvim/lua/user/messages/triage.lua` | shared with Slack: reads the suggestions, orders a list into groups with a heading each, `ip` / `ap` select a group, and on `e` / `s` removes the suggestion and logs a disagreement to `overrides.log` |
+| triage in nvim | `config/nvim/lua/user/messages/triage.lua` | shared with Slack: reads the suggestions, orders a list into groups with a heading each, counts them for the sidebar's Triage section, `ip` / `ap` select a group, and on `e` / `s` removes the suggestion and logs a disagreement to `overrides.log` |
 | the tasks in nvim | `config/nvim/lua/user/messages/tasks.lua` | shared with Slack: what's kept about a task (triage's title and ask, your `,n` note) in `~/.local/state/inbox-tasks/tasks/`, the agent's drafts in `~/.local/state/inbox-tasks/agent/drafts/`, a row's label, and `p`'s prompt file for `agent_inbox`; its top comment describes the files |
 | nvim's mail | `config/nvim/lua/user/himalaya/` | `mail.lua` the lists, reader and writing; `keymaps.lua` the keys; `config.lua` `:Mail` and the colours (`MailSubject` bold, `MailUnread`, `MailToMe` and `MailNew` in the mentions' colour, the rest links to the theme's groups) |
 | what nvim keeps of mail | the messages cache, `~/.cache/nvim/messages/mail/<account>/` | written by `mail.lua` through `user/messages/cache.lua` (directories mode 700, files 600), one file per key: `list:<mailbox>:<search>` (the first page of each list's last answer: senders, subjects, flags, no bodies), `visit:list:…` (the newest mail the list had shown, for the new line), `boxes` (the sidebar's mailboxes and counts), `me` (the account's own address); and `files/` with the attachments `gf` downloaded. A message's text is kept in memory only, for the 30 read last. `:Messages clear-cache mail` empties it |
 | how messages look | `config/nvim/lua/user/messages/` | shared with Slack ([slack](slack.md#config)): `markdown.lua` a mail's Markdown (or plain text) as styled text for the reader, `wrap.lua` lays it out in lines of a width; `look.lua` the initials, day lines, current-message bar, status line and winbar focus; `sidebar.lua` and `keymaps.lua` the sidebar and its keys (mail's part is at the end of `mail.lua`: views, mailboxes, counts); `config.lua` their colours, made from the theme's |
-| this Mac's views | `~/.config/dotfiles/himalaya-views.lua` (from `config/machine/himalaya-views.lua`) | the saved views, one `{ name, account, mailbox, search[, 'triage'] }` per line, read by nvim's mail each time and added to by `gS`; a view of an account this Mac doesn't have is left out |
+| this Mac's views | `~/.config/dotfiles/himalaya-views.lua` (from `config/machine/himalaya-views.lua`) | the saved views, one `{ name, account, mailbox, search[, 'triage' | 'todo'] }` per line, read by nvim's mail each time and added to by `gS`; a view of an account this Mac doesn't have is left out |
 
 To look out for
 ---
@@ -412,8 +422,12 @@ Decisions
   would name a work account (which the repo can't), and the accounts are per Mac already. himalaya has no
   saved searches and its config refuses keys it doesn't know, so the views are a Lua file of nvim's mail,
   next to the accounts; the repo only has the set a new Mac starts with.
-- **A sidebar of views and mailboxes, `;@` for any**: the sidebar shows what to look at (views, unread counts)
-  and `;@` picks any mailbox by name, so neither does the other's job ([design](design.md#one-tool-per-job)).
+- **A sidebar of views and mailboxes, `;@` for any**: the sidebar shows what to look at (views, what triage
+  left, unread counts) and `;@` picks any mailbox by name, so neither does the other's job
+  ([design](design.md#one-tool-per-job)). Triage and todo are sections of their own, not lines among the views:
+  what `inbox_triage` left is the first thing to go through, and a group's count says how much of it each key
+  (`vip e`) will take. The counts come from the triage list's envelopes the nvim or the cache already has, so
+  the section costs no himalaya call; it replaces the one `Views` section the sidebar began with.
   The counts come from `mailbox list --counts`, asked after the names and not more than once a minute per
   account (one IMAP STATUS per mailbox is slow); the list itself isn't refreshed by a timer, so the counts
   aren't either.

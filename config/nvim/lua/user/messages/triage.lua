@@ -23,7 +23,18 @@
 --   triage.restore(key, suggestion)
 --                         the action was undone (mail's u): the suggestion triage.get gave before it is put
 --                         back (nil: nothing to put back); the line it left in overrides.log stays
---   triage.bar()          for the list's bar: when inbox_triage last ran, '' when never
+--   triage.bar()          for the list's bar: when inbox_triage last ran, '' when never (the text of an
+--                         inbox_triage that never ran: '  inbox_triage never ran')
+--   triage.counts(keys)   for the sidebar's Triage section: how many of the keys have each suggestion,
+--                         { read = n, task = n, decide = n, none = n } (none: no suggestion left)
+--   triage.labels         the group's names as the list's headings and the sidebar write them, by kind (read,
+--                         task, decide, none: 'mark read', 'tasks', 'you decide', 'not sorted yet'); the
+--                         groups come in the order of triage.kinds
+--   triage.entries(counts, id_of, open)
+--                         the sidebar entries of a counts table (user/messages/sidebar's shape): one per group
+--                         above zero, in the order of triage.kinds, text its label, badge its count, unread;
+--                         id_of(kind) is each entry's id, open(kind) what Enter does
+--   triage.note()         the sidebar section's note, bar() without its indent: 'sorted 14:02'; nil when bar() is ''
 --
 -- State: ${XDG_STATE_HOME:-~/.local/state}/inbox-tasks/triage/, described in zsh/bin/inbox_triage.
 local M = {}
@@ -31,6 +42,8 @@ local M = {}
 local dir = (vim.env.XDG_STATE_HOME or vim.fn.expand('~/.local/state')) .. '/inbox-tasks/triage'
 local order = { read = 1, task = 2, decide = 3 }
 local labels = { read = 'mark read', task = 'tasks', decide = 'you decide', none = 'not sorted yet' }
+M.labels = labels
+M.kinds = { 'read', 'task', 'decide', 'none' }
 
 function M.key_mail(account, message_id)
   return 'mail-' .. account .. '-' .. vim.fn.sha256(message_id or ''):sub(1, 16)
@@ -132,6 +145,35 @@ function M.bar()
   local last = vim.fn.readfile(path, '', -1)[1] or ''
   local when = last:match('^([^\t]+)')
   return when and ('  sorted ' .. when) or ''
+end
+
+-- counts(keys): how many of the keys have each kind of suggestion (none: nothing left for it)
+function M.counts(keys)
+  local out = { read = 0, task = 0, decide = 0, none = 0 }
+  for _, key in ipairs(keys) do
+    local s = M.get(key)
+    local kind = s and s.kind or 'none'
+    out[kind] = out[kind] + 1
+  end
+  return out
+end
+
+-- entries(counts, id_of, open): the sidebar's entries for counts (see the top comment)
+function M.entries(counts, id_of, open)
+  local out = {}
+  for _, kind in ipairs(M.kinds) do
+    if (counts[kind] or 0) > 0 then
+      table.insert(out, { id = id_of(kind), text = labels[kind], badge = tostring(counts[kind]), unread = true,
+        open = function() open(kind) end })
+    end
+  end
+  return out
+end
+
+-- note(): the sidebar section's note: when inbox_triage last ran, without bar()'s indent; nil when bar() has none
+function M.note()
+  local text = vim.trim(M.bar())
+  return text ~= '' and text or nil
 end
 
 return M

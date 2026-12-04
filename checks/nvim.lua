@@ -9,11 +9,14 @@
 --   internals: a plugin's modules beyond what it documents are required from one file of lua/user/ at most,
 --             so an update that moves them breaks one place (docs/design.md, "Fits in one head", item 6)
 --   views:    each mail view a new Mac starts with (config/machine/himalaya-views.lua) has a name, an account
---             of config/himalaya/config.toml, a mailbox and a search, and no account has two of one name; each
+--             of config/himalaya/config.toml, a mailbox and a search (and 'triage' or 'todo' as a fifth field, the
+--             sidebar's Triage section), and no account has two of one name; each
 --             Slack view (config/machine/slack-views.lua) has a name, the workspace '*' and a source, each name once
 --   unread:   mail opens a message without --seen, its e / U mark read / unread one way and s stars and marks
 --             read, so unread means not handled yet in mail as in Slack (docs/himalaya.md, "Decisions")
 --   nowait:   mail's and Slack's list and reader keys are bound nowait, so c, g/ and the like act at once
+--   triage:   user/messages/triage.lua counts a list of keys by suggestion (the sidebar's Triage section), in a
+--             throwaway state directory
 --   cache:    user/messages/cache.lua makes directories mode 700 and files 600, gives back what it was given,
 --             drops a corrupt file (in a throwaway cache directory)
 local repo = arg[1]
@@ -220,7 +223,9 @@ end
 count('internals', internal)
 
 -- views: the mail views setup_machine gives a new Mac, which nvim opens by account and name; a view of an
--- account that isn't in the shared config would never show, and a second one of a name could never be opened
+-- account that isn't in the shared config would never show, and a second one of a name could never be opened;
+-- a fifth field is 'triage' (the list grouped by inbox_triage) or 'todo' (the view the sidebar's Triage section
+-- lists after the groups), nothing else
 local accounts = {}
 for name in (read(repo .. '/config/himalaya/config.toml') or ''):gmatch('%[accounts%.([%w_-]+)%]') do accounts[name] = true end
 local views_file = 'config/machine/himalaya-views.lua'
@@ -232,8 +237,8 @@ if not ok or type(views) ~= 'table' then
 end
 for i, v in ipairs(views) do
   local where = views_file .. ', view ' .. i
-  if type(v) ~= 'table' or not (#v == 4 or (#v == 5 and v[5] == 'triage')) then
-    problem('views', where .. ": not { name, account, mailbox, search[, 'triage'] }")
+  if type(v) ~= 'table' or not (#v == 4 or (#v == 5 and (v[5] == 'triage' or v[5] == 'todo'))) then
+    problem('views', where .. ": not { name, account, mailbox, search[, 'triage' | 'todo'] }")
   elseif not accounts[v[2]] then
     problem('views', where .. ' (' .. tostring(v[1]) .. '): no account ' .. tostring(v[2]) .. ' in config/himalaya/config.toml')
   elseif named[v[2] .. '/' .. v[1]] then
@@ -355,3 +360,31 @@ do
   end
 end
 count('cache', 1)
+
+-- triage: the sidebar's Triage section counts what inbox_triage left with triage.counts(keys): one count per
+-- kind, a key without a suggestion (or with a broken one) as none, and its entries only for kinds above zero, in
+-- the order read, task, decide, none. Run against a throwaway state directory (XDG_STATE_HOME), never the real one.
+do
+  local state = vim.fn.tempname()
+  vim.uv.os_setenv('XDG_STATE_HOME', state)
+  local ok, triage = pcall(require, 'user.messages.triage')
+  if not ok then
+    problem('triage', 'user/messages/triage.lua: ' .. tostring(triage))
+  else
+    local dir = state .. '/inbox-tasks/triage'
+    vim.fn.mkdir(dir, 'p')
+    for key, kind in pairs({ a = 'read', b = 'read', c = 'task', d = 'decide' }) do
+      vim.fn.writefile({ vim.json.encode({ kind = kind, why = 'x' }) }, dir .. '/' .. key .. '.json')
+    end
+    vim.fn.writefile({ 'not json' }, dir .. '/broken.json')
+    local counts = triage.counts({ 'a', 'b', 'c', 'd', 'e', 'broken' })
+    if counts.read ~= 2 or counts.task ~= 1 or counts.decide ~= 1 or counts.none ~= 2 then
+      problem('triage', 'triage.counts gave ' .. vim.inspect(counts) .. ', not 2 read, 1 task, 1 decide, 2 none')
+    end
+    local entries = triage.entries({ read = 0, task = 3, decide = 0, none = 1 }, function(kind) return kind end, function() end)
+    if #entries ~= 2 or entries[1].id ~= 'task' or entries[1].badge ~= '3' or entries[2].id ~= 'none' then
+      problem('triage', 'triage.entries lists a kind at zero or out of order')
+    end
+  end
+end
+count('triage', 1)

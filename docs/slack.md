@@ -42,7 +42,8 @@ What it is
   has a green bar in the sign column (all its lines, in the reader), the status line shows the mode, the
   list's name and `● ok`, `refreshing…` or the last error, and the focused window's bar is in the accent, the
   other one dim.
-  A sidebar on the left of the tab lists this Mac's views and the channels and DMs that have unread messages,
+  A sidebar on the left of the tab lists the Filters (this Mac's views but triage and todo), a Triage section
+  (what `inbox_triage` left, by group, and the todo view) and the channels and DMs that have unread messages,
   each with a count in bold on the right (the number of unread messages, `3+` when more are unread than were
   read, `•` when Slack only says there are some, `@1` in orange for mentions of you; a DM with mentions shows
   only the `@1`). Three or more unread channels whose names start with the same word (`#alert-…`, `#ext-…`) have
@@ -76,9 +77,13 @@ Going through what's unread
 ---
 1. `slack` in the shell, `:Slack` in nvim, or `;#` and `★ <workspace>  unread`: the unread messages, the
    newest first, as every list here is (mail's too).
-2. The sidebar says where to look first: the views with how many unread conversations each would list, then
-   the unread channels and DMs. `C-w h` goes into it, Enter on one opens it as the list on the right (the
-   list takes the focus), `R` reads the counts again, `,e` hides it.
+2. The sidebar says where to look first: the Filters, the views with how many unread conversations each would
+   list; the Triage, when `inbox_triage` last ran (`sorted 14:02`), a group per kind that has conversations
+   (*mark read*, *tasks*, *you decide*, *not sorted yet*) with how many, Enter on one opening the `triage` list
+   with the cursor on that group's first row, and `todo` (no count); then the unread channels and DMs. With
+   several workspaces, every workspace's Filters and Triage come before the channels. `C-w h` goes into it,
+   Enter on one opens it as the list on the right (the list takes the focus), `R` reads the counts again, `,e`
+   hides it.
    Enter on the first message: its thread opens below. Then one key per message: `e` done, `r` and `:w` `s` to
    answer in the thread, `s` to do later (saved, then read as `e` marks it), `+` to react (`-` takes it back),
    `]]` to go on or skip it. After `e` or `s` the reader keeps showing the thread
@@ -125,7 +130,11 @@ its own set, in `~/.config/dotfiles/slack-views.lua`; a new Mac starts with `unr
    `slack <workspace> mentions`; in nvim, `:Slack DMs`.
 2. To save one: open the list (a channel, `g/` and a search, or any view), then `gS` and a name. It's added to
    this Mac's `slack-views.lua` as a line, for that workspace.
-3. To change or drop one, edit that line: `{ name, workspace, source }`, the workspace `'*'` for every one,
+3. The sidebar lists the views under Filters, except the `triage` source and the view named `todo`, which
+   belong to the Triage section; every view still opens by name (`:Slack <name>`, `slack <name>`, `;#`). The
+   counts of the groups are the summary's unread conversations (the last unread answer), looked up in
+   `inbox_triage`'s suggestions.
+4. To change or drop one, edit that line: `{ name, workspace, source }`, the workspace `'*'` for every one,
    the source what `:Slack` takes:
 
 | Source | Lists |
@@ -299,14 +308,15 @@ Decisions
   is a line, as in mail, rather than a chat window: the job is catching up and answering, not chatting live,
   which the Slack app does better.
 - **A sidebar for what's unread, `;#` for any conversation**: a terminal Slack client has a column of
-  conversations; here it holds the views and only the channels and DMs with unread messages, since `;#` lists
-  every one you're in (900 DMs in a big workspace). Picking one by name stays `;#`'s job, in the picker every
-  list here uses ([design](design.md#one-tool-per-job)). The counts are the last answer of any unread list,
-  so the sidebar asks Slack for nothing while one is on screen; a channel's or a search's tab asks once, for
-  the names and counts without the messages, and again every 5 minutes and on `R`. A view's badge counts
-  conversations (what its list would hold), a conversation's counts messages. The counts are kept in the
-  messages cache too, since asking for them takes 10 s and an empty sidebar on every start was the slowest
-  part of opening Slack.
+  conversations; here it holds the views, what triage left (a section of its own, replacing the one `Views`
+  section, so the first thing to go through has its counts) and only the channels and DMs with unread
+  messages, since `;#` lists every one you're in (900 DMs in a big workspace). Picking one by name stays
+  `;#`'s job, in the picker every list here uses ([design](design.md#one-tool-per-job)). The counts are the
+  last answer of any unread list, so the sidebar asks Slack for nothing while one is on screen; a channel's or
+  a search's tab asks once, for the names and counts without the messages, and again every 5 minutes and on
+  `R`. A view's badge counts conversations (what its list would hold), a conversation's counts messages. The
+  counts are kept in the messages cache too, since asking for them takes 10 s and an empty sidebar on every
+  start was the slowest part of opening Slack.
 - **Views per Mac, as mail's**: a work Mac and a home Mac want different views, and a view of one workspace
   would name it, which the repo can't; so the views are a file in `~/.config/dotfiles` next to mail's, and the
   repo only has the starting set, every view of every workspace (`'*'`).

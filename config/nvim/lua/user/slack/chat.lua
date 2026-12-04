@@ -7,8 +7,9 @@
 -- and user/slack/config (:Slack). Relies on `slackcli` on PATH and the JSON its commands print (each command's
 -- --help, "Notes", gives the shape); the rest is plain Lua.
 --
--- A sidebar on the left of the tab (user/messages/sidebar) lists this Mac's views and the conversations with
--- unread messages; its counts are the last answer of any unread list (summary), asked in a call of its own
+-- A sidebar on the left of the tab (user/messages/sidebar) lists, top to bottom, the Filters (this Mac's views but
+-- triage and the one named todo), a Triage section (what inbox_triage left, counted by group from the unread
+-- conversations, and the todo view) and the conversations with unread messages; its counts are the last answer of any unread list (summary), asked in a call of its own
 -- (conversations unread, without --messages) only when no list has brought one.
 --
 -- The messages cache (user/messages/cache) keeps between sessions the conversations ;# lists (pick), each list's
@@ -31,7 +32,8 @@ local mrkdwn = require('user.slack.mrkdwn')
 -- asked (reload), asked when it last was (os.time), dropped the rows ("channel/ts") actions took out since a
 -- reload began, acting the ones an action took out whose slackcli call hasn't returned (a reload keeps them out
 -- of its answer too), again true when a reload is wanted after the one running, stayed the row e or s took out
--- while the reader stayed on it (after).
+-- while the reader stayed on it (after), want_group the triage group the cursor goes to once the list has rows
+-- (go_group).
 -- A row is a message: { channel, cname, ts, thread_ts, user, text, replies, permalink }.
 -- readers[buf] = { list, row, msgs, at }: a reader's state: the thread of the list's row, its messages, and at[line]
 -- the message shown on each line
@@ -338,6 +340,19 @@ local function list_title(state)
     'matching ' .. (state.query or '') or state.name)
 end
 
+-- go_group(buf): the cursor of the windows showing a triage list to the first row of the group the sidebar's
+-- entry asked for (state.want_group), once the list has groups; then the wish is spent
+local function go_group(buf)
+  local state = lists[buf]
+  if not (state and state.want_group and state.groups and #state.groups > 0) then return end
+  for _, g in ipairs(state.groups) do
+    if g.kind == state.want_group and g.from <= vim.api.nvim_buf_line_count(buf) then
+      for _, w in ipairs(vim.fn.win_findbuf(buf)) do vim.api.nvim_win_set_cursor(w, { g.from, 0 }) end
+    end
+  end
+  state.want_group = nil
+end
+
 -- render(buf): writes a list buffer's rows, one line each: a gutter of 4 columns with  (a paperclip, as in
 -- mail's list) at column 2 when the message has files (Slack's messages carry no saved flag, so no *), the time
 -- (ending at column 9 as in mail's list), the channel (not in a channel's own list, quiet), the sender (short, 16 columns),
@@ -450,6 +465,7 @@ local function render(buf)
   end
   if not dated then look.days(buf, ns, stamps) end
   if state.groups then triage.mark(buf, ns, state.groups) end
+  go_group(buf)
   for i, c in ipairs(cols) do
     local l = i - 1
     vim.api.nvim_buf_set_extmark(buf, ns, l, c[8], { end_col = c[1] - 2, hl_group = 'SlackDate' })
@@ -744,7 +760,7 @@ function M.reload(buf, on_done, quiet)
   state.loading, state.dropped, state.asked = true, {}, os.time()
   render(buf)
   local function fail()
-    state.loading = false
+    state.loading, state.want_group = false, nil
     if vim.api.nvim_buf_is_valid(buf) then render(buf) end
     if state.again then
       state.again = nil
@@ -768,6 +784,7 @@ function M.reload(buf, on_done, quiet)
     state.rows, state.more = rows, more
     remember(state, rows, more)
     render(buf)
+    state.want_group = nil
     sidebar.refresh()
     for w, id in pairs(at) do
       for i, row in ipairs(rows) do
@@ -858,9 +875,10 @@ end
 -- open(ws, kind[, arg, title]): a list in a tab of its own, or in the window of this tab that already shows one:
 -- kind one of sources, search (arg the query) or channel (arg { id, name }: an id, or a #name slackcli looks up);
 -- title, a view's name, goes in its bar; focus, a message as row_id names it, which the cursor goes to and the
--- reader opens once the list is there (in a channel, on an older page when need be; in_channel)
-function M.open(ws, kind, arg, title, focus)
-  if not ws then return M.workspaces(function(found) M.open(found[1], kind, arg, title, focus) end) end
+-- reader opens once the list is there (in a channel, on an older page when need be; in_channel); group (a
+-- triage list's group: read, task, decide, none), the cursor goes to its first row once the list has rows, once
+function M.open(ws, kind, arg, title, focus, group)
+  if not ws then return M.workspaces(function(found) M.open(found[1], kind, arg, title, focus, group) end) end
   local win
   for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
     if lists[vim.api.nvim_win_get_buf(w)] then win = w end
@@ -903,6 +921,7 @@ function M.open(ws, kind, arg, title, focus)
     end
   end
   lists[buf].title = title
+  lists[buf].want_group = sources[kind] and sources[kind].triage and group or nil
   local last = #lists[buf].rows == 0 and last_answer(lists[buf])
   if last then lists[buf].rows, lists[buf].more = last.rows, last.more end
   local old = vim.api.nvim_get_current_buf()
@@ -973,11 +992,11 @@ local function views(found)
 end
 
 -- open_source(ws, source[, title]): the list a source names, as :Slack and a view take it: one of sources
--- (unread without one), a #channel, a conversation's id (C…, D…, G…), else a search
-local function open_source(ws, source, title)
+-- (unread without one), a #channel, a conversation's id (C…, D…, G…), else a search; group: see M.open
+local function open_source(ws, source, title, group)
   source = vim.trim(source or '')
   if source == '' then source = 'unread' end
-  if sources[source] then return M.open(ws, source, nil, title) end
+  if sources[source] then return M.open(ws, source, nil, title, nil, group) end
   if source:match('^#[^%s]+$') then return M.open(ws, 'channel', { id = source, name = source }, title) end
   if source:match('^[CDG][A-Z0-9]+$') then
     return M.open(ws, 'channel', { id = source, name = channel_name(ws, source) }, title)
@@ -999,9 +1018,11 @@ function M.command(args)
   end)
 end
 
--- The sidebar's provider (user/messages/sidebar). Its entries are this Mac's views, each with the number of
--- unread conversations it would list where the summary says (unread, channels, dms, mentions, a channel's own),
--- and the unread channels and DMs, each with its count (@n: mentions of you). Nothing here asks Slack for a
+-- The sidebar's provider (user/messages/sidebar). Its Filters are this Mac's views (but triage and the one named
+-- todo), each with the number of unread conversations it would list where the summary says (unread, channels,
+-- dms, mentions, a channel's own); its Triage is the unread conversations by what inbox_triage suggested (the
+-- summary's, keyed as the triage list keys them) and the todo view; then the unread channels and DMs, each with
+-- its count (@n: mentions of you). Nothing here asks Slack for a
 -- list: the counts are the last unread answer, any list's (absorb), and when none has come (the list is a
 -- channel, a search) one cheap call without the messages asks for it, again every 5 minutes (tick) and on R.
 
@@ -1188,23 +1209,46 @@ local function view_badge(s, kind, key)
   return tostring(n), kind == 'mentions'
 end
 
+-- sections(): the sidebar's sections: every workspace's Filters and Triage first, then each workspace's channel
+-- groups, Channels and DMs (a workspace's name prefixes the sections' names when there are several)
 function sidebar.sections()
   local _, cur = tab_list()
   local found = ws_names or (cur and { cur.ws }) or {}
   local out = {}
+  local function name(ws, n) return #found > 1 and (ws .. ': ' .. n) or n end
+  for _, ws in ipairs(found) do
+    local s = restore(ws)
+    -- view_entry(v): a view's entry, marked current when its list is the one on the right
+    local function view_entry(v)
+      local kind, key = target(v.source)
+      local text, mentions = view_badge(s, kind, key)
+      return { id = 'view\0' .. ws .. '\0' .. v.name, text = v.name, badge = text, mentions = mentions,
+        unread = text ~= nil, open = function() open_source(ws, v.source, v.name) end,
+        current = cur ~= nil and cur.ws == ws and cur.kind == kind and cur.key == key and
+            (cur.title == nil or cur.title == v.name) }
+    end
+    local entries, todo, tview = {}, nil, nil
+    for _, v in ipairs(views({ ws })) do
+      if target(v.source) == 'triage' then
+        tview = tview or v
+      elseif v.name == 'todo' then
+        todo = todo or v
+      else
+        table.insert(entries, view_entry(v))
+      end
+    end
+    table.insert(out, { name = name(ws, 'Filters'), entries = entries })
+    local keys = {}
+    for _, c in pairs(s and s.convs or {}) do table.insert(keys, triage.key_slack(ws, c.id)) end
+    local group_entries = triage.entries(triage.counts(keys),
+      function(kind) return 'triage\0' .. ws .. '\0' .. kind end,
+      function(kind) open_source(ws, 'triage', tview and tview.name or 'triage', kind) end)
+    if todo then table.insert(group_entries, view_entry(todo)) end
+    table.insert(out, { name = name(ws, 'Triage'), note = triage.note(), entries = group_entries })
+  end
   for _, ws in ipairs(found) do
     local s = restore(ws)
     local function name(n) return #found > 1 and (ws .. ': ' .. n) or n end
-    local entries = {}
-    for _, v in ipairs(views({ ws })) do
-      local kind, key = target(v.source)
-      local text, mentions = view_badge(s, kind, key)
-      table.insert(entries, { id = 'view\0' .. ws .. '\0' .. v.name, text = v.name, badge = text, mentions = mentions,
-        unread = text ~= nil, open = function() open_source(ws, v.source, v.name) end,
-        current = cur ~= nil and cur.ws == ws and cur.kind == kind and cur.key == key and
-            (cur.title == nil or cur.title == v.name) })
-    end
-    table.insert(out, { name = name('Views'), entries = entries })
     local lists_of = { channels = {}, dms = {} }
     for _, c in pairs(s and s.convs or {}) do table.insert(lists_of[c.dm and 'dms' or 'channels'], c) end
     local note

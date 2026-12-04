@@ -19,10 +19,13 @@
 -- himalaya builds the message (encoding, threading headers, the answered flag, a forward's attachments). Enter
 -- in the drafts writes a saved draft again; an action on the message being read goes on to the next one, except e and s. A
 -- view (this Mac's ~/.config/dotfiles/himalaya-views.lua) is a mailbox opened with a search; gS saves the
--- list's search as one.
+-- list's search as one. A view's fifth field 'triage' or 'todo' says which one is the triage list and the todo
+-- list (the sidebar's Triage section).
 --
--- A sidebar on the left of the tab (user/messages/sidebar) lists this Mac's views and each account's mailboxes
--- with their unread counts: the names from `mailbox list` at once, the counts from `mailbox list --counts` (one
+-- A sidebar on the left of the tab (user/messages/sidebar) lists, top to bottom, the Filters (this Mac's views but
+-- the triage and todo ones), a Triage section per account (what inbox_triage left, counted by group from the
+-- triage view's list in memory or in the cache, and the todo view) and each account's mailboxes with their unread
+-- counts: the names from `mailbox list` at once, the counts from `mailbox list --counts` (one
 -- IMAP STATUS per mailbox, so slow) in the background, when the sidebar opens, on R there, and after a list
 -- reloads, at most once a minute per account (a store's counts: whenever a sync changed something).
 --
@@ -44,7 +47,8 @@ local triage = require('user.messages.triage')
 local tasks = require('user.messages.tasks')
 
 -- lists[buf] = { account, mailbox, page, query, envelopes, reader, drafts, loading, stayed }: a list buffer's state; reader is
--- its reader, stayed the message e or s took out of the list while the reader stayed on it (act), loading true while himalaya is asked (reload), drafts true when the mailbox is the account's drafts (Enter writes a message there instead of reading it)
+-- its reader, stayed the message e or s took out of the list while the reader stayed on it (act), want_group the
+-- triage group the cursor goes to once the list has rows (go_group), loading true while himalaya is asked (reload), drafts true when the mailbox is the account's drafts (Enter writes a message there instead of reading it)
 -- readers[buf] = { list, id, html, msg, links }: a reader buffer's state, list being the list it was opened from,
 -- msg the message as himalaya read it (laid out again on a resize), links its links as layout put them ({ line,
 -- from, to, url }, for gx)
@@ -476,6 +480,19 @@ local function list_key(state)
       (state.triage and ':triage' or '')
 end
 
+-- go_group(buf): the cursor of the windows showing a triage list to the first row of the group the sidebar's
+-- entry asked for (state.want_group), once the list has groups; then the wish is spent
+local function go_group(buf)
+  local state = lists[buf]
+  if not (state and state.want_group and state.groups and #state.groups > 0) then return end
+  for _, g in ipairs(state.groups) do
+    if g.kind == state.want_group and g.from <= vim.api.nvim_buf_line_count(buf) then
+      for _, w in ipairs(vim.fn.win_findbuf(buf)) do vim.api.nvim_win_set_cursor(w, { g.from, 0 }) end
+    end
+  end
+  state.want_group = nil
+end
+
 -- render(buf): writes a list buffer's rows (arrange), one line each: a gutter of 4 columns with • unread (bold;
 -- in the mentions' colour when a person wrote to you by address), * flagged and  attachment (a paperclip, Nerd
 -- Font; quiet) in the first three, the time (ending at column 9 as in Slack's list), the sender (sender_name, 16
@@ -566,6 +583,7 @@ function render(buf)
   end
   if not dated then look.days(buf, ns, stamps) end
   if state.groups then triage.mark(buf, ns, state.groups) end
+  go_group(buf)
   for l0, r in ipairs(rows) do
     local l = l0 - 1
     if r.why then vim.api.nvim_buf_set_extmark(buf, ns, l, r.why, { end_col = #lines[l0], hl_group = 'MessagesQuiet', priority = 210 }) end
@@ -650,13 +668,14 @@ function M.reload(buf, page, on_done, quiet)
       end
     end
     render(buf)
+    state.want_group = nil
     sidebar.listed(state.account)
     if on_done then on_done() end
     finished()
   end, { quiet = quiet, relearn = true, relearned = function() M.reload(buf, page, on_done, quiet) end,
     on_fail = function()
       if state.seq ~= seq then return end
-      state.loading = false
+      state.loading, state.want_group = false, nil
       look.redraw()
       finished()
     end })
@@ -685,7 +704,7 @@ end
 
 local views_file = vim.fn.expand('~/.config/dotfiles/himalaya-views.lua')
 
--- views(names): the saved views of the accounts in names, each { name, account, mailbox, search }, as this
+-- views(names): the saved views of the accounts in names, each { name, account, mailbox, search[, kind] }, as this
 -- Mac's views_file lists them (setup_machine makes it from config/machine); read each time, so gS's and a hand
 -- edit show at once. A file that doesn't load is reported and gives none.
 local function views(names)
@@ -787,10 +806,12 @@ end
 -- open([account, mailbox, search, kind]): the list of an account's mailbox (the default account, the inbox, when
 -- nil) in a tab of its own, or in the window of this tab that already shows a list; with search, only the
 -- messages matching it (a view), else all of them; kind 'triage' (a view's fifth field) groups them by what
--- inbox_triage suggested (user/messages/triage)
-function M.open(account, mailbox, search, kind)
+-- inbox_triage suggested (user/messages/triage); any other kind ('todo') is as none, the todo list being known
+-- by its is:flagged search. group (a triage kind: read, task, decide, none): the cursor goes to that group's first
+-- row once the list has rows (the sidebar's Triage entries), once: later refreshes leave it alone.
+function M.open(account, mailbox, search, kind, group)
   if not account then
-    return M.accounts(function(names) M.open(names[1], mailbox, search, kind) end)
+    return M.accounts(function(names) M.open(names[1], mailbox, search, kind, group) end)
   end
   mailbox = (mailbox and mailbox ~= '') and mailbox or 'inbox'
   local win
@@ -839,6 +860,7 @@ function M.open(account, mailbox, search, kind)
   -- a triage view and the plain mailbox share the buffer: the kind of the last open counts
   local was = lists[buf].triage
   switch(buf, search, kind)
+  lists[buf].want_group = lists[buf].triage and group or nil
   if lists[buf].triage and not was then
     triage.select_keys(buf, function() return lists[buf] and lists[buf].groups end)
   elseif was and not lists[buf].triage then
@@ -2104,22 +2126,84 @@ end
 
 function sidebar.title() return 'Mail' end
 
+-- triage_keys(account, v): the triage keys of the mails the account's triage view v lists, from an open list
+-- of its mailbox and search (what is on screen), else from the messages cache (the last answer); nil when
+-- neither has one. The same search listed without the groups (the unread view) holds the same mails, so it
+-- counts too, on screen and in the cache, where the newer of the two answers is taken: the counts are then as
+-- fresh as whichever of the two lists was looked at last.
+local function triage_keys(account, v)
+  local mailbox = (v[3] and v[3] ~= '') and v[3] or 'inbox'
+  local envs
+  for _, st in pairs(lists) do
+    if st.account == account and st.query == v[4] and st.listed and not st.loading and
+        box(account, st.mailbox):lower() == box(account, mailbox):lower() then
+      envs = st.envelopes
+    end
+  end
+  if not envs then
+    local newest
+    for _, grouped in ipairs({ true, false }) do
+      local kept, at = cache.get('mail', account,
+        list_key({ account = account, mailbox = mailbox, query = v[4], triage = grouped or nil }))
+      if type(kept) == 'table' and kept.envelopes and (not newest or (tonumber(at) or 0) > newest) then
+        envs, newest = kept.envelopes, tonumber(at) or 0
+      end
+    end
+  end
+  if not envs then return nil end
+  local keys = {}
+  for _, env in ipairs(envs) do table.insert(keys, triage.key_mail(account, env.messageId)) end
+  return keys
+end
+
+-- sections(): the sidebar's sections, top to bottom: Filters (every view but the triage and todo ones, with
+-- the unread count of those that list a mailbox's unread), a Triage section per account (what inbox_triage
+-- left, by group, then the todo view), then each account's mailboxes. A view's kind (fifth field) 'triage' or
+-- 'todo' puts it in Triage; a todo view without the field stays in Filters.
 function sidebar.sections()
   local _, cur = tab_list()
   local names = sidebar_accounts()
   local out = {}
   local function same(account, a, b) return box(account, a or ''):lower() == box(account, b or ''):lower() end
-  local entries = {}
-  for _, v in ipairs(views(names)) do
+  local all = views(names)
+  -- view_entry(v, text): a view's entry, marked current when its list is the one on the right
+  local function view_entry(v, text)
     -- only a view of the unread has its mailbox's count: any other search finds some other number of them
     local count = (v[4] or ''):match('^%s*is:unread%s*$') and sidebar.unread(v[2], v[3] or '') or nil
-    table.insert(entries, { id = 'view\0' .. v[2] .. '\0' .. v[1], text = #names > 1 and (v[2] .. '  ' .. v[1]) or v[1],
+    return { id = 'view\0' .. v[2] .. '\0' .. v[1], text = text,
       badge = count and count > 0 and tostring(count) or nil, unread = count ~= nil and count > 0,
       open = function() M.open(v[2], v[3], v[4], v[5]) end,
       current = cur ~= nil and cur.account == v[2] and same(v[2], cur.mailbox, v[3]) and cur.query == v[4] and
-        (cur.triage or false) == (v[5] == 'triage') })
+        (cur.triage or false) == (v[5] == 'triage') }
   end
-  table.insert(out, { name = 'Views', entries = entries })
+  local entries = {}
+  for _, v in ipairs(all) do
+    if v[5] ~= 'triage' and v[5] ~= 'todo' then
+      table.insert(entries, view_entry(v, #names > 1 and (v[2] .. '  ' .. v[1]) or v[1]))
+    end
+  end
+  table.insert(out, { name = 'Filters', entries = entries })
+  for _, account in ipairs(names) do
+    local tv, dv
+    for _, v in ipairs(all) do
+      if v[2] == account and v[5] == 'triage' then tv = tv or v end
+      if v[2] == account and v[5] == 'todo' then dv = dv or v end
+    end
+    if tv or dv then
+      local section = { name = #names > 1 and (account .. ' triage') or 'Triage', entries = {} }
+      if tv then
+        section.note = triage.note()
+        local keys = triage_keys(account, tv)
+        if keys then
+          section.entries = triage.entries(triage.counts(keys),
+            function(kind) return 'triage\0' .. account .. '\0' .. kind end,
+            function(kind) M.open(account, tv[3], tv[4], 'triage', kind) end)
+        end
+      end
+      if dv then table.insert(section.entries, view_entry(dv, dv[1])) end
+      table.insert(out, section)
+    end
+  end
   for _, account in ipairs(names) do
     local b = box_of(account)
     local section = { name = account, entries = {},
