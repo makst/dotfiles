@@ -38,6 +38,8 @@
 --             store's archive
 --   completion: user/slack/complete.lua and user/himalaya/complete.lua: where an @, # or : and a To:, Cc: or Bcc:
 --             line counts, what each offers, and the address book's order, from made-up data
+--   later:    user/slack/later.lua, Slack's Later: the times it offers and reads, what is due and how late, and the
+--             queue of messages on disk (add, list, update, claim once, release, finish, modes), in a throwaway state dir
 --   slack filters: user/slack/filters.lua tells a filter by its view's source (dms, channels, mentions), says
 --             which lists they narrow (the unread and triage ones), keeps a conversation by its kind AND-ed with
 --             mentions, switches dms and channels as one choice, and names the kind an unread list asks Slack for
@@ -975,6 +977,39 @@ do
     expect('describe tomorrow', later.describe(t(2026, 12, 5, 9), friday), 'tomorrow 09:00')
     expect('describe later', later.describe(t(2026, 12, 7, 9), friday), 'Mon 7 Dec 09:00')
     expect('describe next year', later.describe(t(2027, 1, 4, 9), friday), 'Mon 4 Jan 2027 09:00')
+    -- what is due and how late a message went
+    local queue = { { id = 'a', at = friday + 600 }, { id = 'b', at = friday - 60 }, { id = 'c', at = friday }, { id = 'd', at = friday + 7200 } }
+    expect('due, soonest first', vim.tbl_map(function(m) return m.id end, later.due(queue, friday)), { 'b', 'c' })
+    expect('nothing due', #later.due(queue, friday - 3600), 0)
+    expect('soon', vim.tbl_map(function(m) return m.id end, later.soon(queue, friday, 3600)), { 'a', 'b', 'c' })
+    expect('late wording', vim.tbl_map(function(s) return later.late(friday, friday + s) end, { 0, 119, 120, 900, 7200, 7300, 86400, 3 * 86400 }),
+      { '', '', '2 min late', '15 min late', '2 h late', '2 h late', '1 day late', '3 days late' })
+    -- the queue on disk, in a throwaway state directory: add, list, update, claim once, release, finish, remove, mode
+    local state = vim.fn.tempname()
+    vim.uv.os_setenv('XDG_STATE_HOME', state)
+    local id = later.add({ ws = 'w', channel = 'C1', text = 'hello <@U1>', at = friday + 60, where = 'to #general' })
+    later.add({ ws = 'w', channel = 'C2', thread_ts = '1.2', text = 'earlier', at = friday + 30 })
+    expect('list, soonest first', vim.tbl_map(function(m) return m.text end, later.list()), { 'earlier', 'hello <@U1>' })
+    expect('a message keeps its fields', { later.list()[2].where, later.list()[1].thread_ts, later.list()[2].ws }, { 'to #general', '1.2', 'w' })
+    local dirpath = state .. '/nvim/messages/slack-later'
+    local mode = vim.uv.fs_stat(dirpath .. '/' .. id .. '.json').mode % 512
+    expect('file mode 600', mode, tonumber('600', 8))
+    expect('dir mode 700', vim.uv.fs_stat(dirpath).mode % 512, tonumber('700', 8))
+    expect('update', later.update(id, 'changed') and later.list()[2].text, 'changed')
+    local got = later.claim(id)
+    expect('claim gives the message', got and got.text, 'changed')
+    expect('a second claim gets nothing', later.claim(id), nil)
+    expect('a claimed message is off the list', #later.list(), 1)
+    expect('release puts it back', later.release(id) and #later.list(), 2)
+    later.claim(id)
+    later.finish(id)
+    expect('finish removes it', #later.list(), 1)
+    later.add({ id = id, ws = 'w', channel = 'C1', text = 'back', at = friday + 60 })
+    expect('add with its id puts a cancelled message back', later.list()[2].id, id)
+    later.remove(id)
+    expect('remove', #later.list(), 1)
+    vim.fn.writefile({ 'not json' }, dirpath .. '/junk.json')
+    expect('a broken file is skipped', #later.list(), 1)
   end
 end
 count('later', 1)

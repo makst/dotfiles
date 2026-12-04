@@ -10,7 +10,7 @@
 -- the list's bar show.
 -- Any other line is a view, a list saved under a name, its source unread, triage (unread, grouped by what
 -- inbox_triage suggested), threads, saved (Later), scheduled (the messages waiting to go, after :w and Later; dd
--- cancels one; slackcli needs an app token for it), a #channel, a conversation's id, or a search in Slack's
+-- cancels one, E edits one; nvim holds and sends them), a #channel, a conversation's id, or a search in Slack's
 -- language (g/): listed first in ;#, opened by name with :Slack / `slack`, and in the sidebar under Views, except
 -- the triage source (its Triage section stands for it) and the view named todo (the last entry of Triage).
 -- A Mac's own ~/.config/dotfiles/slack-views.lua is never rewritten: add the scheduled line by hand, as for todo.

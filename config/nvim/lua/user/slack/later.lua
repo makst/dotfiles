@@ -1,7 +1,8 @@
--- The times "Later" offers when you :w a Slack message (user/slack/chat, picked in a list, or typed): pure
--- functions over a time `now` (os.time()), local time, no slackcli call. Used by user/slack/chat and
--- checks/nvim.lua (later).
+-- Slack's Later (:w, then Later), which nvim sends itself: slackcli's scheduling needs an app token and fails with a
+-- browser session, so the message waits in a queue on disk and the nvim that prefetches (user/slack/chat,
+-- start_later) sends it with `messages send` once it is due. Used by user/slack/chat and checks/nvim.lua (later).
 --
+-- The times: pure functions over a time `now` (os.time()), local time, no slackcli call.
 --   later.options(now)       { { label, at } }: today 17:00 (only while it is before 17:00), tomorrow 09:00 and next
 --                            Monday 09:00 (the first Monday two or more days away)
 --   later.parse(text, now)   the time typed, as Unix seconds, or nil and why: `14:30` (today, tomorrow when it has
@@ -9,6 +10,30 @@
 --                            `2026-12-24 08:00`; a day alone is 09:00. It must be later than now.
 --   later.describe(at, now)  the time for the message line: today 17:00, tomorrow 09:00, Fri 5 Dec 09:00 (with the
 --                            year when it isn't this one)
+--   later.due(msgs, now)     the queued messages whose time has come, soonest first
+--   later.soon(msgs, now, n) the ones that go within n seconds (quitting nvim warns about them)
+--   later.late(at, now)      '' when it went on time (under 2 minutes), else '15 min late', '2 h late', '3 days late'
+--
+-- The queue: one file per message in <stdpath('state')>/messages/slack-later/ (~/.local/state/nvim/messages/
+-- slack-later/<id>.json), the directory mode 700 and the files 600, each { id, ws, channel, thread_ts, text, at,
+-- where, created }: the workspace's profile, the conversation's id, the thread to answer in (nil for a new
+-- message), the text with its mentions made (user/slack/mentions), when it goes (Unix seconds) and how the
+-- message line named the place (`to #general`). The functions that touch it:
+--   later.add(msg)           writes the message, written whole to a temporary file and renamed, so a reader never
+--                            sees half of it; returns its id (msg.id when it has one, so an undone cancel puts the
+--                            same message back)
+--   later.list()             every queued message, soonest first; a file nobody can read is skipped, and one
+--                            being sent for over 10 minutes (nvim died on it) is put back in the queue
+--   later.update(id, text)   a queued message's text replaced
+--   later.remove(id)         a message out of the queue (cancelled)
+--   later.claim(id)          the message, moved to <id>.sending so that only one nvim sends it (rename is
+--                            atomic), or nil when another has it, or it is gone
+--   later.release(id)        a claimed message put back (Slack refused it: it stays queued)
+--   later.finish(id)         a claimed message that went out, its file removed
+-- Exception to "nothing deletes for good" (docs/design.md, "Safe to try"): a cancelled message's and a sent one's
+-- file is removed with unlink, not moved to the Trash: it is the nvim's own to-do list of private work messages,
+-- and a copy in the Trash would sit outside the 700 directory. A cancelled message can be put back by u while
+-- nvim runs (later.add with its id).
 local M = {}
 
 local day_names = {
@@ -105,5 +130,97 @@ function M.describe(when, now)
   local same_year = os.date('%Y', when) == os.date('%Y', now)
   return os.date('%a ', when) .. tonumber(os.date('%d', when)) .. os.date(same_year and ' %b ' or ' %b %Y ', when) .. clock_text
 end
+
+function M.due(msgs, now)
+  local out = {}
+  for _, m in ipairs(msgs) do
+    if m.at <= now then table.insert(out, m) end
+  end
+  table.sort(out, function(a, b) return a.at < b.at end)
+  return out
+end
+
+function M.soon(msgs, now, within)
+  return vim.tbl_filter(function(m) return m.at <= now + within end, msgs)
+end
+
+function M.late(at, now)
+  local secs = now - at
+  if secs < 120 then return '' end
+  if secs < 3600 then return math.floor(secs / 60) .. ' min late' end
+  if secs < 86400 then return math.floor(secs / 3600) .. ' h late' end
+  local days = math.floor(secs / 86400)
+  return days .. (days == 1 and ' day late' or ' days late')
+end
+
+local function dir()
+  local d = vim.fn.stdpath('state') .. '/messages/slack-later'
+  if vim.fn.isdirectory(d) == 0 then vim.fn.mkdir(d, 'p', tonumber('700', 8)) end
+  return d
+end
+
+function M.add(msg)
+  msg = vim.deepcopy(msg)
+  msg.id = msg.id or string.format('%d-%s', msg.at, vim.fn.sha256(tostring(vim.uv.hrtime()) .. (msg.text or '')):sub(1, 8))
+  msg.created = msg.created or os.time()
+  local path, tmp = dir() .. '/' .. msg.id .. '.json', dir() .. '/' .. msg.id .. '.tmp'
+  local fd = assert(vim.uv.fs_open(tmp, 'w', tonumber('600', 8)))
+  vim.uv.fs_write(fd, vim.json.encode(msg))
+  vim.uv.fs_close(fd)
+  assert(vim.uv.fs_rename(tmp, path))
+  return msg.id
+end
+
+local function read(path)
+  local f = io.open(path)
+  if not f then return nil end
+  local text = f:read('*a')
+  f:close()
+  local ok, msg = pcall(vim.json.decode, text)
+  if ok and type(msg) == 'table' and msg.id and tonumber(msg.at) and msg.channel and msg.ws then return msg end
+  return nil
+end
+
+function M.list()
+  local d = dir()
+  local out = {}
+  for name, kind in vim.fs.dir(d) do
+    if kind == 'file' and name:match('%.sending$') then
+      local stat = vim.uv.fs_stat(d .. '/' .. name)
+      if stat and os.time() - stat.mtime.sec > 600 then vim.uv.fs_rename(d .. '/' .. name, d .. '/' .. name:gsub('%.sending$', '.json')) end
+    end
+  end
+  for name, kind in vim.fs.dir(d) do
+    if kind == 'file' and name:match('%.json$') then
+      local msg = read(d .. '/' .. name)
+      if msg then table.insert(out, msg) end
+    end
+  end
+  table.sort(out, function(a, b) return a.at < b.at end)
+  return out
+end
+
+function M.update(id, text)
+  local msg = read(dir() .. '/' .. id .. '.json')
+  if not msg then return false end
+  msg.text = text
+  M.add(msg)
+  return true
+end
+
+function M.remove(id) return vim.uv.fs_unlink(dir() .. '/' .. id .. '.json') ~= nil end
+
+function M.claim(id)
+  local d = dir()
+  if not vim.uv.fs_rename(d .. '/' .. id .. '.json', d .. '/' .. id .. '.sending') then return nil end
+  return read(d .. '/' .. id .. '.sending')
+end
+
+function M.release(id)
+  local d = dir()
+  return vim.uv.fs_rename(d .. '/' .. id .. '.sending', d .. '/' .. id .. '.json') ~= nil
+end
+
+function M.finish(id) return vim.uv.fs_unlink(dir() .. '/' .. id .. '.sending') ~= nil end
 
 return M
