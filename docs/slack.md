@@ -43,7 +43,8 @@ What it is
   list's name and `● ok`, `refreshing…` or the last error, and the focused window's bar is in the accent, the
   other one dim.
   A sidebar on the left of the tab lists the *Filters* (switches such as `● DMs` and `○ mentions`, narrowing
-  whatever list is open), a *Triage* section (what `inbox_triage` left, by group, and the todo view), the
+  whatever list is open), a *Triage* section (what `inbox_triage` left, by group, the todo view, and `Waiting`:
+  your messages nobody answered yet), the
   *Views* (the other views: `unread`, `threads`, `saved`, …) and the channels and DMs that have unread messages,
   each with a count in bold on the right (the number of unread messages, `3+` when more are unread than were
   read, `•` when Slack only says there are some, `@1` in orange for mentions of you; a DM with mentions shows
@@ -81,8 +82,9 @@ Going through what's unread
    newest first, as every list here is (mail's too).
 2. The sidebar says where to look first: the Filters; the Triage, when `inbox_triage` last ran (`sorted
    14:02`), a group per kind that has conversations (*mark read*, *tasks*, *you decide*, *not sorted yet*) with
-   how many, Enter on one opening the `triage` list with the cursor on that group's first row, and `todo` (no
-   count); the Views, with how many unread conversations each would list; then the unread channels and DMs.
+   how many, Enter on one opening the `triage` list with the cursor on that group's first row, `todo` (no
+   count) and `Waiting` ([Waiting on others](#waiting-on-others)); the Views, with how many unread
+   conversations each would list; then the unread channels and DMs.
    With several workspaces, every workspace's Filters, Triage and Views come before the channels. `C-w h` goes
    into it, Enter on a view or conversation opens it as the list on the right (the list takes the focus), `R`
    reads the counts again, `,e` hides it.
@@ -151,6 +153,28 @@ Reading a channel and searching
    `e` in it marks one completed; `gc` shows a message in its channel, to see what was said around it, and
    `Ctrl-o` comes back to Later.
 
+Waiting on others
+---
+What you asked and nobody answered yet, as in mail ([himalaya](himalaya.md#waiting-on-others)).
+1. The sidebar's Triage section ends with `Waiting 3 1`: how many of your messages wait for an answer, then, in
+   the mentions' orange, how many of them have waited more than 3 days. Enter opens the waiting list (also
+   `:Slack waiting`): a row per message, newest first, with how long it has waited (`6d`, `3h`; orange past 3
+   days), `@` for a DM or a group DM, `#` for a thread, to whom (the person, the people, the channel) and what
+   you wrote.
+2. A message is in it when you wrote it in the last 7 days and more than 2 hours ago, in a DM, a group DM or as a
+   reply in a thread, it asks something (a `?`, not in a quote or a link), it is the newest such one of its DM
+   or thread, and nobody else wrote in that DM or thread after it (a bot doesn't count; in a DM, a reply in a
+   thread under your message does).
+3. The keys you know: Enter reads its thread; `r` writes the nudge (in a DM, as a new message in it; in a thread,
+   in the thread); `p` has the inbox agent draft the nudge, which `r` then starts from, as for a task
+   ([himalaya](himalaya.md#working-through-the-tasks)); `e` drops it from the list for good and `u` brings it
+   back. `s` and `U` only say which keys the list takes. An answer takes a message off by itself.
+4. It is asked in the background every 15 minutes by the nvim that prefetches ([To look out
+   for](#to-look-out-for), "Which nvims prefetch"), and on `R` in the list or the sidebar: one search for your
+   messages of the last 8 days (`from:<you> after:…`), then one read of each DM or thread not found answered
+   before. Opening the list shows that answer, and it is kept in the messages cache, so the count shows at once
+   after a start.
+
 Views
 ---
 A view is a list saved under a name: what's unread, a channel or a search; a filter is a switch that narrows
@@ -181,6 +205,7 @@ its `DMs`, `mentions` and `channels` turned into filters by themselves.
 | `mentions` | a filter: the unread conversations that mention you, with all their unread messages |
 | `threads` | the threads you follow with unread replies, one line each (their first message) |
 | `scheduled` | the messages waiting to go (`:w`, Later): the ones nvim holds in its queue and, when the login allows (an app token), Slack's own scheduled ones, soonest first, each with the time it goes; `dd` cancels one, `E` edits one nvim holds. A Mac set up before it had this view adds the line `{ 'scheduled', '*', 'scheduled' }` to its own `slack-views.lua` by hand, as for `todo` (that file is never rewritten) |
+| `waiting` | your messages nobody answered ([Waiting on others](#waiting-on-others)); in the sidebar as `Waiting`, no view line needed |
 | `saved` | Later's to-dos (the `todo` view); the end of a row shows triage's title, ✎ your note and ✉ the agent's draft ([himalaya](himalaya.md#working-through-the-tasks)) |
 | `#<channel>`, or a conversation's id | a channel's messages, or a DM's (`gS` saves a DM by its id) |
 | anything else | a search, in Slack's language (`g/`) |
@@ -259,6 +284,7 @@ In a list and in the reader (`;?` lists them):
 | `go` | open the message in Slack (the app, else the browser) |
 | `gc` | the message in its own channel or DM, the cursor on it (a reply: on its thread) and its thread in the reader, to see what was said around it; an older one gets the page that ends with it; `Ctrl-o` comes back to the list (`gc` is nvim's comment operator, of no use in a list) |
 | `,n` | in Later (the `todo` view) or its reader: your note on the task, as in mail ([himalaya](himalaya.md#keys)) |
+| `e` / `r` / `p` in the waiting list | `e` drops the message from the list for good (`u` brings it back), `r` writes the nudge (in a DM as a new message, in a thread in it), `p` has the inbox agent draft it ([Waiting on others](#waiting-on-others)); `s` and `U` say what the list takes instead |
 | `p` | in Later or its reader: the task (on a selection, each one) with its thread to the inbox agent, which drafts an answer; `r` on it then starts from the draft ([himalaya](himalaya.md#working-through-the-tasks)) |
 | `P` | in Later or its reader: tell the inbox agent something about this task, as in mail ([himalaya](himalaya.md#keys)) |
 | `gf` | the files of the whole thread (the message's and its replies') in yazi, in a tmux window of its own: `j`/`k` go from one to the next with a preview (images and PDF pages drawn), Enter opens one in its app, Space marks several, `q` comes back |
@@ -294,7 +320,8 @@ Config
 |---|---|---|
 | `slackcli` formula | `Brewfile`, from the `shaharia-lab/tap` tap | the CLI, a native arm64 binary |
 | this Mac's views and filters | `~/.config/dotfiles/slack-views.lua` (from `config/machine/slack-views.lua`) | the views and filters, one `{ name, workspace, source }` per line (a filter: the source `dms`, `channels` or `mentions`), read by nvim's Slack each time and added to by `gS`; until it's there, nvim reads the repo's starting set. Which filters are on is kept in memory only, per workspace |
-| `;#`'s conversations | the messages cache, `~/.cache/nvim/messages/slack/<workspace>/` | written by `chat.lua` through `user/messages/cache.lua`, directories mode 700, files 600, one file per key: `conversations` (what `;#` lists, kept a day), `list:<kind>:<key>` (each list's last answer, first page), `names` (who the user ids are, and who each DM is with: a person no answer named, as Later's carries no users, is asked of Slack once with `users info`, a DM's person with `conversations members list`), `summary` (the sidebar's counts, and each unread conversation's read cursor for the new line) and `thread:<channel>:<ts>` (each thread read, with the reply count and newest reply the list knew); and a folder per thread whose files `gf` downloaded, `files/files_<channel>_<ts>-<hash>/` (mail's attachments go in `~/.cache/nvim/messages/mail/<account>/files/`); `:Messages clear-cache slack` empties it, and so does deleting the directory |
+| `;#`'s conversations | the messages cache, `~/.cache/nvim/messages/slack/<workspace>/` | written by `chat.lua` through `user/messages/cache.lua`, directories mode 700, files 600, one file per key: `conversations` (what `;#` lists, kept a day), `list:<kind>:<key>` (each list's last answer, first page), `names` (who the user ids are, and who each DM is with: a person no answer named, as Later's carries no users, is asked of Slack once with `users info`, a DM's person with `conversations members list`), `summary` (the sidebar's counts, and each unread conversation's read cursor for the new line), `waiting` (the waiting list's rows, when they were asked, and the messages found answered, so each is read once) and `thread:<channel>:<ts>` (each thread read, with the reply count and newest reply the list knew); and a folder per thread whose files `gf` downloaded, `files/files_<channel>_<ts>-<hash>/` (mail's attachments go in `~/.cache/nvim/messages/mail/<account>/files/`); `:Messages clear-cache slack` empties it, and so does deleting the directory |
+| who is waiting on you, the watching nvim | `config/nvim/lua/user/messages/waiting.lua`, `watch.lua` | shared with mail ([himalaya](himalaya.md#config)): which of your messages wait, the waiting lists' rows and the sidebar entry, what `e` drops (`~/.local/state/inbox-tasks/waiting/`); the nvim that asks for it every 15 minutes (Slack's part is `ask_waiting` in `chat.lua`) |
 | prefetch | `config/nvim/lua/user/slack/config.lua`, `vim.g.slack_prefetch` | `true` (the default) asks Slack for this Mac's views in the background five seconds after nvim starts or opens its first list (with `slackcli` installed and a workspace logged in), in the nvims that [To look out for](#to-look-out-for) lists; `false` only asks when a list is opened |
 | the people | the messages cache, key `users` | `slackcli users list`'s active users (`id`, `name` the handle, `real_name`), asked the first time a write buffer opens and again once a day old; what `@` completes and `:w` turns into mentions |
 | the Later queue | `~/.local/state/nvim/messages/slack-later/<id>.json` | one file per message `:w` then Later queued (directory mode 700, files 600): `{ id, ws, channel, thread_ts, text (mentions made), at (Unix seconds), where, created }`; written by `user/slack/later.lua` (its top comment says how), sent by the nvim that prefetches when `at` has come (`<id>.sending` while one nvim sends it) and removed once it went or was cancelled; `u` after `dd` writes it again |
@@ -352,7 +379,15 @@ To look out for
   Slack list (`slack`, `:Slack`, `;#`), and only one at a time: the first takes the lock file
   `~/.cache/nvim/messages/slack/prefetch.lock` (its pid and time), the others skip the prefetch while it
   stands. A lock of a dead nvim, or older than 15 minutes, is taken over. A list you open while its view is
-  being prefetched takes that answer instead of asking again, and a view whose list is open is left out.
+  being prefetched takes that answer instead of asking again, and a view whose list is open is left out. The
+  same nvims keep an eye on mail and Slack in the background (`user/messages/watch`): one of them at a time holds
+  `~/.cache/nvim/messages/slack/watch.lock`, renewed each minute while it runs (taken over at once when it quits,
+  5 minutes after it was killed), and asks who is waiting on you every 15 minutes; `vim.g.slack_prefetch` doesn't
+  turn that off.
+- **Waiting is read from Slack's search and a `?`**: a message is found only once Slack's search has it (a
+  minute or so), an answer elsewhere (another channel, a call, a reaction) leaves it waiting, a question without
+  a `?` is never in it; `e` drops one for good. A channel's own message (not a thread reply) isn't followed: in a
+  channel, a question to everyone has no one who owes the answer.
 - **Messages are kept on disk**, in plain files in the cache directory (private to you: mode 700 and 600), so
   the work messages of every list and thread you opened are there until `:Messages clear-cache slack`.
   Exception to "nothing deletes for good" ([design](design.md#safe-to-try)): `:Messages clear-cache`, and the
@@ -401,6 +436,11 @@ Decisions
   [himalaya](himalaya.md), so going through Slack is going through mail and nothing new is learnt. A message
   is a line, as in mail, rather than a chat window: the job is catching up and answering, not chatting live,
   which the Slack app does better.
+- **Waiting on others from the search, one read per message**: Slack has no "unanswered" filter, and Later
+  holds what others asked of you, not what you asked of them. Your own messages come from one search, and only
+  those that ask, in a DM or a thread, are read further; one found answered is never read again, as an answer
+  stays. A list in the Triage section, with the keys every list has, rather than a view: what is done there
+  (nudge, or let go) is answering, which `r` and `e` already say ([himalaya](himalaya.md#decisions)).
 - **Orders and a search for the sidebar's conversations**: in a big workspace the unread channels run to dozens,
   and what to open first changes: the mentions, the busiest, one name. `o` and `g/` change a section in place and
   keep it, as in mail ([himalaya](himalaya.md#decisions)). There is no `newest` order here: the counts say how

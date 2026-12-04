@@ -54,6 +54,7 @@ local cache = require('user.messages.cache')
 local files = require('user.messages.files')
 local triage = require('user.messages.triage')
 local tasks = require('user.messages.tasks')
+local waiting = require('user.messages.waiting')
 -- who sent a mail and what its subject says (user/himalaya/senders), used throughout as if they were local
 local senders = require('user.himalaya.senders')
 local has_flag, automated, sender_name = senders.has_flag, senders.automated, senders.sender_name
@@ -64,7 +65,7 @@ local stamp = filters.stamp
 
 -- lists[buf] = { account, mailbox, page, query, kind, envelopes, reader, drafts, loading, stayed }: a list buffer's state; kind
 -- is 'triage' (grouped by triage's suggestions), 'sender' (one sender's mail grouped by type), 'feed' (the inbox's
--- Feed, grouped by sender), 'paper' (its Paper trail) or nil (see switch),
+-- Feed, grouped by sender), 'paper' (its Paper trail), 'waiting' (your sent mail nobody answered) or nil (see switch),
 -- groups the triage or sender list's groups (render); reader is its reader, stayed the message e or s took out of the list while the reader stayed on it (act), want_group the
 -- triage group the cursor goes to once the list has rows (go_group), loading true while himalaya is asked (reload), drafts true when the mailbox is the account's drafts (Enter writes a message there instead of reading it)
 -- readers[buf] = { list, id, envs, got, open, quotes, links, ranges, quote_at, quote_first, earlier }: a reader
@@ -82,6 +83,10 @@ local sidebar = {}
 -- aside: the Feed and Paper trail lists (kind 'feed', 'paper'), made from the Senders' listing (functions at the
 -- end, next to it)
 local aside = { name = { feed = 'Feed', paper = 'Paper trail' } }
+-- waits[account]: who is waiting on you (user/messages/waiting), and the waiting list (kind 'waiting', of the
+-- sent mailbox): functions at the end, next to the Senders' listing
+local waits = {}
+local waiting_rows, waiting_reload, render_waiting
 
 -- stores[account] = true for an account that reads a neverest store (set by M.accounts, the one place that
 -- decides it); ids[account][lower-case name | id | 'inbox'] = the mailbox's id in the store; sync: the neverest
@@ -114,7 +119,8 @@ end
 -- run(account, args, on_done[, opts]): runs `himalaya --json [-a <account>] <args>` without blocking nvim and calls on_done(data) with its
 -- decoded output. A failure is shown and on_done isn't called; exit 3 (some messages failed, the rest done) shows
 -- the errors and calls it. opts.quiet leaves out the "himalaya …" message while it runs; opts.on_fail is called
--- after a failure is shown (with its message); opts.relearn is for a list's reload on a store: a mailbox-not-found
+-- after a failure is shown (with its message); opts.silent shows no failure (a background ask: the status line
+-- still says it); opts.relearn is for a list's reload on a store: a mailbox-not-found
 -- the first time for an account (its ids weren't learned, a `mailbox list` at start failed) learns the ids again
 -- and calls opts.relearned() instead of showing the error; opts.stdin is given to the command; opts.raw runs it without --json and calls
 -- on_done(stdout), for `message compose` printing the message it built. A command that failed to get the
@@ -165,7 +171,9 @@ function run(account, args, on_done, opts)
             opts.relearned()
           end, { quiet = true, on_fail = opts.on_fail })
         end
-        vim.notify('himalaya' .. (account and ' (' .. account .. ')' or '') .. ': ' .. msg, vim.log.levels.ERROR)
+        if not opts.silent then
+          vim.notify('himalaya' .. (account and ' (' .. account .. ')' or '') .. ': ' .. msg, vim.log.levels.ERROR)
+        end
         look.failed('mail:' .. (account or ''), msg)
         if opts.on_fail then opts.on_fail(msg) end
         return
@@ -428,7 +436,7 @@ end
 local function list_key(state)
   local kind = state.kind
   return 'list:' .. box(state.account, state.mailbox):lower() .. ':' .. (full(state) or '') ..
-      ((kind == 'triage' or kind == 'feed' or kind == 'paper') and (':' .. kind) or '')
+      ((kind == 'triage' or kind == 'feed' or kind == 'paper' or kind == 'waiting') and (':' .. kind) or '')
 end
 
 -- sender_of(state): the address a sender list is of (its search's from:), nil for any other list
@@ -466,6 +474,7 @@ end
 -- its end; a sender list grouped by type (senders.types), without the sender's column, the bar saying whose.
 function render(buf)
   local state = lists[buf]
+  if state.kind == 'waiting' then return render_waiting(buf) end
   local lines, rows, stamps = {}, {}, {}
   -- the inbox's own lists leave the Feed and Paper trail out (a reload or aside.changed brings back a mail an
   -- override puts in the inbox again)
@@ -640,6 +649,7 @@ function M.reload(buf, page, on_done, quiet)
   local state = lists[buf]
   if not state then return end
   if aside.name[state.kind] then return aside.reload(buf, on_done, quiet) end
+  if state.kind == 'waiting' then return waiting_reload(buf, on_done, quiet) end
   state.page = page or state.page
   local search = full(state)
   local args = search and { 'envelope', 'search', '--sort', 'newest-first' } or { 'envelope', 'list' }
@@ -748,12 +758,13 @@ function M.command(args)
   end)
 end
 
--- accounts(on_done): calls on_done(names) with the accounts that have a backend set up on this Mac, the default
--- first; asked once per nvim. An account in the shared config without this Mac's logins has none and is left out.
+-- accounts(on_done[, silent, on_fail]): calls on_done(names) with the accounts that have a backend set up on this
+-- Mac, the default first, else on_fail(); asked once per nvim. silent: none set up is no error to show (the
+-- background asks). An account in the shared config without this Mac's logins has none and is left out.
 -- It also finds out which of them read a store: the pimdir backend of `account list`, which is what himalaya
 -- reads the account from, so there is no second list of them to keep.
 local account_names
-function M.accounts(on_done)
+function M.accounts(on_done, silent, on_fail)
   if account_names then return on_done(account_names) end
   run(nil, { 'account', 'list' }, function(data)
     local names = {}
@@ -764,8 +775,10 @@ function M.accounts(on_done)
       end
     end
     if #names == 0 then
-      vim.notify('No mail account set up: ~/.config/dotfiles/himalaya.toml (docs/himalaya.md)', vim.log.levels.ERROR)
-      return
+      if not silent then
+        vim.notify('No mail account set up: ~/.config/dotfiles/himalaya.toml (docs/himalaya.md)', vim.log.levels.ERROR)
+      end
+      return on_fail and on_fail()
     end
     -- a store's mailbox ids, before anything is opened: every command on it needs them
     local left = 0
@@ -787,7 +800,7 @@ function M.accounts(on_done)
         run(name, { 'mailbox', 'list' }, function(d) got(d.mailboxes) end, { quiet = true, on_fail = function() got({}) end })
       end
     end
-  end, { quiet = true })
+  end, { quiet = true, silent = silent, on_fail = on_fail })
 end
 
 -- close_reader(list): closes the windows showing the list's reader and wipes it
@@ -808,7 +821,7 @@ end
 -- (a group) are bound here while the list has a kind and taken away when it has none. Returns whether it changed.
 local function switch(buf, search, kind)
   local state = lists[buf]
-  kind = (kind == 'triage' or kind == 'sender' or kind == 'feed' or kind == 'paper') and kind or nil
+  kind = (kind == 'triage' or kind == 'sender' or kind == 'feed' or kind == 'paper' or kind == 'waiting') and kind or nil
   local key = list_key({ account = state.account, mailbox = state.mailbox, query = search, kind = kind })
   local changed = not state.listed or state.key ~= key or state.kind ~= kind
   if kind and not state.kind then
@@ -825,6 +838,7 @@ local function switch(buf, search, kind)
     state.envelopes, state.total = type(kept) == 'table' and kept.envelopes or {}, type(kept) == 'table' and kept.total or nil
     state.cached = #state.envelopes > 0 and at or nil
     if aside.name[kind] then state.envelopes, state.total, state.cached = aside.of(state), nil, nil end
+    if kind == 'waiting' then state.envelopes, state.total, state.cached = waiting_rows(state.account) or {}, nil, nil end
     state.open, state.page = {}, 1
   end
   local seen = cache.get('mail', state.account, 'visit:' .. list_key(state))
@@ -892,11 +906,14 @@ function M.open(account, mailbox, search, kind, group)
   switch(buf, search, kind)
   -- a view's search, which leaves the Feed and Paper trail out as the plain inbox does (sets_aside)
   lists[buf].view = search
+  -- the waiting list asks only when it is older than the watching nvim's 15 minutes (waiting_reload)
+  lists[buf].lazy = lists[buf].kind == 'waiting' or nil
   lists[buf].want_group = lists[buf].kind == 'triage' and group or nil
   sidebar.show()
   ask_me(account)
   M.reload(buf, 1)
   sync.watch()
+  require('user.messages.watch').start()
   -- the minute timer syncs at once when it starts; opening another list of a running one syncs about now
   if stores[account] then
     if ticker then sync.later(account) else sync.start() end
@@ -1704,6 +1721,7 @@ local function count(n, one, many) return n == 1 and one or (n .. ' ' .. many) e
 function M.delete()
   local ctx = context(true)
   if not ctx then return end
+  if lists[ctx.list].kind == 'waiting' then return vim.notify(waiting.hint, vim.log.levels.INFO) end
   local gone = lists[ctx.list].trash
   if gone then vim.notify(count(#ctx.ids, 'Deleted', 'deleted') .. ' for good', vim.log.levels.INFO) end
   act(ctx, true, vim.list_extend({ 'message', 'delete', '-m', box(ctx.account, ctx.mailbox) }, ctx.ids), nil,
@@ -1735,6 +1753,7 @@ end
 function M.move(to)
   local ctx = context(true)
   if not ctx then return end
+  if lists[ctx.list].kind == 'waiting' then return vim.notify(waiting.hint, vim.log.levels.INFO) end
   local archive = gmail_store(ctx.account) and box(ctx.account, ctx.mailbox) == ids[ctx.account].inbox
   local function go(dest)
     if archive and dest == 'archive' then return gmail_archive(ctx) end
@@ -1802,9 +1821,17 @@ local function handled(ctx, did)
   end
 end
 
+-- drop_waiting(ctx): e in the waiting list: ctx's mails dropped from it for good (user/messages/waiting), nothing
+-- asked of himalaya; u brings them back (defined at the end, next to the waiting list)
+local drop_waiting
+
 function M.mark(read)
   local ctx = context(true)
   if not ctx then return end
+  if lists[ctx.list].kind == 'waiting' then
+    if read then return drop_waiting(ctx) end
+    return vim.notify(waiting.hint, vim.log.levels.INFO)
+  end
   local n, back = #ctx.ids, side(ctx)
   ctx.stay = read
   if read then handled(ctx, 'read') end
@@ -1829,6 +1856,7 @@ end
 function M.star()
   local ctx = context()
   if not ctx then return end
+  if lists[ctx.list].kind == 'waiting' then return vim.notify(waiting.hint, vim.log.levels.INFO) end
   local n, back = #ctx.ids, side(ctx)
   ctx.stay = true
   local all = true
@@ -1863,10 +1891,11 @@ tasks.on_draft(function()
   end
 end)
 
--- in_todo(ctx): whether the action is in a task list (its place searched with is:flagged, as the todo view is) or its
--- reader; says where to go when not
-local function in_todo(ctx)
+-- in_todo(ctx[, or_waiting]): whether the action is in a task list (its place searched with is:flagged, as the todo
+-- view is) or its reader (or_waiting: or in the waiting list, whose p and P draft a nudge); says where to go when not
+local function in_todo(ctx, or_waiting)
   if (lists[ctx.list].query or ''):match('is:flagged') then return true end
+  if or_waiting and lists[ctx.list].kind == 'waiting' then return true end
   vim.notify('That works on a task: s it, then use the todo view (inbox todo)', vim.log.levels.INFO)
 end
 
@@ -1897,7 +1926,8 @@ end
 -- drafts an answer for r to start from; nothing is sent
 function M.hand_over(ctx)
   ctx = ctx or context()
-  if not ctx or not in_todo(ctx) then return end
+  if not ctx or not in_todo(ctx, true) then return end
+  local nudge = lists[ctx.list].kind == 'waiting' and waiting.nudge or nil
   local read, left = {}, #ctx.envelopes
   -- once every message is read (or failed to be), the ones read go over, in the list's order
   local function one_done()
@@ -1913,7 +1943,7 @@ function M.hand_over(ctx)
     run(ctx.account, { 'message', 'read', '-m', box(ctx.account, ctx.mailbox), env.id }, function(msg)
       read[i] = { key = triage.key_mail(ctx.account, env.messageId or msg.messageId), source = 'mail, account '
         .. ctx.account, from = sender(env), subject = env.subject, when = env.date,
-        text = msg.html and (html_text(msg.html)) or msg.text or '' }
+        text = msg.html and (html_text(msg.html)) or msg.text or '', ask = nudge }
       one_done()
     end, { on_fail = one_done })
   end
@@ -1924,7 +1954,7 @@ end
 -- (user/messages/tasks)
 function M.follow_up()
   local ctx = context()
-  if not ctx or not in_todo(ctx) then return end
+  if not ctx or not in_todo(ctx, true) then return end
   local env = ctx.envelopes[1]
   if not env.messageId then return vim.notify('This message has no Message-ID to know it by', vim.log.levels.WARN) end
   ctx.envelopes, ctx.ids = { env }, { env.id }
@@ -2108,6 +2138,13 @@ function M.write(kind, all, account)
   if kind == 'compose' then ctx = nil end
   local args = { 'message', kind }
   if ctx then vim.list_extend(args, { '-m', box(account, ctx.mailbox), ctx.ids[1] }) end
+  -- a nudge (r or a in the waiting list): a reply to your own mail, to whom it went, the others in Cc
+  local nudge = ctx and kind == 'reply' and lists[ctx.list].kind == 'waiting' and ctx.envelopes[1]
+  if nudge then
+    all = true
+    local to = vim.tbl_map(function(a) return a.email end, nudge.to or {})
+    if #to > 0 then vim.list_extend(args, { '--to', table.concat(to, ',') }) end
+  end
   if all then table.insert(args, '--all') end
   vim.list_extend(args, { '--body', '' })
   run(account, args, function(t)
@@ -2129,7 +2166,7 @@ function M.write(kind, all, account)
     vim.list_extend(lines, body)
     local to = env and sender_name(env.from and env.from[1]) or ''
     local title = kind == 'compose' and 'new message' or kind == 'forward' and ('forward of ' .. to .. "'s") or
-        (all and 'reply to everyone, ' or 'reply to ') .. to
+        nudge and ('nudge to ' .. sender_name(nudge.to and nudge.to[1])) or (all and 'reply to everyone, ' or 'reply to ') .. to
     open_write(lines, { kind = kind, title = title, account = account, mailbox = ctx and ctx.mailbox, id = ctx and ctx.ids[1],
       list = ctx and ctx.list }, ctx and 'belowright split' or 'tabnew', kind == 'reply' and { 7, 0 } or { 1, #lines[1] })
   end)
@@ -2715,6 +2752,220 @@ function aside.choices(ctx)
   return out
 end
 
+-- waits[account] = { rows, at, asks, asking }: who is waiting on you (user/messages/waiting): rows your sent mails
+-- that wait and ask something (senders.facts of them, newest first), at when they were asked, asks[Message-ID] =
+-- whether that mail asks something (its text read once: kept while it is among the sent mail asked for),
+-- asking the callbacks while it is asked. Kept in the messages cache (key waiting), so the sidebar's count shows
+-- at once after a start.
+local function waits_of(account)
+  if not waits[account] then
+    local kept, at = cache.get('mail', account, 'waiting')
+    kept = type(kept) == 'table' and kept or {}
+    waits[account] = { rows = type(kept.rows) == 'table' and kept.rows or nil, at = kept.at or at,
+      asks = type(kept.asks) == 'table' and kept.asks or {} }
+  end
+  return waits[account]
+end
+cache.on_clear('mail', function() for k in pairs(waits) do waits[k] = nil end end)
+
+-- waiting_key(account, env): a waiting mail's key (triage.key_mail's), by its Message-ID, else its id
+local function waiting_key(account, env) return triage.key_mail(account, env.messageId or ('id:' .. tostring(env.id))) end
+
+-- waiting_rows(account): the waiting list's mails without the ones e dropped; nil before they were ever asked
+function waiting_rows(account)
+  local w = waits_of(account)
+  if not w.rows then return nil end
+  return vim.tbl_filter(function(env) return not waiting.dismissed(waiting_key(account, env)) end, w.rows)
+end
+
+-- ask_waiting(account, on_done[, quiet]): who is waiting on you, asked of himalaya: the sent mail of the last 14
+-- days (one search), those waiting.mail keeps without the inbox, then the inbox's mail of those 14 days from the
+-- people they went to (one search, the people as from: terms when there are 20 or fewer), those waiting.mail
+-- still keeps with it, then the text of each not read before (message read; html_text when it has no plain text)
+-- for waiting.asks. Then on_done(ok); quiet (the background): nothing said, not even a failure. One ask at a time
+-- per account; a list of it on screen is drawn again.
+local function ask_waiting(account, on_done, quiet)
+  local w = waits_of(account)
+  if w.asking then return table.insert(w.asking, on_done) end
+  w.asking = { on_done }
+  local function finish(ok)
+    local cbs = w.asking
+    w.asking = nil
+    if ok then
+      for buf, st in pairs(lists) do
+        if st.account == account and st.kind == 'waiting' and not st.loading and vim.api.nvim_buf_is_valid(buf) then
+          st.envelopes = waiting_rows(account) or {}
+          render(buf)
+        end
+      end
+      sidebar.refresh()
+    end
+    for _, cb in ipairs(cbs) do cb(ok) end
+  end
+  local opts = { quiet = true, silent = quiet, on_fail = function() finish(false) end }
+  local now = os.time()
+  local wopts = { me = me[account] or cache.get('mail', account, 'me') or '', now = now, stamp = stamp,
+    subject_key = subject_key, automated = automated }
+  run(account, { 'envelope', 'search', '-m', box(account, 'sent'), '--sort', 'newest-first', '--page-size', '100', 'date:14d' },
+    function(data)
+      local sent = data.envelopes or {}
+      local function save(rows)
+        local asks = {}
+        for _, env in ipairs(sent) do
+          local key = env.messageId or env.id
+          if key and w.asks[key] ~= nil then asks[key] = w.asks[key] end
+        end
+        w.rows, w.at, w.asks = senders.facts(rows), now, asks
+        cache.put('mail', account, 'waiting', { rows = w.rows, at = now, asks = asks })
+        finish(true)
+      end
+      local first = waiting.mail(sent, {}, wopts)
+      if #first == 0 then return save({}) end
+      local people = waiting.recipients(first, wopts)
+      local query = 'date:14d'
+      if #people > 0 and #people <= 20 then
+        query = query .. ' (' .. table.concat(vim.tbl_map(function(e) return 'from:' .. e end, people), ' or ') .. ')'
+      end
+      run(account, { 'envelope', 'search', '-m', box(account, 'inbox'), '--sort', 'newest-first', '--page-size', '200', query },
+        function(found)
+          local left, rows, i = waiting.mail(sent, found.envelopes or {}, wopts), {}, 0
+          local function step()
+            i = i + 1
+            local env = left[i]
+            if not env then return save(rows) end
+            local key = env.messageId or env.id
+            local function keep(asked)
+              if asked then table.insert(rows, env) end
+              step()
+            end
+            if waiting.dismissed(waiting_key(account, env)) then return step() end
+            if w.asks[key] ~= nil then return keep(w.asks[key]) end
+            run(account, { 'message', 'read', '-m', box(account, 'sent'), env.id }, function(msg)
+              local text = (msg.text or '') ~= '' and msg.text or (msg.html and (html_text(msg.html))) or ''
+              w.asks[key] = waiting.asks(text)
+              keep(w.asks[key])
+            end, { quiet = true, silent = quiet, on_fail = step })
+          end
+          step()
+        end, opts)
+    end, opts)
+end
+
+-- waiting_refresh(done): who is waiting on you in every account, asked in the background (user/messages/watch,
+-- every 15 minutes), then done(); nothing without himalaya or an account
+function M.waiting_refresh(done)
+  if vim.fn.executable('himalaya') == 0 then return done() end
+  M.accounts(function(names)
+    local left = #names
+    for _, account in ipairs(names) do
+      ask_waiting(account, function()
+        left = left - 1
+        if left == 0 then done() end
+      end, true)
+    end
+  end, true, done)
+end
+
+-- waiting_reload(buf[, on_done, quiet]): the waiting list asked again (R); quiet (a background reload, after u),
+-- or opened (state.lazy) less than 15 minutes after the last ask: drawn again from what was asked last
+function waiting_reload(buf, on_done, quiet)
+  local state = lists[buf]
+  local w = waits_of(state.account)
+  local lazy = state.lazy and w.at and os.time() - w.at < 900
+  state.lazy = nil
+  local function show()
+    if lists[buf] ~= state or not vim.api.nvim_buf_is_valid(buf) then return end
+    state.loading, state.cached = false, nil
+    state.envelopes = waiting_rows(state.account) or {}
+    render(buf)
+    look.redraw()
+    if on_done then on_done() end
+  end
+  if quiet or lazy then return show() end
+  state.loading = true
+  render(buf)
+  ask_waiting(state.account, show)
+end
+
+-- whom_to(account, env): the first person a mail of yours went to, and how many more it went to
+local function whom_to(account, env)
+  for _, a in ipairs(env.to or {}) do
+    if not automated(a.email) and not mine(account, a) then return a, #env.to - 1 end
+  end
+  return env.to and env.to[1], math.max(0, #(env.to or {}) - 1)
+end
+
+-- render_waiting(buf): the waiting list, a row per mail of yours nobody answered, newest first
+-- (user/messages/waiting's head): how long it has waited (in the mentions' colour past 3 days), ✉, to whom
+-- (the first person, +n for the others) and the subject; the bar says how many and when they were asked
+function render_waiting(buf)
+  local state = lists[buf]
+  local envs = state.envelopes
+  state.groups, state.rows = nil, {}
+  local now, lines, cols, old = os.time(), {}, {}, 0
+  for i, env in ipairs(envs) do
+    state.rows[i] = { from = i, to = i }
+    local age = now - (stamp(env.date) or now)
+    if waiting.old(age) then old = old + 1 end
+    local to, more = whom_to(state.account, env)
+    local whom = (to and sender_name(to) or '?') .. (more > 0 and (' +' .. more) or '')
+    local head, c = waiting.head(waiting.age(age), '✉', whom)
+    table.insert(lines, head .. (env.subject or ''):gsub('[\r\n]', ' '))
+    table.insert(cols, { c = c, whom = whom, old = waiting.old(age) })
+  end
+  if #lines == 0 then lines = { state.loading and 'Asking mail…' or 'Nobody owes you an answer' } end
+  vim.bo[buf].modifiable = true
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  vim.bo[buf].modifiable, vim.bo[buf].modified = false, false
+  vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+  for i, x in ipairs(cols) do
+    vim.api.nvim_buf_set_extmark(buf, ns, i - 1, x.c.age_from, { end_col = x.c.age_to,
+      hl_group = x.old and 'MessagesBadgeMention' or 'MessagesQuiet' })
+    vim.api.nvim_buf_set_extmark(buf, ns, i - 1, x.c.age_to, { end_col = x.c.whom_from, hl_group = 'MessagesQuiet' })
+    look.name(buf, ns, i - 1, x.c.whom_from, x.whom, x.c.whom_to)
+  end
+  local at = waits_of(state.account).at
+  local bar = ' ' .. #envs .. (#envs == 1 and ' mail' or ' mails') .. ' waiting for an answer' ..
+      (old > 0 and (' · %#MessagesBadgeMention#' .. old .. ' over 3 days%*') or '') ..
+      (at and ('%=%#MessagesQuiet#asked ' .. look.when(at, os.date('%Y-%m-%d', at) ~= os.date('%Y-%m-%d')) .. ' ') or '')
+  local info = { key = 'mail:' .. state.account, title = function() return state.account .. ': waiting on others' end,
+    busy = function() return state.loading end,
+    span = function(line) if state.rows[line] then return line, line end end }
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    look.window(win, 'list', info)
+    vim.wo[win].winbar = bar
+  end
+end
+
+drop_waiting = function(ctx)
+  local state, w = lists[ctx.list], waits_of(ctx.account)
+  local keys, gone, before = {}, {}, vim.deepcopy(ctx.envelopes)
+  for _, env in ipairs(ctx.envelopes) do
+    local key = waiting_key(ctx.account, env)
+    table.insert(keys, key)
+    gone[env.id] = true
+    local to = whom_to(ctx.account, env)
+    waiting.dismiss(key, (to and sender_name(to) or '?') .. ', "' .. (env.subject or '') .. '"')
+  end
+  state.envelopes = vim.tbl_filter(function(e) return not gone[e.id] end, state.envelopes)
+  render(ctx.list)
+  look.paint(ctx.list)
+  sidebar.refresh()
+  remember({ text = '✓ ' .. count(#keys, 'No longer waiting', 'no longer waiting'), inverse = { { fn = function(done)
+    for _, key in ipairs(keys) do waiting.restore(key) end
+    -- back among the rows asked last, which an ask since may have left out
+    local have = {}
+    w.rows = w.rows or {}
+    for _, env in ipairs(w.rows) do have[env.id] = true end
+    for _, env in ipairs(before) do
+      if not have[env.id] then table.insert(w.rows, env) end
+    end
+    newest_first(w.rows)
+    sidebar.refresh()
+    done()
+  end } } }, { account = ctx.account, list = ctx.list, envelopes = before }, true)
+end
+
 -- tally_of(account): the account's senders as the sidebar lists them, and whether they follow the filters: with
 -- filters on that filters.keep can test on the kept mails, the senders with at least one mail they leave, each
 -- counted over those mails (total the matching ones); else, or with a filter it can't test, the whole tally
@@ -2945,7 +3196,8 @@ function sidebar.sections()
       if v[2] == account and v[5] == 'triage' then tv = tv or v end
       if v[2] == account and v[5] == 'todo' then dv = dv or v end
     end
-    if tv or dv then
+    local wrows = waiting_rows(account)
+    if tv or dv or wrows then
       local section = { name = #names > 1 and (account .. ' triage') or 'Triage', entries = {} }
       if tv then
         section.note = triage.note()
@@ -2957,6 +3209,13 @@ function sidebar.sections()
         end
       end
       if dv then table.insert(section.entries, view_entry(dv, dv[1])) end
+      -- who is waiting on you: the waiting list, how many, and how many of them over 3 days
+      if wrows then
+        local now = os.time()
+        table.insert(section.entries, waiting.entry(vim.tbl_map(function(e) return now - (stamp(e.date) or now) end, wrows),
+          'waiting\0' .. account, function() M.open(account, 'sent', nil, 'waiting') end,
+          cur ~= nil and cur.account == account and cur.kind == 'waiting'))
+      end
       table.insert(out, section)
     end
   end
@@ -3073,12 +3332,13 @@ function sidebar.sections()
   return out
 end
 
--- reload(): R in the sidebar: the names (when not known) and the counts again
+-- reload(): R in the sidebar: the names (when not known) and the counts again, and who is waiting on you
 function sidebar.reload()
   for _, account in ipairs(sidebar_accounts()) do
     local b = box_of(account)
     if b.names then ask_counts(account, true) else ask_names(account) end
     ask_senders(account, true)
+    ask_waiting(account, function() end)
   end
 end
 

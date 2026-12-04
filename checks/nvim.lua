@@ -40,6 +40,8 @@
 --             line counts, what each offers, and the address book's order, from made-up data
 --   later:    user/slack/later.lua, Slack's Later: the times it offers and reads, what is due and how late, and the
 --             queue of messages on disk (add, list, update, claim once, release, finish, modes), in a throwaway state dir
+--   waiting:  user/messages/waiting.lua finds who is waiting on you: whether a text asks, which Slack messages
+--             and sent mails wait (made-up ones), the ages, the sidebar entry, and e's state file
 --   slack filters: user/slack/filters.lua tells a filter by its view's source (dms, channels, mentions), says
 --             which lists they narrow (the unread and triage ones), keeps a conversation by its kind AND-ed with
 --             mentions, switches dms and channels as one choice, and names the kind an unread list asks Slack for
@@ -377,10 +379,13 @@ do
         problem('cache', 'a corrupt file is not ignored and removed')
       end
     end
-    -- the lock: taken once, then refused while held, taken over when its pid is dead; mode 600
+    -- the lock: taken once, renewed by the nvim that holds it, refused while another process holds it, taken
+    -- over when its pid is dead; mode 600
     if not cache.lock('slack', 'prefetch') then problem('cache', 'the lock is not taken the first time') end
     if mode(root .. '/slack/prefetch.lock') ~= '600' then problem('cache', 'the lock file is not mode 600') end
-    if cache.lock('slack', 'prefetch') then problem('cache', 'a held lock is taken a second time') end
+    if not cache.lock('slack', 'prefetch') then problem('cache', 'a lock this nvim holds is not renewed') end
+    vim.fn.writefile({ '1 ' .. os.time() }, root .. '/slack/prefetch.lock')
+    if cache.lock('slack', 'prefetch') then problem('cache', 'a lock another process holds is taken') end
     vim.fn.writefile({ '999999999 ' .. os.time() }, root .. '/slack/prefetch.lock')
     if not cache.lock('slack', 'prefetch') then problem('cache', 'a lock of a dead process is not taken over') end
     -- a lock another nvim took over is not ours to remove
@@ -1032,3 +1037,109 @@ do
   end
 end
 count('gmail', 1)
+
+-- waiting: user/messages/waiting.lua, who is waiting on you (docs/himalaya.md, "Waiting on others"): the ages,
+-- whether a text asks (a ? of your own, not in a quote, a link or a signature), which of your Slack messages may
+-- wait (a DM, a group DM or a thread reply, between 2 hours and 7 days, the newest per DM or thread), whether a
+-- DM or thread answered (a person after you, not a bot), which sent mails wait (no later mail in the
+-- conversation by Message-ID or by subject and person, to a person, a day to 14 days old), the sidebar entry and
+-- e's state file (in a throwaway state directory). Made-up messages, no himalaya or Slack.
+do
+  local state = vim.fn.tempname()
+  vim.uv.os_setenv('XDG_STATE_HOME', state)
+  local ok, waiting = pcall(require, 'user.messages.waiting')
+  local sok, senders = pcall(require, 'user.himalaya.senders')
+  local fok, filters = pcall(require, 'user.himalaya.filters')
+  if not (ok and sok and fok) then
+    problem('waiting', 'user/messages/waiting.lua: ' .. tostring(not ok and waiting or not sok and senders or filters))
+  else
+    local function expect(what, got, want)
+      if not vim.deep_equal(got, want) then problem('waiting', what .. ' gave ' .. vim.inspect(got) .. ', not ' .. vim.inspect(want)) end
+    end
+    expect('ages', { waiting.age(30), waiting.age(45 * 60), waiting.age(3 * 3600 + 5), waiting.age(6 * 86400 + 7),
+      waiting.age(2 * 86400 - 0.0001) }, { '1m', '45m', '3h', '6d', '2d' })
+    expect('old', { waiting.old(3 * 86400), waiting.old(3 * 86400 + 1) }, { false, true })
+    expect('asks', vim.tbl_map(waiting.asks, {
+      'Could you send the figures by Friday?',
+      'Thanks, see you then.',
+      'See https://example.com/report?id=4 for it.',
+      'Done.\n\nOn Thu, 4 Dec 2026 at 18:02, Ada Lindqvist <ada@example.com> wrote:\n> Can you check this?',
+      '> Is it ready?\nYes it is.',
+      'Here it is.\n-- \nAny questions? Call me.',
+      'Is <@U0123|ada> around? &gt; not a quote',
+      'ok\n-----Original Message-----\nFrom: Bo\nAre you in?',
+    }), { true, false, false, false, false, false, true, false })
+
+    -- Slack: your own messages of a search, now a fixed time
+    local now = 1800000000
+    local function match(id, ts_ago, text, extra)
+      local m = vim.tbl_extend('force', { ts = string.format('%d.000100', now - ts_ago), user = 'UME', text = text,
+        channel = { id = id, is_im = id:match('^D') ~= nil } }, extra or {})
+      return m
+    end
+    local thread = string.format('%d.000100', now - 6 * 86400)
+    local found = waiting.slack({
+      match('D01', 2 * 86400, 'Can you review it?'),
+      match('D01', 86400, 'Still keen?'),
+      match('D01', 3600, 'No rush, by the way.'),
+      match('C01', 5 * 86400, 'Who owns this?', { channel = { id = 'C01', name = 'team-ops' },
+        permalink = 'https://acme.example.com/archives/C01/p1?thread_ts=' .. thread .. '&cid=C01' }),
+      match('C02', 86400, 'Anyone around?', { channel = { id = 'C02', name = 'general' } }),
+      match('D02', 30 * 60, 'Lunch?'),
+      match('D03', 8 * 86400, 'Still there?'),
+      match('G01', 86400 + 60, 'Thoughts?', { channel = { id = 'G01', is_mpim = true, name = 'mpdm-ada--bo-1' } }),
+    }, 'UME', now)
+    expect('slack: which wait', vim.tbl_map(function(c) return c.channel .. (c.reply and ' thread' or '') .. ' ' .. c.text end, found),
+      { 'D01 Still keen?', 'G01 Thoughts?', 'C01 thread Who owns this?' })
+    local dm, reply = found[1], found[3]
+    local after = string.format('%d.000100', now - 3600)
+    expect('slack: answered in the DM', waiting.slack_answered(dm, { { ts = dm.ts, user = 'UME' }, { ts = after, user = 'UBO' } }, 'UME'), true)
+    expect('slack: a bot is no answer', waiting.slack_answered(dm, { { ts = after, user = 'UBOT', bot_id = 'B1' } }, 'UME'), false)
+    expect('slack: you again is no answer', waiting.slack_answered(dm, { { ts = after, user = 'UME' } }, 'UME'), false)
+    expect('slack: replies under it', waiting.slack_answered(dm, { { ts = dm.ts, user = 'UME', reply_count = 1, reply_users = { 'UBO' } } }, 'UME'), true)
+    expect('slack: before it is no answer', waiting.slack_answered(reply, { { ts = thread, user = 'UBO' }, { ts = reply.ts, user = 'UME' } }, 'UME'), false)
+
+    -- mail: sent and inbox envelopes, dates as himalaya gives them
+    local function iso(ago) return os.date('!%Y-%m-%dT%H:%M:%S+00:00', now - ago) end
+    local function env(id, ago, from, to, subject, extra)
+      return vim.tbl_extend('force', { id = id, messageId = '<' .. id .. '@example.com>', date = iso(ago),
+        from = { { email = from } }, to = { { email = to } }, subject = subject }, extra or {})
+    end
+    local me = 'me@example.com'
+    local sent = {
+      env('s1', 2 * 86400, me, 'ada@example.com', 'Re: Budget', { inReplyTo = '<a0@example.com>' }),
+      env('s2', 3 * 86400, me, 'bo@example.com', 'Lunch?'),
+      env('s3', 5 * 86400, me, 'cy@example.com', 'Contract draft'),
+      env('s4', 2 * 86400, me, 'no-reply@service.example.com', 'Your ticket'),
+      env('s5', 6 * 3600, me, 'dee@example.com', 'Today'),
+      env('s6', 20 * 86400, me, 'fay@example.com', 'Old one'),
+      env('s7', 4 * 86400, me, 'hal@example.com', 'Offsite'),
+      env('s8', 86400 + 60, me, 'hal@example.com', 'Re: Offsite'),
+    }
+    local inbox = {
+      env('a0', 3 * 86400, 'ada@example.com', me, 'Budget'),
+      env('b1', 2 * 86400, 'bo@example.com', me, 'Re: Lunch?', { inReplyTo = '<s2@example.com>' }),
+      env('c1', 4 * 86400, 'cy@example.com', me, 'Re: Contract draft'),
+      env('x1', 86400, 'zed@example.com', me, 'Re: Budget'),
+    }
+    local opts = { me = me, now = now, stamp = filters.stamp, subject_key = senders.subject_key, automated = senders.automated }
+    expect('mail: which wait', vim.tbl_map(function(e) return e.id end, waiting.mail(sent, inbox, opts)), { 's8', 's1' })
+    expect('mail: without the inbox', vim.tbl_map(function(e) return e.id end, waiting.mail(sent, {}, opts)), { 's8', 's1', 's2', 's3' })
+    expect('mail: recipients', waiting.recipients(sent, opts),
+      { 'ada@example.com', 'bo@example.com', 'cy@example.com', 'dee@example.com', 'fay@example.com', 'hal@example.com' })
+
+    local head, c = waiting.head('6d', '✉', 'Ada L.')
+    expect('head', { head:sub(c.age_from + 1, c.age_to), head:sub(c.whom_from + 1, c.whom_to) }, { '6d', 'Ada L.          ' })
+    local e = waiting.entry({ 3600, 4 * 86400, 5 * 86400 }, 'w', function() end, false)
+    expect('entry', { e.text, e.badge, e.hot, e.unread }, { 'Waiting', '3', '2', true })
+    expect('entry of none', { waiting.entry({}, 'w').badge, waiting.entry({}, 'w').hot }, {})
+
+    waiting.dismiss('slack-acme-D01-1.2', 'about')
+    expect('dismissed', { waiting.dismissed('slack-acme-D01-1.2'), waiting.dismissed('slack-acme-D01-9') }, { true, false })
+    local st = vim.uv.fs_stat(state .. '/inbox-tasks/waiting')
+    if not st or bit.band(st.mode, tonumber('777', 8)) ~= tonumber('700', 8) then problem('waiting', 'the state directory is not mode 700') end
+    waiting.restore('slack-acme-D01-1.2')
+    expect('restored', waiting.dismissed('slack-acme-D01-1.2'), false)
+  end
+end
+count('waiting', 1)

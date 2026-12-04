@@ -10,9 +10,10 @@
 --                        shows, a table of functions the tool owns:
 --                          title()     the bar above it, asked again at each refresh
 --                          sections()  { { name, note, key, orders, entries = { { id, text, badge, mentions,
---                                      unread, current, open, stay } } } }: note a dim line under the header
+--                                      unread, current, open, stay, hot } } } }: note a dim line under the header
 --                                      (loading…), badge the count as text, mentions true to colour it as a
---                                      mention, unread true to make the entry bold, current true for the list
+--                                      mention, hot a second count after it in the mentions' colour (Waiting's
+--                                      over 3 days), unread true to make the entry bold, current true for the list
 --                                      on the right, open() what Enter does (it opens the list in the right
 --                                      window); stay true for an entry that is a switch (the filters): open()
 --                                      changes the list on the right without opening another, and the focus
@@ -216,11 +217,13 @@ local function render(b, to_header)
     end
     for _, e in ipairs(section.entries or {}) do
       local badge = e.badge and (e.badge .. ' ') or ''
+      local hot = e.hot and (e.hot .. ' ') or ''
       -- the sign column takes 2 of the width, the indent 2, the badge and a space after the text
-      local room = width - 2 - 2 - (badge ~= '' and vim.fn.strdisplaywidth(badge) + 1 or 0)
+      local room = width - 2 - 2 - (badge ~= '' and vim.fn.strdisplaywidth(badge) + 1 or 0) -
+          (hot ~= '' and vim.fn.strdisplaywidth(hot) or 0)
       table.insert(lines, '  ' .. fit(e.text, room))
       rows[#lines] = { entry = e, section = section }
-      table.insert(marks, { #lines - 1, 'entry', e, badge })
+      table.insert(marks, { #lines - 1, 'entry', e, badge, hot })
     end
     table.insert(ranges, { first, #lines, section.name })
   end
@@ -246,9 +249,10 @@ local function render(b, to_header)
         vim.api.nvim_buf_set_extmark(b.buf, bar_ns, l, 0, { sign_text = '▎', sign_hl_group = 'MessagesBar',
           end_col = #lines[l + 1], hl_group = 'MessagesSideCurrent', priority = 150 })
       end
-      if m[4] ~= '' then
-        vim.api.nvim_buf_set_extmark(b.buf, ns, l, 0, { virt_text = { { m[4], e.mentions and 'MessagesBadgeMention' or 'MessagesBadge' } },
-          virt_text_pos = 'right_align' })
+      if m[4] ~= '' or m[5] ~= '' then
+        local chunks = { { m[4], e.mentions and 'MessagesBadgeMention' or 'MessagesBadge' } }
+        if m[5] ~= '' then table.insert(chunks, { m[5], 'MessagesBadgeMention' }) end
+        vim.api.nvim_buf_set_extmark(b.buf, ns, l, 0, { virt_text = chunks, virt_text_pos = 'right_align' })
       end
     end
   end

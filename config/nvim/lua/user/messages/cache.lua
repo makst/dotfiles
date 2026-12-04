@@ -1,7 +1,7 @@
 -- The messages cache of mail and Slack: what a list or thread last showed, kept on disk so the first open after
 -- starting nvim shows it at once while the tool asks again (docs/slack.md, "Config"). Used by user/slack/chat
 -- (lists, threads, names, the conversations ;# lists, the prefetch's lock) and user/himalaya/mail (lists, the
--- sidebar's counts; its top comment names the keys);
+-- sidebar's counts; its top comment names the keys), and user/messages/watch (the watch lock, renewed);
 -- :Messages clear-cache [tool] (user/messages/config) empties it. These are work messages in plain files, so the
 -- directories are mode 700 and the files 600, and nothing leaves the cache directory.
 --
@@ -20,8 +20,9 @@
 --                                         holds in memory, which would be written straight back
 --   cache.lock(tool, name[, max_age])     true when this nvim now holds the lock <name> of the tool: a file made
 --                                         with O_EXCL holding the pid and the time; one held by a dead process, or
---                                         older than max_age seconds (15 minutes), is taken over; false when
---                                         another nvim holds it. cache.unlock(tool, name) lets it go.
+--                                         older than max_age seconds (15 minutes), is taken over; one this nvim
+--                                         holds is renewed (its time now); false when another nvim holds it.
+--                                         cache.unlock(tool, name) lets it go.
 -- tool and account name the directory, key the file (any string); each is made safe as a file name. Writes
 -- <stdpath('cache')>/messages/<tool>/<account>/<key>.json, <tool>/<account>/files/<key>/ and <tool>/<name>.lock,
 -- nothing else. Leftover
@@ -265,6 +266,20 @@ function M.lock(tool, name, max_age)
     uv.fs_unlink(tmp)
     if linked then held[path] = true end
     return linked and true or false
+  end
+  -- one this nvim holds is renewed: its time made now, through a file renamed over it
+  if held[path] then
+    if ((read_file(path) or ''):match('^(%d+) ')) == tostring(uv.os_getpid()) then
+      local tmp = ('%s.%d.new'):format(path, uv.os_getpid())
+      local fd = uv.fs_open(tmp, 'w', MODE_FILE)
+      if fd then
+        uv.fs_write(fd, ('%d %d'):format(uv.os_getpid(), os.time()), 0)
+        uv.fs_close(fd)
+        if uv.fs_rename(tmp, path) then return true end
+        uv.fs_unlink(tmp)
+      end
+    end
+    held[path] = nil
   end
   if take() then return true end
   local text = read_file(path)

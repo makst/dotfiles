@@ -1,7 +1,8 @@
 -- Slack in nvim over the slackcli CLI (docs/slack.md): a list of messages, the thread of one below it and a
 -- buffer to write in, all from `slackcli … --json`, so whatever workspaces `slackcli auth` logged in to are what
 -- nvim shows. A list holds one source of one workspace (its place): what's unread (all of it, or grouped by
--- triage), the unread threads, a channel, a search or the saved items (Later); everything done from it goes
+-- triage), the unread threads, a channel, a search, the saved items (Later) or your messages nobody answered
+-- (waiting, user/messages/waiting); everything done from it goes
 -- through that workspace (`--workspace`). A view is a source saved under a name, in this Mac's
 -- ~/.config/dotfiles/slack-views.lua; a view whose source is dms, channels or mentions is a filter instead
 -- (user/slack/filters): a switch that narrows the unread and triage lists in nvim, the set that
@@ -92,7 +93,8 @@ local function label(ws) return ws and (ws_labels[ws] or ws) or '' end
 -- on_done(data) with its decoded output ({} when it printed nothing, which an empty result does). A failure is
 -- shown, in words where Slack's code is one of reasons, with slackcli's hint, and on_done isn't called;
 -- opts.on_fail is called after it. opts.stdin is given to
--- the command; opts.quiet leaves out the "Asking Slack…" message while it runs; opts.plain leaves out --json, for a
+-- the command; opts.quiet leaves out the "Asking Slack…" message while it runs; opts.silent shows no failure either
+-- (a background ask: the status line still says it); opts.plain leaves out --json, for a
 -- command that has no such flag (files download), and on_done then gets {}. opts.tolerate = { [code] = true }: a
 -- failure with one of these codes is not shown (only on_fail is called), for a call that may not be possible.
 local function run(ws, args, on_done, opts)
@@ -117,7 +119,7 @@ local function run(ws, args, on_done, opts)
           (e.hint and ('; ' .. e.hint) or '')) or vim.trim(res.stderr or '')
         msg = msg ~= '' and msg or ('exit ' .. res.code)
         if not (code and opts.tolerate and opts.tolerate[code]) then
-          vim.notify('Slack' .. (ws and ' (' .. label(ws) .. ')' or '') .. ': ' .. msg, vim.log.levels.ERROR)
+          if not opts.silent then vim.notify('Slack' .. (ws and ' (' .. label(ws) .. ')' or '') .. ': ' .. msg, vim.log.levels.ERROR) end
           look.failed('slack:' .. (ws or ''), msg)
         end
         if opts.on_fail then opts.on_fail() end
@@ -312,6 +314,9 @@ local conversations, refreshing = {}, {}
 local cache = require('user.messages.cache')
 local triage = require('user.messages.triage')
 local tasks = require('user.messages.tasks')
+local waiting = require('user.messages.waiting')
+-- waits: who is waiting on you, per workspace (described where it is filled, at ask_waiting)
+local waits = {}
 
 -- cached(ws): the workspace's conversations as last listed, { at, entries }, from memory or the cache; nil when
 -- they never were
@@ -347,6 +352,9 @@ local sources = {
   scheduled = { label = 'scheduled', empty = 'Nothing scheduled', ascending = true },
   -- what's unread, grouped by what inbox_triage suggested (user/messages/triage), a conversation's rows together
   triage = { label = 'unread, sorted', empty = 'All caught up', unread = true, max = 15, triage = true },
+  -- your messages that ask something nobody answered (user/messages/waiting; ask_waiting, below), drawn by
+  -- render_waiting; e drops one from it for good, r nudges
+  waiting = { label = 'waiting on others', empty = 'Nobody owes you an answer' },
 }
 
 -- A list is a place (its kind and key: the unread or triage list, a channel, a search, saved, threads) and the
@@ -429,8 +437,10 @@ end
 -- the row above has it), else a line above each day's first row (user/messages/look). Each sender has their
 -- initials, except in a channel's own list, where the coloured name is enough; a bot's row is quiet all through.
 -- A message's reactions aren't in the list, only in the reader.
+local render_waiting
 local function render(buf)
   local state = lists[buf]
+  if state.kind == 'waiting' then return render_waiting(buf) end
   local src = sources[state.kind]
   local lines, cols = {}, {}
   local wide = state.kind ~= 'channel'
@@ -585,6 +595,53 @@ local function render(buf)
   for _, win in ipairs(vim.fn.win_findbuf(buf)) do
     look.window(win, 'list', info)
     vim.wo[win].winbar = bar
+  end
+end
+
+-- render_waiting(buf): the waiting list (sources.waiting), a row per message of yours nobody answered, newest
+-- first (user/messages/waiting's head): how long it has waited (in the mentions' colour past 3 days), @ for a DM
+-- or a group DM, # for a thread, to whom (the person, the people, the channel) and what you wrote; the bar says
+-- how many and when they were asked
+render_waiting = function(buf)
+  local state = lists[buf]
+  local win = vim.fn.win_findbuf(buf)[1]
+  local width = (win and vim.api.nvim_win_get_width(win) or vim.o.columns) - 2
+  local now, lines, cols, old = os.time(), {}, {}, 0
+  for _, row in ipairs(state.rows) do
+    local age = now - (tonumber(row.ts) or now)
+    if waiting.old(age) then old = old + 1 end
+    local whom = conv(state.ws, row)
+    if row.dm and not whom:find(',') then whom = look.short((whom:gsub('^@', ''))) end
+    local head, c = waiting.head(waiting.age(age), row.thread_ts and '#' or '@', whom)
+    local p = preview(state.ws, row, math.max(20, width - wrap.width(head)))
+    table.insert(lines, head .. p.text)
+    table.insert(cols, { c = c, whom = whom, marks = p.marks, old = waiting.old(age), at = #head })
+  end
+  if #lines == 0 then lines = { state.loading and 'Asking Slack…' or sources.waiting.empty } end
+  vim.bo[buf].modifiable = true
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  vim.bo[buf].modifiable, vim.bo[buf].modified = false, false
+  vim.api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+  for i, x in ipairs(cols) do
+    local l = i - 1
+    vim.api.nvim_buf_set_extmark(buf, ns, l, x.c.age_from, { end_col = x.c.age_to,
+      hl_group = x.old and 'MessagesBadgeMention' or 'MessagesQuiet' })
+    vim.api.nvim_buf_set_extmark(buf, ns, l, x.c.age_to, { end_col = x.c.whom_from, hl_group = 'MessagesQuiet' })
+    look.name(buf, ns, l, x.c.whom_from, x.whom, x.c.whom_to)
+    for _, m in ipairs(x.marks) do
+      vim.api.nvim_buf_set_extmark(buf, ns, l, x.at + m[1], { end_col = x.at + m[2], hl_group = m[3], strict = false })
+    end
+  end
+  local at = waits[state.ws] and waits[state.ws].at
+  local bar = ' ' .. count(#state.rows, 'message') .. ' waiting for an answer' ..
+      (old > 0 and (' · %#MessagesBadgeMention#' .. old .. ' over 3 days%*') or '') ..
+      (at and ('%=%#MessagesQuiet#asked ' .. look.when(at, os.date('%Y-%m-%d', at) ~= os.date('%Y-%m-%d')) .. ' ') or '')
+  local info = { key = 'slack:' .. state.ws, title = function() return list_title(state) end,
+    busy = function() return state.loading end,
+    span = function(line) if state.rows[line] then return line, line end end }
+  for _, w in ipairs(vim.fn.win_findbuf(buf)) do
+    look.window(w, 'list', info)
+    vim.wo[w].winbar = bar
   end
 end
 
@@ -760,7 +817,7 @@ end
 -- remember(state, rows, more): the list's answer kept, in memory and in the cache; not for a page but the first
 local function remember(state, rows, more)
   local key = result_key(state)
-  if not key then return end
+  if not key or state.kind == 'waiting' then return end
   results[key] = { rows = rows, more = more }
   cache.put('slack', state.ws, 'list:' .. state.kind .. ':' .. tostring(state.key), results[key])
   save_names(state.ws)
@@ -768,7 +825,12 @@ end
 
 -- last_answer(state): the list's last answer, { rows, more }, from memory or the cache (after a restart); nil
 -- when there is none
+local waiting_rows
 local function last_answer(state)
+  if state.kind == 'waiting' then
+    local rows = waiting_rows(state.ws)
+    return rows and { rows = rows } or nil
+  end
   local key = result_key(state)
   if not key then return nil end
   if not results[key] then
@@ -779,6 +841,114 @@ local function last_answer(state)
     end
   end
   return results[key]
+end
+
+-- waits[ws] = { rows, at, answered, asking }: who is waiting on you in the workspace (user/messages/waiting): rows
+-- the waiting list's rows (your messages that ask and nobody answered, newest first; each has waiting, its key,
+-- and dm), at when they were asked, answered[key] = ts the messages found answered (an answer stays, so each is
+-- read once; kept 8 days), asking the callbacks waiting while it is asked. Kept in the messages cache (key
+-- waiting) without asking, so the sidebar's count shows at once after a start.
+cache.on_clear('slack', function() for k in pairs(waits) do waits[k] = nil end end)
+
+local function waits_of(ws)
+  if not waits[ws] then
+    local kept, at = cache.get('slack', ws, 'waiting')
+    kept = type(kept) == 'table' and kept or {}
+    waits[ws] = { rows = type(kept.rows) == 'table' and kept.rows or nil, at = kept.at or at,
+      answered = type(kept.answered) == 'table' and kept.answered or {} }
+  end
+  return waits[ws]
+end
+
+-- waiting_rows(ws): the waiting list's rows without the ones e dropped; nil before they were ever asked
+waiting_rows = function(ws)
+  local w = waits_of(ws)
+  if not w.rows then return nil end
+  return vim.tbl_filter(function(r) return not waiting.dismissed(r.waiting) end, w.rows)
+end
+
+-- waiting_row(ws, c, uid): a candidate of waiting.slack as a list row
+local function waiting_row(ws, c, uid)
+  local m, ch = c.match, c.match.channel or {}
+  local row = row_of(m, ch.id, ch.is_im and '@' .. who(ws, ch.user, ch.name) or '#' .. (ch.name or ch.id or ''))
+  row.thread_ts, row.user, row.dm, row.waiting = c.thread_ts, uid, c.dm, tasks.key_saved(ws, ch.id, m.ts)
+  return row
+end
+
+-- ask_waiting(ws, on_done[, quiet]): who is waiting on you, asked of Slack: your messages of the last 8 days
+-- (`search messages from:<@you> after:…`, up to 3 pages of 100), those waiting.slack keeps, then each one's DM
+-- or thread read (one call each, but for those found answered before or dropped with e) to see whether
+-- someone answered. Then on_done(ok); quiet (the background): nothing said, not even a failure. One ask at a
+-- time per workspace: a call meanwhile waits for it. A list of it on screen is drawn again.
+local function ask_waiting(ws, on_done, quiet)
+  local w = waits_of(ws)
+  if w.asking then return table.insert(w.asking, on_done) end
+  w.asking = { on_done }
+  local function finish(ok)
+    local cbs = w.asking
+    w.asking = nil
+    if ok then
+      for buf, st in pairs(lists) do
+        if st.ws == ws and st.kind == 'waiting' and not st.loading and vim.api.nvim_buf_is_valid(buf) then
+          st.all = waiting_rows(ws)
+          narrow(buf)
+          render(buf)
+        end
+      end
+      sidebar.refresh()
+    end
+    for _, cb in ipairs(cbs) do cb(ok) end
+  end
+  local opts = { quiet = true, silent = quiet, on_fail = function() finish(false) end }
+  whoami(ws, function(uid)
+    local now, matches = os.time(), {}
+    local query = 'from:<@' .. uid .. '> after:' .. os.date('%Y-%m-%d', now - 8 * 86400)
+    local function page(p)
+      run(ws, { 'search', 'messages', query, '--limit', '100', '--page', tostring(p) }, function(data)
+        vim.list_extend(matches, data.matches or {})
+        if (tonumber(data.pages) or 1) > p and p < 3 then return page(p + 1) end
+        local cands, rows, i = waiting.slack(matches, uid, now), {}, 0
+        local function step()
+          i = i + 1
+          local c = cands[i]
+          if not c then
+            for key, ts in pairs(w.answered) do
+              if now - (tonumber(ts) or 0) > 8 * 86400 then w.answered[key] = nil end
+            end
+            w.rows, w.at = rows, now
+            cache.put('slack', ws, 'waiting', { rows = rows, at = now, answered = w.answered })
+            save_names(ws)
+            return finish(true)
+          end
+          local row = waiting_row(ws, c, uid)
+          if w.answered[row.waiting] or waiting.dismissed(row.waiting) then return step() end
+          local args = c.reply and { 'conversations', 'read', c.channel, '--thread-ts', c.thread_ts, '--limit', '200' } or
+              { 'conversations', 'read', c.channel, '--oldest', unread_from(c.ts), '--limit', '100' }
+          run(ws, args, function(d)
+            if waiting.slack_answered(c, d.messages, uid) then w.answered[row.waiting] = c.ts else table.insert(rows, row) end
+            step()
+          end, { quiet = true, silent = quiet, on_fail = step })
+        end
+        step()
+      end, opts)
+    end
+    page(1)
+  end, function() finish(false) end)
+end
+
+-- waiting_refresh(done): who is waiting on you in every workspace, asked in the background (user/messages/watch,
+-- every 15 minutes), then done(); nothing without slackcli or a workspace
+function M.waiting_refresh(done)
+  if vim.fn.executable('slackcli') == 0 then return done() end
+  M.workspaces(function(found)
+    local left = #found
+    for _, ws in ipairs(found) do
+      ask_waiting(ws, function()
+        left = left - 1
+        if left == 0 then done() end
+      end, true)
+    end
+  end, true, done)
 end
 
 -- fetch(state, ok, fail, quiet[, set]): asks slackcli for the list's source and calls ok(rows, more) with the
@@ -832,6 +1002,12 @@ local function fetch(state, ok, fail, quiet, set)
       end
       ok(rows)
     end, { on_fail = fail, quiet = quiet })
+  elseif state.kind == 'waiting' then
+    -- opened less than 15 minutes after the last ask (state.lazy, set by open): what that ask found
+    local w, lazy = waits_of(ws), state.lazy
+    state.lazy = nil
+    if lazy and w.at and os.time() - w.at < 900 then return ok(waiting_rows(ws) or {}) end
+    ask_waiting(ws, function(done) if done then ok(waiting_rows(ws) or {}) else fail() end end, quiet)
   elseif state.kind == 'scheduled' then
     -- nvim's own queue (user/slack/later: what Later keeps for nvim to send), then Slack's scheduled messages when
     -- the login allows (an app token; a browser session gets unsupported_auth_type, which isn't an error here)
@@ -969,7 +1145,8 @@ end
 
 -- refresh_every: how often a list on screen is asked again by itself, in seconds. The timer looks once a
 -- minute and reloads (quietly) each list shown in a window whose last ask is older than that; a list nobody
--- sees isn't asked, as each ask costs about 100 Slack calls. Started by the first list opened (open).
+-- sees isn't asked, as each ask costs about 100 Slack calls. Started by the first list opened (open). The
+-- waiting list isn't: the watching nvim asks for it every 15 minutes and it is drawn again then (ask_waiting).
 local refresh_every = 300
 local refresher
 
@@ -979,7 +1156,7 @@ local function start_refresher()
   refresher:start(60000, 60000, vim.schedule_wrap(function()
     for buf, state in pairs(lists) do
       if vim.api.nvim_buf_is_valid(buf) and #vim.fn.win_findbuf(buf) > 0 and not state.loading and
-          os.time() - (state.asked or 0) >= refresh_every then
+          state.kind ~= 'waiting' and os.time() - (state.asked or 0) >= refresh_every then
         M.reload(buf, nil, true)
       end
     end
@@ -1075,6 +1252,7 @@ function M.open(ws, kind, arg, title, focus, group)
   end
   lists[buf].title = title
   lists[buf].want_group = sources[kind] and sources[kind].triage and group or nil
+  lists[buf].lazy = kind == 'waiting' or nil
   local last = #lists[buf].all == 0 and last_answer(lists[buf])
   if last then lists[buf].all, lists[buf].more = last.rows, last.more end
   -- the filters may have changed while the list was out of sight
@@ -1115,6 +1293,7 @@ function M.open(ws, kind, arg, title, focus, group)
     M.reload(buf, go)
   end
   M.reload(buf, focus and not go() and go_or_page or nil)
+  require('user.messages.watch').start()
   if not prefetch_wanted then
     prefetch_wanted = true
     vim.defer_fn(function() M.prefetch() end, 5000)
@@ -1494,6 +1673,13 @@ function sidebar.sections()
       function(kind) return 'triage\0' .. ws .. '\0' .. kind end,
       function(kind) open_source(ws, 'triage', tview and tview.name or 'triage', kind) end)
     if todo then table.insert(group_entries, view_entry(todo)) end
+    -- who is waiting on you: the waiting list, how many, and how many of them over 3 days
+    local wrows = waiting_rows(ws)
+    if wrows then
+      local now = os.time()
+      table.insert(group_entries, waiting.entry(vim.tbl_map(function(r) return now - (tonumber(r.ts) or now) end, wrows),
+        'waiting\0' .. ws, function() M.open(ws, 'waiting') end, cur ~= nil and cur.ws == ws and cur.kind == 'waiting'))
+    end
     table.insert(out, { name = name(ws, 'Triage'), note = triage.note(), entries = group_entries })
     if #entries > 0 then table.insert(out, { name = name(ws, 'Views'), entries = entries }) end
   end
@@ -1567,11 +1753,13 @@ function sidebar.sections()
 end
 
 -- reload(): R in the sidebar: the counts again: by reloading the list on the right when it is the one that
--- brings them (it also has the messages, so the counts stay numbers), else in a call of their own
+-- brings them (it also has the messages, so the counts stay numbers), else in a call of their own; and who is
+-- waiting on you
 function sidebar.reload()
   local buf, cur = tab_list()
   for _, ws in ipairs(ws_names or (cur and { cur.ws }) or {}) do
     if cur and cur.ws == ws and whole(cur) then M.reload(buf) else ask_counts(ws) end
+    ask_waiting(ws, function() end)
   end
 end
 
@@ -1590,14 +1778,17 @@ function M.sidebar() sidebar.show(true) end
 -- reader marks your reactions
 local me = {}
 
--- whoami(ws, on_done): calls on_done(your user id in the workspace)
-whoami = function(ws, on_done)
+-- whoami(ws, on_done[, on_fail]): calls on_done(your user id in the workspace), else on_fail()
+whoami = function(ws, on_done, on_fail)
   if me[ws or ''] then return on_done(me[ws or '']) end
   run(ws, { 'auth', 'whoami' }, function(data)
-    if not data.user_id then return vim.notify('slackcli auth whoami gave no user', vim.log.levels.ERROR) end
+    if not data.user_id then
+      vim.notify('slackcli auth whoami gave no user', vim.log.levels.ERROR)
+      return on_fail and on_fail()
+    end
     me[ws or ''], handle[ws or ''] = data.user_id, data.user
     on_done(data.user_id)
-  end, { quiet = true })
+  end, { quiet = true, on_fail = on_fail })
 end
 
 -- lookup(ws, rows, on_found): the people a list can't name yet, asked of Slack one at a time and kept with the
@@ -1905,9 +2096,11 @@ tasks.on_draft(function()
   end
 end)
 
--- in_later(ctx): whether the action is in Later (the todo view) or its reader; says where to go when not
-local function in_later(ctx)
-  if lists[ctx.list].kind == 'saved' then return true end
+-- in_later(ctx[, or_waiting]): whether the action is in Later (the todo view) or its reader (or_waiting: or in
+-- the waiting list, whose p and P draft a nudge); says where to go when not
+local function in_later(ctx, or_waiting)
+  local kind = lists[ctx.list].kind
+  if kind == 'saved' or (or_waiting and kind == 'waiting') then return true end
   vim.notify('That works on a task: s it, then use the todo view (slack todo)', vim.log.levels.INFO)
 end
 
@@ -1971,17 +2164,18 @@ local function hand_over(list, rows)
         read[i] = { key = tasks.key_saved(state.ws, row.channel, row.ts),
           source = 'slack, workspace ' .. label(state.ws) .. ', ' .. conv(state.ws, row),
           from = who(state.ws, row.user, row.username), subject = '(a Slack message; its thread below)',
-          when = when(row.ts, true), text = table.concat(lines, '\n') }
+          when = when(row.ts, true), text = table.concat(lines, '\n'),
+          ask = state.kind == 'waiting' and waiting.nudge or nil }
         one_done()
       end, { on_fail = one_done, quiet = i > 1 })
   end
 end
 
 -- hand_over(): p in Later or its reader: the cursor's task (or the selection's, hand_over_selection) to the
--- inbox agent
+-- inbox agent; in the waiting list, to draft a nudge
 function M.hand_over()
   local ctx = context()
-  if ctx and in_later(ctx) then hand_over(ctx.list, { ctx.row }) end
+  if ctx and in_later(ctx, true) then hand_over(ctx.list, { ctx.row }) end
 end
 
 -- follow_up(): P in Later or its reader: tell the inbox agent something about this task, "About <task>: "
@@ -1989,7 +2183,7 @@ end
 -- (user/messages/tasks)
 function M.follow_up()
   local ctx = context()
-  if not ctx or not in_later(ctx) then return end
+  if not ctx or not in_later(ctx, true) then return end
   local row = ctx.row
   tasks.follow_up(tasks.key_saved(ctx.ws, row.channel, row.ts), about(ctx.ws, row),
     function() hand_over(ctx.list, { row }) end)
@@ -2002,7 +2196,7 @@ function M.hand_over_selection()
   local a, b = vim.fn.line('v'), vim.fn.line('.')
   if a > b then a, b = b, a end
   vim.cmd('normal! \27')
-  if not in_later({ list = list }) then return end
+  if not in_later({ list = list }, true) then return end
   local rows = {}
   for l = a, b do if state.rows[l] then table.insert(rows, state.rows[l]) end end
   hand_over(list, rows)
@@ -2162,6 +2356,7 @@ end
 -- undos: what u takes back, the newest last, at most 10 (per nvim): each step { ws, channel, cname, prev,
 -- saved, completed, rows, summary, channel_list }. prev is the read cursor Slack had before (mark-read's previous_last_read; false
 -- when the step moved none), saved the { channel, ts } s put in Later, completed the one e completed in Later,
+-- waiting the key of a waiting list's row e dropped (user/messages/waiting),
 -- rows the undo after() gave, which puts the list's rows back, summary the one forget() gave, and
 -- channel_list the channel's list buffer e was pressed in, whose new line goes back to prev.
 local undos = {}
@@ -2189,6 +2384,10 @@ function M.undo()
   local function one_done()
     left = left - 1
     if left > 0 then return end
+    if step.waiting then
+      waiting.restore(step.waiting)
+      sidebar.refresh()
+    end
     if step.rows then step.rows() end
     if step.summary then step.summary() end
     -- a channel's list draws its new line where the read cursor is again
@@ -2197,7 +2396,8 @@ function M.undo()
       st.last_read = step.prev
       render(step.channel_list)
     end
-    local what = step.prev and (step.cname .. ' unread again after ' .. when(step.prev, true)) or
+    local what = step.waiting and ('Waiting on ' .. step.cname .. ' again') or
+        step.prev and (step.cname .. ' unread again after ' .. when(step.prev, true)) or
         step.completed and 'The task is back in Later' or step.cname .. ' as it was'
     vim.notify('↶ ' .. what .. (step.saved and ', and out of Later' or ''), vim.log.levels.INFO)
   end
@@ -2235,6 +2435,15 @@ function M.done(ctx)
   if not ctx then return end
   local state = lists[ctx.list]
   local row = ctx.row
+  if state.kind == 'waiting' then
+    -- dropped from the waiting list for good (user/messages/waiting), nothing asked of Slack
+    waiting.dismiss(row.waiting, about(ctx.ws, row))
+    local undo, settle = after(ctx, function(r) return r.waiting == row.waiting end, true)
+    settle()
+    remember_undo({ ws = ctx.ws, cname = conv(ctx.ws, row), rows = undo, waiting = row.waiting })
+    sidebar.refresh()
+    return vim.notify('✓ No longer waiting on ' .. conv(ctx.ws, row) .. '  ·  u undoes', vim.log.levels.INFO)
+  end
   if not ctx.saving then triage.handled(triage.key_slack(ctx.ws, row.channel), 'read', about(ctx.ws, row)) end
   local here = row_id(row)
   if state.kind == 'saved' then
@@ -2287,6 +2496,7 @@ end
 function M.unread()
   local ctx = context()
   if not ctx then return end
+  if lists[ctx.list].kind == 'waiting' then return vim.notify(waiting.hint, vim.log.levels.INFO) end
   run(ctx.ws, { 'conversations', 'mark-read', ctx.row.channel, '--ts', unread_from(ctx.row.ts), '--yes' }, function(data)
     local cname = conv(ctx.ws, ctx.row)
     vim.notify('Unread from ' .. when(ctx.row.ts, true) .. ' in ' .. cname .. '  ·  u undoes', vim.log.levels.INFO)
@@ -2301,6 +2511,7 @@ end
 function M.save(ctx)
   ctx = ctx or context()
   if not ctx then return end
+  if lists[ctx.list].kind == 'waiting' then return vim.notify(waiting.hint, vim.log.levels.INFO) end
   -- in a triage list, the message triage named as the task, when it named one in this conversation
   local key = triage.key_slack(ctx.ws, ctx.row.channel)
   local sug = triage.get(key)
@@ -2756,7 +2967,8 @@ local function open_write(state, title, split)
 end
 
 -- write(kind[, ws, channel]): r replies in the message's thread, c writes a new message in its channel;
--- with ws and channel ({ id, name }, from ,#'s picker), a new message there
+-- with ws and channel ({ id, name }, from ,#'s picker), a new message there. In the waiting list r on your own
+-- message in a DM writes the nudge in the DM itself
 function M.write(kind, ws, channel)
   if channel then
     return open_write({ ws = ws, channel = channel.id }, 'to ' .. channel.name, 'tabnew')
@@ -2764,11 +2976,18 @@ function M.write(kind, ws, channel)
   local ctx = context()
   if not ctx then return end
   local msg = ctx.msg
-  if kind == 'reply' then
+  local kind_of = lists[ctx.list].kind
+  if kind == 'reply' and kind_of == 'waiting' and not msg.thread_ts and msg.ts == ctx.row.ts then
+    -- a nudge to your own message in a DM: in the DM, not in a thread under it
+    open_write({ ws = ctx.ws, channel = msg.channel, list = ctx.list }, 'nudge ' .. ctx.row.cname, 'belowright split')
+    local draft = tasks.draft(ctx.row.waiting)
+    if draft then vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.split(draft, '\n', { plain = true })) end
+  elseif kind == 'reply' then
     open_write({ ws = ctx.ws, channel = msg.channel, thread_ts = msg.thread_ts or msg.ts, list = ctx.list,
       reader = ctx.reader }, 'reply in the thread in ' .. ctx.row.cname, 'belowright split')
-    -- a task in Later the inbox agent drafted an answer to: the reply starts from the draft (user/messages/tasks)
-    local draft = lists[ctx.list].kind == 'saved' and tasks.draft(tasks.key_saved(ctx.ws, ctx.row.channel, ctx.row.ts))
+    -- a task in Later (or a waiting list's nudge) the inbox agent drafted an answer to: the reply starts from
+    -- the draft (user/messages/tasks)
+    local draft = (kind_of == 'saved' or kind_of == 'waiting') and tasks.draft(tasks.key_saved(ctx.ws, ctx.row.channel, ctx.row.ts))
     if draft then vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.split(draft, '\n', { plain = true })) end
   else
     open_write({ ws = ctx.ws, channel = msg.channel, list = ctx.list }, 'to ' .. ctx.row.cname, 'belowright split')

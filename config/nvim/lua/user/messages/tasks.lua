@@ -1,7 +1,7 @@
 -- The tasks of mail's and Slack's todo views (docs/himalaya.md, "Working through the tasks"): what is kept about
 -- a task beyond its star or Later entry, and handing tasks to an agent. Used by user/messages/triage (s on a
 -- task it suggested keeps its title and ask), user/himalaya/mail and user/slack/chat (,n, p, r and e in the todo
--- views, and P). Nothing here asks himalaya or Slack: the callers read the messages and pass them in.
+-- views, and P; p, P and r in the waiting lists too, for a nudge: user/messages/waiting). Nothing here asks himalaya or Slack: the callers read the messages and pass them in.
 --
 --   tasks.key_saved(ws, channel, ts)   a Slack task's key: its saved message (a mail's is triage.key_mail's)
 --   tasks.get(key)        the kept task, { title, ask, why, note, about }, or nil
@@ -20,8 +20,9 @@
 --   tasks.hand_over(items)
 --                         p: the tasks to the inbox agent (agent_inbox, zsh/functions/agent.zsh), which drafts an
 --                         answer to each into its drafts/ folder and sends nothing. items: { { key, source, from,
---                         subject, when, text } }, text the message (or thread) as text; the kept title, ask and
---                         note are added here. Returns the prompt file's path, or nil when tmux isn't there.
+--                         subject, when, text[, ask] } }, text the message (or thread) as text, ask what to
+--                         prepare when the caller knows better than triage (a waiting list's nudge:
+--                         user/messages/waiting); the kept title, ask and note are added here. Returns the prompt file's path, or nil when tmux isn't there.
 --   tasks.on_draft(fn)    fn() runs (on the main loop, once per burst) when the agent writes, changes or removes a
 --                         draft, so an open todo view shows ✉ without R; the folder is watched from the first call
 --   tasks.follow_up(key, about, hand_over)
@@ -177,7 +178,11 @@ local function prompt(items)
     vim.list_extend(out, { '', '## ' .. it.key, '', '- source: ' .. it.source, '- from: ' .. (it.from or ''),
       '- subject: ' .. (it.subject or ''), '- date: ' .. (it.when or '') })
     if (t.title or '') ~= '' then table.insert(out, '- task (from triage): ' .. t.title) end
-    if (t.ask or '') ~= '' then table.insert(out, '- what to prepare (from triage): ' .. t.ask) end
+    if (it.ask or '') ~= '' then
+      table.insert(out, '- what to prepare: ' .. it.ask)
+    elseif (t.ask or '') ~= '' then
+      table.insert(out, '- what to prepare (from triage): ' .. t.ask)
+    end
     if (t.note or '') ~= '' then
       vim.list_extend(out, { '', '### My note', '' })
       vim.list_extend(out, vim.split(t.note, '\n', { plain = true }))

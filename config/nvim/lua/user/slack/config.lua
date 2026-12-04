@@ -13,7 +13,8 @@ vim.api.nvim_create_user_command('Slack', function(opts) require('user.slack.cha
 -- nvim starts, one after another, and keeps the answers in the messages cache (user/messages/cache), so each
 -- list opens at once with its last answer (user/slack/chat, prefetch). false: lists are asked only when opened.
 -- Only an nvim with a UI that was started without files and not as a pager (stdin a terminal, as the attached UI reports it) asks here, and
--- one that opens a Slack list asks when it does; only one nvim at a time holds the cache's prefetch lock.
+-- one that opens a Slack list asks when it does; only one nvim at a time holds the cache's prefetch lock. The
+-- same nvims start user/messages/watch, the background asks of mail and Slack (not turned off by this setting).
 -- Nothing happens without slackcli or a logged-in workspace, and nothing is said unless Slack answers with an
 -- error.
 if vim.g.slack_prefetch == nil then vim.g.slack_prefetch = true end
@@ -22,7 +23,11 @@ vim.api.nvim_create_autocmd('VimEnter', { once = true, callback = function()
   vim.defer_fn(function()
     -- the attached UI says whether nvim's stdin is a terminal (this process's own stdin is the TUI's pipe)
     local ui = vim.api.nvim_list_uis()[1]
-    if ui and ui.stdin_tty then require('user.slack.chat').prefetch() end
+    if ui and ui.stdin_tty then
+      require('user.slack.chat').prefetch()
+      -- the same nvims keep an eye on mail and Slack in the background (who is waiting on you)
+      require('user.messages.watch').start()
+    end
   end, 5000)
 end })
 
