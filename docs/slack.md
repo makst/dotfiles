@@ -240,15 +240,16 @@ Writing
 3. `:w` asks Send, Later, Draft or Cancel. `s` sends it, and the thread in the reader reads itself again. `l`
    sends it later: a short list of times opens, `today 17:00` (only while it is before that), `tomorrow 09:00`
    and `next Monday 09:00`, or type one: `14:30` (tomorrow if it has passed), `tomorrow 8`, `fri 9`, `9pm`,
-   `2026-12-24 08:00`. Enter takes the highlighted entry when the words you typed filtered the list to it (`mon`
-   then Enter on `next Monday 09:00`), and reads the typed text as a time only when no entry matches. Enter puts
-   the message in nvim's queue ([Config](#config)) and the buffer closes; the message line says when (`Goes tomorrow 08:00 (to #deploys) · nvim sends it`). The nvim that prefetches
-   ([To look out for](#to-look-out-for)) checks the queue every minute and sends what is due, as Send does; one
-   that was due while no nvim ran goes as soon as one does, and says so (`sent 2 h late`). The `scheduled` view
-   lists the queue: `dd` cancels a message (after a y/N; `u` puts it back), `E` edits its text; a message nvim is
+   `2026-12-24 08:00`. Enter takes the highlighted entry when the words you typed filtered the list to it
+   (`mon` then Enter on `next Monday 09:00`), and reads the typed text as a time only when no entry matches.
+   Enter puts the message in nvim's queue ([Config](#config)) and the buffer closes; the message line says
+   when (`Goes tomorrow 08:00 (to #deploys) · nvim sends it`). The nvim that prefetches ([To look out
+   for](#to-look-out-for)) checks the queue every minute and sends what is due, as Send does; one that was due
+   while no nvim ran goes as soon as one does, and says so (`sent 2 h late`). The `scheduled` view lists the
+   queue: `dd` cancels a message (after a y/N; `u` puts it back), `E` edits its text; a message nvim is
    sending at that moment can't be cancelled or edited, and the message line says `It is being sent now`. `d`
-   makes it a Slack draft instead: it waits in Slack's composer and the app's Drafts, to be finished or sent from there.
-   Each closes the buffer once it is done. `:q!` drops it.
+   makes it a Slack draft instead: it waits in Slack's composer and the app's Drafts, to be finished or sent
+   from there. Each closes the buffer once it is done. `:q!` drops it.
 4. Mentions: type `@` and the menu lists the workspace's people (initials, name, handle), `#` its channels and
    `:` emoji (Slack's, then the workspace's own); Tab or `C-n` steps, Enter takes one. On `:w` (Send or Draft)
    what you wrote becomes Slack's own markup: `@ada`, `@Ada Lindqvist` or `@Ada` (when only one person has
@@ -260,8 +261,9 @@ Writing
    (the bar says `edit your message in #deploys`). `:w` asks Save or Cancel (the same words that match nobody
    are noted there); the list and the reader show the new text at once and slackcli's `messages edit` runs
    after. `dd` on your own message asks `Delete your message "first words…"?` (default No) and then deletes
-   it: the row leaves, or the reply, at once, and `messages delete` runs after. Deleting can't be taken back (Slack has no undo for
-   it), so `u` doesn't bring it back. Someone else's message: the message line says it isn't yours and nothing
+    it: the row leaves, or the reply, at once, and `messages delete` runs after. Deleting can't be taken back
+    (Slack has no undo for it), so `u` doesn't bring it back. Someone else's message: the message line says it
+    isn't yours and nothing
    is changed.
 6. When Slack refuses, the buffer opens again with your text, and the message line and status line say why in
    words (`the conversation is archived, so it takes no new messages (is_archived)`); Slack's code follows.
@@ -318,8 +320,8 @@ In a list and in the reader (`;?` lists them):
 
 In the reader, `r`, `s`, `E`, `dd`, `+`, `-` and `go` act on the message under the cursor, which may be a
 reply (`E` and `dd` act only on a message the cursor is on: above the first one they say `Put the cursor on a
-message`); `e` and `U` on the list's message. In a write buffer, `:w` sends it or saves it as a Slack draft; `@`, `#`
-and `:` open the menu of people, channels and emoji ([Writing](#writing)).
+message`); `e` and `U` on the list's message. In a write buffer, `:w` sends it or saves it as a Slack draft;
+`@`, `#` and `:` open the menu of people, channels and emoji ([Writing](#writing)).
 
 Commands
 ---
@@ -444,8 +446,9 @@ To look out for
   `vim.g.slack_prefetch = false` it doesn't). Quitting the last one leaves the messages queued, and quitting while
   one is due within the hour says so; they go when an nvim next runs. Two nvims never send one message (the
   queue file is moved first by whoever sends it, and its modification time is set to the claim time: a claim
-  younger than 10 minutes is never put back in the queue, an older one is an nvim that died). When Slack refuses a queued message the error is shown, it
-  stays queued and is tried again after 10 minutes. Slack's own scheduling (`messages schedule`) needs an app
+   younger than 10 minutes is never put back in the queue, an older one is an nvim that died). When Slack
+   refuses a queued message the error is shown, it stays queued and is tried again after 10 minutes. Slack's
+   own scheduling (`messages schedule`) needs an app
   token and fails with a browser session (`unsupported_auth_type`), which is why nvim holds the messages; the
   scheduled view still lists Slack's own when the login allows, and says nothing when it doesn't. The queue's
   files are removed, not moved to the Trash, when a message goes or is cancelled ([design](design.md#safe-to-try)
