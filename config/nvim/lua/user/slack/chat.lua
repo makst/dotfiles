@@ -1877,7 +1877,7 @@ end
 
 -- context(): what an action acts on: { list, ws, row (the list's row), msg (the message itself: in a reader,
 -- the one on the cursor's line, maybe a reply in the row's thread), reader (the list's reader buffer or nil) }
-local function context()
+local function context(strict)
   local buf = vim.api.nvim_get_current_buf()
   local reader = readers[buf]
   local list = reader and reader.list or buf
@@ -1892,7 +1892,12 @@ local function context()
     row = reader.row
     local line = vim.fn.line('.')
     while line > 0 and not reader.at[line] do line = line - 1 end
-    msg = reader.at[line] and reader.msgs[reader.at[line]] or reader.msgs[1]
+    msg = reader.at[line] and reader.msgs[reader.at[line]]
+    if not msg and strict then
+      vim.notify('Put the cursor on a message', vim.log.levels.INFO)
+      return nil
+    end
+    msg = msg or reader.msgs[1]
     msg = msg and vim.tbl_extend('keep', { channel = row.channel }, msg) or row
   else
     row = state.rows[vim.fn.line('.')]
@@ -3244,11 +3249,11 @@ function M.later(buf, state, body, note)
     fzf_opts = { ['--no-multi'] = true, ['--delimiter'] = '\t', ['--with-nth'] = '2..' },
     actions = {
       enter = function(selected, opts)
-        -- a time typed that makes sense wins over the entry fzf happens to match it to
+        -- the highlighted entry is what the typed words filtered to: it wins; the typed text is a time of its own
+        -- only when no entry matches it (later.pick)
         local typed = opts.last_query and vim.trim(opts.last_query) or ''
-        local at, why
-        if typed ~= '' then at, why = later_mod.parse(typed, os.time()) end
-        if not at and selected[1] then at = (options[tonumber(selected[1]:match('^(%d+)'))] or {}).at end
+        local entry = selected and selected[1] and selected[1]:match('^(%d+)')
+        local at, why = later_mod.pick(typed, entry and (options[tonumber(entry)] or {}).at, os.time())
         if not at then return vim.notify(why or 'Pick a time', vim.log.levels.WARN) end
         schedule(at)
       end,
@@ -3374,7 +3379,7 @@ end
 function M.edit()
   local cur = vim.api.nvim_get_current_buf()
   if lists[cur] and lists[cur].kind == 'scheduled' then return M.edit_queued(cur) end
-  local ctx = context()
+  local ctx = context(true)
   if not ctx then return end
   yours(ctx, 'edit', function()
     load_people(ctx.ws, function(list)
@@ -3399,7 +3404,13 @@ function M.save_edit(buf, state, typed, body, note)
   if choice ~= 1 then return end
   if state.edit.queued then
     -- a message waiting in nvim's queue: only its file changes
-    later_mod.update(state.edit.queued, body)
+    local ok, why = later_mod.update(state.edit.queued, body)
+    if not ok then
+      -- it was claimed (or sent, or cancelled) while you wrote: nothing was written, and the buffer stays so the text isn't lost
+      M.reload_scheduled(state.ws)
+      return vim.notify((why == 'sending' and 'It is being sent now, with the old text: your change was not saved'
+        or 'It is no longer queued: your change was not saved') .. '. The text is still in this buffer', vim.log.levels.WARN)
+    end
     close_write(buf)
     M.reload_scheduled(state.ws)
     return vim.notify('Changed: nvim sends the new text at the same time' .. note, vim.log.levels.INFO)
@@ -3424,11 +3435,13 @@ end
 function M.delete()
   local list = vim.api.nvim_get_current_buf()
   if lists[list] and lists[list].kind == 'scheduled' then return M.cancel_scheduled(list) end
-  local ctx = context()
+  local ctx = context(true)
   if not ctx then return end
   yours(ctx, 'delete', function()
     local msg = ctx.msg
-    local choice = vim.fn.confirm("Delete your message?  Slack can't take it back, and u can't undo it.", '&Yes\n&No', 2)
+    local first = vim.trim(((msg.text or ''):gsub('%s+', ' ')))
+    if vim.fn.strchars(first) > 40 then first = vim.fn.strcharpart(first, 0, 40) .. '…' end
+    local choice = vim.fn.confirm('Delete your message "' .. first .. "\"?  Slack can't take it back, and u can't undo it.", '&Yes\n&No', 2)
     vim.cmd.redraw()
     if choice ~= 1 then return end
     local undo, settle
@@ -3481,7 +3494,13 @@ function M.cancel_scheduled(list)
   local undo, settle = after(ctx, function(r) return row_id(r) == here end)
   if queued then
     -- nvim's own queue: the file goes, and u puts the message back in it
-    later_mod.remove(queued.id)
+    local ok, why = later_mod.remove(queued.id)
+    if not ok then
+      undo()
+      M.reload_scheduled(state.ws)
+      return vim.notify(why == 'sending' and 'It is being sent now: not cancelled' or 'It is no longer queued: it was sent or cancelled already',
+        vim.log.levels.WARN)
+    end
     settle()
     remember_undo({ ws = state.ws, cname = conv(state.ws, row), requeue = queued, rows = undo })
     return vim.notify('Cancelled: it will not be sent  ·  u undoes', vim.log.levels.INFO)

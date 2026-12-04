@@ -240,12 +240,14 @@ Writing
 3. `:w` asks Send, Later, Draft or Cancel. `s` sends it, and the thread in the reader reads itself again. `l`
    sends it later: a short list of times opens, `today 17:00` (only while it is before that), `tomorrow 09:00`
    and `next Monday 09:00`, or type one: `14:30` (tomorrow if it has passed), `tomorrow 8`, `fri 9`, `9pm`,
-   `2026-12-24 08:00`. Enter puts the message in nvim's queue ([Config](#config)) and the buffer closes; the
-   message line says when (`Goes tomorrow 08:00 (to #deploys) · nvim sends it`). The nvim that prefetches
+   `2026-12-24 08:00`. Enter takes the highlighted entry when the words you typed filtered the list to it (`mon`
+   then Enter on `next Monday 09:00`), and reads the typed text as a time only when no entry matches. Enter puts
+   the message in nvim's queue ([Config](#config)) and the buffer closes; the message line says when (`Goes tomorrow 08:00 (to #deploys) · nvim sends it`). The nvim that prefetches
    ([To look out for](#to-look-out-for)) checks the queue every minute and sends what is due, as Send does; one
    that was due while no nvim ran goes as soon as one does, and says so (`sent 2 h late`). The `scheduled` view
-   lists the queue: `dd` cancels a message (after a y/N; `u` puts it back), `E` edits its text. `d` makes it a
-   Slack draft instead: it waits in Slack's composer and the app's Drafts, to be finished or sent from there.
+   lists the queue: `dd` cancels a message (after a y/N; `u` puts it back), `E` edits its text; a message nvim is
+   sending at that moment can't be cancelled or edited, and the message line says `It is being sent now`. `d`
+   makes it a Slack draft instead: it waits in Slack's composer and the app's Drafts, to be finished or sent from there.
    Each closes the buffer once it is done. `:q!` drops it.
 4. Mentions: type `@` and the menu lists the workspace's people (initials, name, handle), `#` its channels and
    `:` emoji (Slack's, then the workspace's own); Tab or `C-n` steps, Enter takes one. On `:w` (Send or Draft)
@@ -257,8 +259,8 @@ Writing
 5. `E` on your own message opens the same buffer with its text, mentions turned back into `@ada` and `#deploys`
    (the bar says `edit your message in #deploys`). `:w` asks Save or Cancel (the same words that match nobody
    are noted there); the list and the reader show the new text at once and slackcli's `messages edit` runs
-   after. `dd` on your own message asks `Delete your message?` (default No) and then deletes it: the row leaves,
-   or the reply, at once, and `messages delete` runs after. Deleting can't be taken back (Slack has no undo for
+   after. `dd` on your own message asks `Delete your message "first words…"?` (default No) and then deletes
+   it: the row leaves, or the reply, at once, and `messages delete` runs after. Deleting can't be taken back (Slack has no undo for
    it), so `u` doesn't bring it back. Someone else's message: the message line says it isn't yours and nothing
    is changed.
 6. When Slack refuses, the buffer opens again with your text, and the message line and status line say why in
@@ -297,7 +299,7 @@ In a list and in the reader (`;?` lists them):
 | `U` | the channel marked unread from this message on; then the next message |
 | `u` | undo the last `e`, `s` or `U` (ten deep, while nvim runs): the channel's read cursor goes back to where Slack had it, what `s` saved leaves Later (what `e` completed in Later is reopened) and the rows come back; the message line after each of them says `u undoes` |
 | `E` | edit your own message (the list's row, in the reader the message under the cursor): a write buffer with its text, the mentions back as `@name`; `:w` asks Save or Cancel. On someone else's message the message line says so and nothing happens |
-| `dd` | in the `scheduled` view: cancel the message under the cursor, after a y/N (the row leaves at once; one from nvim's queue comes back with `u`, a Slack-scheduled one with slackcli's error if Slack refuses). Elsewhere: delete your own message, after `Delete your message?` (default No): Slack can't take it back and `u` doesn't undo it. The row leaves the list (the reader goes on to the next message), or the reply leaves the thread. On someone else's message the message line says so |
+| `dd` | in the `scheduled` view: cancel the message under the cursor, after a y/N (the row leaves at once; one from nvim's queue comes back with `u`, a Slack-scheduled one with slackcli's error if Slack refuses). Elsewhere: delete your own message, after `Delete your message "first words…"?` (default No): Slack can't take it back and `u` doesn't undo it. The row leaves the list (the reader goes on to the next message), or the reply leaves the thread. On someone else's message the message line says so |
 | `+` | react with an emoji, picked from a list (Slack's emoji and the workspace's own, the usual ones first: 👀 👍 ✅ 🙏 🎉 …); a name typed that matches nothing is sent as it is |
 | `-` | take one of your reactions away; with more than one of yours on the message, pick it from a list |
 | `g/` | search the workspace |
@@ -315,7 +317,8 @@ In a list and in the reader (`;?` lists them):
 | `q` | close the reader, or the list and its tab |
 
 In the reader, `r`, `s`, `E`, `dd`, `+`, `-` and `go` act on the message under the cursor, which may be a
-reply; `e` and `U` on the list's message. In a write buffer, `:w` sends it or saves it as a Slack draft; `@`, `#`
+reply (`E` and `dd` act only on a message the cursor is on: above the first one they say `Put the cursor on a
+message`); `e` and `U` on the list's message. In a write buffer, `:w` sends it or saves it as a Slack draft; `@`, `#`
 and `:` open the menu of people, channels and emoji ([Writing](#writing)).
 
 Commands
@@ -440,7 +443,8 @@ To look out for
   without files or on a Slack list; it checks the queue 5 seconds after starting and then every minute, with
   `vim.g.slack_prefetch = false` it doesn't). Quitting the last one leaves the messages queued, and quitting while
   one is due within the hour says so; they go when an nvim next runs. Two nvims never send one message (the
-  queue file is moved first by whoever sends it). When Slack refuses a queued message the error is shown, it
+  queue file is moved first by whoever sends it, and its modification time is set to the claim time: a claim
+  younger than 10 minutes is never put back in the queue, an older one is an nvim that died). When Slack refuses a queued message the error is shown, it
   stays queued and is tried again after 10 minutes. Slack's own scheduling (`messages schedule`) needs an app
   token and fails with a browser session (`unsupported_auth_type`), which is why nvim holds the messages; the
   scheduled view still lists Slack's own when the login allows, and says nothing when it doesn't. The queue's

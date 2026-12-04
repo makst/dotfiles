@@ -1017,6 +1017,28 @@ do
     expect('remove', #later.list(), 1)
     vim.fn.writefile({ 'not json' }, dirpath .. '/junk.json')
     expect('a broken file is skipped', #later.list(), 1)
+    -- a message queued an hour ago and claimed now is a fresh claim: list() must not put it back (it would be sent twice)
+    local old_id = later.add({ ws = 'w', channel = 'C3', text = 'queued long ago', at = friday + 90 })
+    local hour_ago = os.time() - 3600
+    vim.uv.fs_utime(dirpath .. '/' .. old_id .. '.json', hour_ago, hour_ago)
+    expect('claim of an old file', later.claim(old_id) and true, true)
+    expect('a fresh claim has a new mtime', os.time() - vim.uv.fs_stat(dirpath .. '/' .. old_id .. '.sending').mtime.sec < 5, true)
+    later.list()
+    expect('list keeps a fresh claim', { vim.uv.fs_stat(dirpath .. '/' .. old_id .. '.sending') ~= nil, (vim.uv.fs_stat(dirpath .. '/' .. old_id .. '.json')) }, { true, nil })
+    expect('update of a claimed message', { later.update(old_id, 'x') }, { false, 'sending' })
+    expect('a claimed message got no second copy', (vim.uv.fs_stat(dirpath .. '/' .. old_id .. '.json')), nil)
+    expect('remove of a claimed message', { later.remove(old_id) }, { false, 'sending' })
+    expect('remove of an unknown message', { later.remove('nope') }, { false, 'gone' })
+    local stale = os.time() - 700
+    vim.uv.fs_utime(dirpath .. '/' .. old_id .. '.sending', stale, stale)
+    later.list()
+    expect('list recovers a claim over 10 minutes old', vim.uv.fs_stat(dirpath .. '/' .. old_id .. '.json') ~= nil, true)
+    later.remove(old_id)
+    -- the picker: the highlighted entry wins over the typed text; typed text is parsed only when nothing matched
+    local mon = t(2026, 12, 7, 9)
+    expect('pick: highlighted entry wins over `mon`', { later.pick('mon', mon, friday) }, { mon })
+    expect('pick: typed time without an entry', os.date('%d %H:%M', (later.pick('fri 9', nil, friday))), '11 09:00')
+    expect('pick: nothing', { later.pick('', nil, friday) }, { nil, 'Pick a time' })
   end
 end
 count('later', 1)

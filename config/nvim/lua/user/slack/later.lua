@@ -8,6 +8,9 @@
 --   later.parse(text, now)   the time typed, as Unix seconds, or nil and why: `14:30` (today, tomorrow when it has
 --                            passed), `tomorrow 8`, `tomorrow 8:30`, `today 16`, `fri 9`, `next mon 9:15`, `9pm`,
 --                            `2026-12-24 08:00`; a day alone is 09:00. It must be later than now.
+--   later.pick(typed, entry_at, now)  the picker's answer: the highlighted entry's time when there is one (the
+--                            picker shows only entries the typed words match, so typing `mon` and pressing Enter on
+--                            "next Monday 09:00" means that entry), else the typed text parsed
 --   later.describe(at, now)  the time for the message line: today 17:00, tomorrow 09:00, Fri 5 Dec 09:00 (with the
 --                            year when it isn't this one)
 --   later.due(msgs, now)     the queued messages whose time has come, soonest first
@@ -23,11 +26,15 @@
 --                            sees half of it; returns its id (msg.id when it has one, so an undone cancel puts the
 --                            same message back)
 --   later.list()             every queued message, soonest first; a file nobody can read is skipped, and one
---                            being sent for over 10 minutes (nvim died on it) is put back in the queue
---   later.update(id, text)   a queued message's text replaced
---   later.remove(id)         a message out of the queue (cancelled)
+--                            claimed over 10 minutes ago (nvim died on it) is put back in the queue; a claim
+--                            younger than that is never undone
+--   later.update(id, text)   a queued message's text replaced; false and 'sending' when it is being sent now,
+--                            false and 'gone' when it isn't queued (nothing is written then)
+--   later.remove(id)         a message out of the queue (cancelled); false and why, as update
 --   later.claim(id)          the message, moved to <id>.sending so that only one nvim sends it (rename is
---                            atomic), or nil when another has it, or it is gone
+--                            atomic), or nil when another has it, or it is gone. The claim time is the file's
+--                            mtime, set to now (rename keeps the old one: a message queued an hour ago would
+--                            look abandoned the moment it is claimed)
 --   later.release(id)        a claimed message put back (Slack refused it: it stays queued)
 --   later.finish(id)         a claimed message that went out, its file removed
 -- Exception to "nothing deletes for good" (docs/design.md, "Safe to try"): a cancelled message's and a sent one's
@@ -122,6 +129,12 @@ function M.parse(text, now)
   return when
 end
 
+function M.pick(typed, entry_at, now)
+  if entry_at then return entry_at end
+  if vim.trim(typed or '') == '' then return nil, 'Pick a time' end
+  return M.parse(typed, now)
+end
+
 function M.describe(when, now)
   local day = os.date('%Y-%m-%d', when)
   local clock_text = os.date('%H:%M', when)
@@ -152,6 +165,8 @@ function M.late(at, now)
   local days = math.floor(secs / 86400)
   return days .. (days == 1 and ' day late' or ' days late')
 end
+
+M.claim_ttl = 600
 
 local function dir()
   local d = vim.fn.stdpath('state') .. '/messages/slack-later'
@@ -186,8 +201,12 @@ function M.list()
   local out = {}
   for name, kind in vim.fs.dir(d) do
     if kind == 'file' and name:match('%.sending$') then
+      -- the claim time is the mtime (claim sets it); only an old claim is an nvim that died
       local stat = vim.uv.fs_stat(d .. '/' .. name)
-      if stat and os.time() - stat.mtime.sec > 600 then vim.uv.fs_rename(d .. '/' .. name, d .. '/' .. name:gsub('%.sending$', '.json')) end
+      local json = d .. '/' .. name:gsub('%.sending$', '.json')
+      if stat and os.time() - stat.mtime.sec > M.claim_ttl and not vim.uv.fs_stat(json) then
+        vim.uv.fs_rename(d .. '/' .. name, json)
+      end
     end
   end
   for name, kind in vim.fs.dir(d) do
@@ -200,19 +219,36 @@ function M.list()
   return out
 end
 
+-- gone_why(id): why a queued message can't be changed: 'sending' (claimed) or 'gone'
+local function gone_why(id)
+  return vim.uv.fs_stat(dir() .. '/' .. id .. '.sending') and 'sending' or 'gone'
+end
+
 function M.update(id, text)
   local msg = read(dir() .. '/' .. id .. '.json')
-  if not msg then return false end
+  if not msg then return false, gone_why(id) end
   msg.text = text
   M.add(msg)
+  -- claimed between the read and the write: the write made a second queued copy, so take it back
+  if vim.uv.fs_stat(dir() .. '/' .. id .. '.sending') then
+    vim.uv.fs_unlink(dir() .. '/' .. id .. '.json')
+    return false, 'sending'
+  end
   return true
 end
 
-function M.remove(id) return vim.uv.fs_unlink(dir() .. '/' .. id .. '.json') ~= nil end
+function M.remove(id)
+  if vim.uv.fs_unlink(dir() .. '/' .. id .. '.json') then return true end
+  return false, gone_why(id)
+end
 
 function M.claim(id)
   local d = dir()
+  local now = os.time()
+  -- the mtime is touched before the rename (which keeps it) and after, so the claim never looks old
+  vim.uv.fs_utime(d .. '/' .. id .. '.json', now, now)
   if not vim.uv.fs_rename(d .. '/' .. id .. '.json', d .. '/' .. id .. '.sending') then return nil end
+  vim.uv.fs_utime(d .. '/' .. id .. '.sending', now, now)
   return read(d .. '/' .. id .. '.sending')
 end
 
