@@ -5,12 +5,13 @@
 # kubectl at the time. l or Enter goes into a line, h back out; on a pod Enter follows its logs, on another
 # resource it opens its manifest in nvim. On a service or anything in it: t follows the logs of its pods (or
 # the pod's), s opens a shell in one, o opens it in Argo CD, m its metrics, c the repo's tmux session, f starts
-# an agent that looks into it; R runs the catalog again. Each opens in a new tmux window of this session; o and
+# an agent that looks into it; R runs the catalog again. The footer lists the keys that work at the level
+# shown: on the teams, only l and R. Each opens in a new tmux window of this session; o and
 # m in the browser, through the url templates in ~/.config/dotfiles/infra.json. Keys as in every picker
 # (config/tmux/picker.zsh): it opens in normal mode, j/k move, / filters. Bound to prefix i (cmd+i,
 # config/tmux/tmux.conf); arguments go to fzf. `infra --list [key]` prints the lines of a level, for fzf's
 # reload; --preview, --enter, --back, --landing, --refresh, --logs, --shell, --url, --code and --agent take a
-# line's key and are the keys' actions.
+# line's key and are the keys' actions; --keys prints the footer's keys for the level shown.
 #
 # A line's key is the path to it, "|"-separated, nothing a shell would read (fzf puts it into the keys'
 # commands): T|<team>, S|<team>|<app>, R|<team>|<app>|<kind>|<name>. <team> is - for services no team owns,
@@ -125,6 +126,17 @@ workload() {
   [[ -n $v[2] ]] && c=(-c $v[2])
 }
 
+# --keys comes first: it takes no key, and fzf asks it at every load and change of mode
+if [[ $1 == --keys ]]; then
+  # the level shown is what --enter or --back last went to ($INFRA_SHOWN; empty: the teams, where only l and
+  # R do anything)
+  if [[ -s $INFRA_SHOWN ]]; then
+    print -r -- 'l opens · h back · t logs · s shell · o Argo CD · m metrics · c code · f agent · R reload'
+  else
+    print -r -- 'l opens · R reload'
+  fi
+  exit 0
+fi
 [[ -n $2 ]] && key $2
 case $1 in
   --list)
@@ -136,6 +148,7 @@ case $1 in
     # picker has, fzf drops what is chained after reload-sync
     case $level in
       (T|S) print -rl -- $2 '' > $INFRA_LANDING
+            print -rn -- $2 > $INFRA_SHOWN
             print -r -- "reload-sync($self --list '$2')" ;;
       (R) [[ $kind == Pod ]] && print -r -- "become($self --logs '$2')" ||
             print -r -- "become($self --manifest '$2')" ;;
@@ -147,6 +160,7 @@ case $1 in
     [[ -n $up ]] || exit 0
     local above=$(parent $up)
     print -rl -- "$above" $up > $INFRA_LANDING
+    print -rn -- "$above" > $INFRA_SHOWN
     print -r -- "reload-sync($self --list '$above')"
     exit 0 ;;
   --landing)
@@ -245,13 +259,15 @@ if [[ ! -r $catalog ]]; then
   exit 0
 fi
 export INFRA_LANDING=$(mktemp -t infra-landing) || exit 1
+# the key of the level shown, written by --enter and --back for --keys: empty on the teams
+export INFRA_SHOWN=$(mktemp -t infra-shown) || exit 1
 # t s o m c f R act on the line's service (h and l move between levels); in normal mode only, as picker's --keys
 choice=$(list | picker infra \
   --keys l:alt-l,h:alt-h,t:alt-t,s:alt-s,o:alt-o,m:alt-m,c:alt-c,f:alt-f,R:alt-r \
-  --header 'l opens · h back · t logs · s shell · o Argo CD · m metrics · c code · f agent · R reload' \
+  --keys-of "$self --keys" \
   --preview "$self --preview {1}" --preview-window "$picker_preview,wrap" \
   --bind "enter:transform:$self --enter {1}" --bind "alt-l:transform:$self --enter {1}" \
-  --bind "alt-h:transform:$self --back {1}" --bind "load:transform:$self --landing" \
+  --bind "alt-h:transform:$self --back {1}" --bind "load:+transform:$self --landing" \
   --bind "alt-t:transform:[[ {1} == [SR]* ]] && echo \"become($self --logs {1})\"" \
   --bind "alt-s:transform:[[ {1} == [SR]* ]] && echo \"become($self --shell {1})\"" \
   --bind "alt-o:transform:[[ {1} == [SR]* ]] && echo \"execute-silent($self --url {1} argocd)\"" \
@@ -259,5 +275,5 @@ choice=$(list | picker infra \
   --bind "alt-c:transform:[[ {1} == [SR]* ]] && echo \"become($self --code {1})\"" \
   --bind "alt-f:transform:[[ {1} == [SR]* ]] && echo \"become($self --agent {1})\"" \
   --bind "alt-r:transform:$self --refresh {1}" "$@")
-rm -f $INFRA_LANDING
+rm -f $INFRA_LANDING $INFRA_SHOWN
 exit 0

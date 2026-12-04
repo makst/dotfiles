@@ -42,21 +42,25 @@ function clone_of() {
   return 1
 }
 
-# picker <name> [--insert] [--live <command>] [--keys <key:presses,…>] [fzf options…]: fzf over the lines on
-# stdin, each "key<tab>what fzf shows", printing the chosen line, with the two modes of picker_modes (below),
-# its name on the frame and its --header <keys>, the line of keys, as the footer at the bottom, in grey,
-# j/k wrapping round at either end. It opens in normal mode, or with --insert ready to type. --keys gives the
-# picker's own normal-mode keys, as picker_modes takes them (d:alt-d), for the actions the caller binds.
+# picker <name> [--insert] [--live <command>] [--keys <key:presses,…>] [--keys-of <command>] [fzf options…]:
+# fzf over the lines on stdin, each "key<tab>what fzf shows", printing the chosen line, with the two modes of
+# picker_modes (below), its name on the frame and its --header <keys>, the line of keys, as the footer at the
+# bottom, in grey, j/k wrapping round at either end. It opens in normal mode, or with --insert ready to type.
+# --keys gives the picker's own normal-mode keys, as picker_modes takes them (d:alt-d), for the actions the
+# caller binds. --keys-of <command> is for a picker whose keys depend on what it shows (infra's levels): the
+# command prints the line of keys, in place of --header, and is asked again whenever the list is loaded or
+# the mode changes; a caller that binds fzf's load event itself binds it with load:+.
 # --live <command> reprints the list every second, and the key is a tmux target (pane, window or session):
 # while fzf is open, the list follows the command's output and the preview the target's screen.
 function picker() {
-  local name=$1 start=normal live= keys=
+  local name=$1 start=normal live= keys= keys_of=
   shift
-  while [[ $1 == --insert || $1 == --live || $1 == --keys ]]; do
+  while [[ $1 == --insert || $1 == --live || $1 == --keys || $1 == --keys-of ]]; do
     case $1 in
       --insert) start=insert; shift ;;
       --live) live=$2; shift 2 ;;
       --keys) keys=$2; shift 2 ;;
+      --keys-of) keys_of=$2; shift 2 ;;
     esac
   done
   # the caller's --header <keys> is the picker's keys: it goes to the footer, with "ctrl+/ preview" when there
@@ -70,9 +74,9 @@ function picker() {
     esac
   done
   set -- "$rest[@]"
-  [[ -n $hint && -n ${(M)rest:#--preview(|=*)} ]] && hint+=' · ctrl+/ preview'
+  [[ -n $hint$keys_of && -n ${(M)rest:#--preview(|=*)} ]] && hint+="${hint:+ · }ctrl+/ preview"
   local -a reply
-  picker_modes $name $start "$keys" abort '' "$hint"
+  picker_modes $name $start "$keys" abort '' "$hint" "$keys_of"
   # --sync draws the picker once the list is in, not first an empty frame that fills a moment later
   local -a opts=(--sync --cycle --no-multi --no-sort --ansi --delimiter '\t' --with-nth 2 --track --id-nth 1 $reply)
 
@@ -114,8 +118,10 @@ function picker() {
   return $rc
 }
 
-# picker_modes <name> <normal|insert> [key:presses,…] [quit] [help] [keys line]: fzf's options for the pickers'
-# two modes, in $reply, opening in the one given, with the name on the frame and the line of keys as the footer.
+# picker_modes <name> <normal|insert> [key:presses,…] [quit] [help] [keys line] [keys command]: fzf's options
+# for the pickers' two modes, in $reply, opening in the one given, with the name on the frame and the line of
+# keys as the footer. With a keys command, the footer starts with what it prints (never nothing), asked again
+# at each load and change of mode: it is run by fzf, with fzf's variables, and holds no ~ or '.
 # Used by picker and by nvim's pickers (config/nvim/lua/user/fzf-lua/config.lua), which pass their own
 # normal-mode keys, each with the key it presses there (d:alt-d: d in normal mode does what alt-d does, and
 # types a d while filtering), and the fzf action that quits (default abort; fzf-lua's keeps the query for ;; to
@@ -136,11 +142,18 @@ function picker_modes() {
   local name=$1 start=$2 quit=${4:-abort} line=$6
   local typing='❯ ' normal='❮ ' keys="k,g,G,ctrl-d,ctrl-u,q,/,?"
   local foot_typing=$line foot_normal=${line:+$line · }'? keys'
+  # the action that draws each mode's footer: the fixed line, or the keys command's line ahead of it
+  local set_typing="change-footer~$foot_typing~" set_normal="change-footer~$foot_normal~"
+  if [[ -n $7 ]]; then
+    set_typing="transform-footer~echo \"\$($7)${foot_typing:+ · $foot_typing}\"~"
+    set_normal="transform-footer~echo \"\$($7) · $foot_normal\"~"
+    foot_typing="$(eval $7)${foot_typing:+ · $foot_typing}" foot_normal="$(eval $7) · $foot_normal"
+  fi
   local help=${5:-"transform:[ \"\$FZF_INPUT_LABEL\" = ' help ' ] &&
-    echo 'change-footer~$foot_normal~+change-input-label()' || echo 'change-footer~$picker_help~+change-input-label( help )'"}
+    echo '$set_normal+change-input-label()' || echo 'change-footer~$picker_help~+change-input-label( help )'"}
   local ghost='/ to filter'
-  local to_normal="change-prompt($normal)+change-ghost($ghost)+change-footer~$foot_normal~+change-input-label()+rebind($keys)"
-  local to_insert="change-prompt($typing)+change-ghost()+change-footer~$foot_typing~+change-input-label()+unbind($keys)"
+  local to_normal="change-prompt($normal)+change-ghost($ghost)+$set_normal+change-input-label()+rebind($keys)"
+  local to_insert="change-prompt($typing)+change-ghost()+$set_typing+change-input-label()+unbind($keys)"
   # j can't be unbound while typing, as the first j of jj has to be told apart from a j in the filter, so
   # it asks fzf which mode it's in. fzf has no timeout for the second j, unlike nvim: jj always leaves.
   local j="case \$FZF_PROMPT in
@@ -163,6 +176,9 @@ function picker_modes() {
   for pair in ${(s:,:)3}; do
     reply+=(--bind "${pair%%:*}:transform:[ \"\$FZF_PROMPT\" = '$normal' ] && echo 'trigger(${pair#*:})' || echo 'put(${pair%%:*})'")
   done
+  # a new list may have other keys: the footer again, for the mode fzf is in (and no longer the help)
+  [[ -z $7 ]] || reply+=(--bind "load:+transform:[ \"\$FZF_PROMPT\" = '$normal' ] &&
+    echo '$set_normal+change-input-label()' || echo '$set_typing+change-input-label()'")
   if [[ $start == normal ]]; then
     reply+=(--prompt $normal --ghost $ghost --footer $foot_normal)
   else

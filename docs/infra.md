@@ -57,7 +57,9 @@ Once per Mac
 
 Keys
 ---
-In the picker (`cmd+i`, `C-a i`), in normal mode; as in every picker, `/` filters and `jj` stops typing.
+In the picker (`cmd+i`, `C-a i`), in normal mode; as in every picker, `/` filters and `jj` stops typing. The
+footer lists the keys that work at the level shown: on the teams only `l` and `R`, the rest once you are in a
+team.
 
 | Key | Action |
 |---|---|
