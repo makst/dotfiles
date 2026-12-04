@@ -63,10 +63,10 @@ team.
 
 | Key | Action |
 |---|---|
-| `l` / `Enter` | into the team or service; on a pod, follow its logs; on another resource, its manifest in nvim |
+| `l` / `Enter` | into the team or service, clearing the filter that found it; on a pod, follow its logs; on another resource, its manifest in nvim |
 | `h` | back out to the team or the teams, on the line you came from |
-| `t` | follow the logs: of every pod of the service's Deployment or Rollout, each line marked with its pod, or of the pod |
-| `s` | a shell in a running pod of the service, or in the pod |
+| `t` | follow the logs, each line marked with its pod: of every pod of the service's workloads (Deployments, Rollouts, StatefulSets, DaemonSets); on a workload's line, of its pods only; on a pod, of that pod |
+| `s` | a shell in the pod, or in the first running pod of the workload or the service |
 | `o` | the service in Argo CD's web UI (`urls.argocd`) |
 | `m` | the service's metrics dashboard (`urls.metrics`) |
 | `c` | the tmux session of the repo with its values (its clone among zoxide's directories) |
@@ -75,7 +75,9 @@ team.
 | `ctrl+/` | the preview: a team's services; a service's state, resources and pods; a pod's last log lines; a resource as YAML |
 
 `t`, `s`, `c` and `f` act on the line's service anywhere below the teams; `t`, `s` and a resource's manifest
-open a new tmux window in the session the picker opened from.
+open a new tmux window in the session the picker opened from, where `ctrl+c` stops the logs and leaves a
+shell. What a key can't do (no workload, no running pod, no url) is said in tmux's message line for 4 seconds
+after the popup closes.
 
 Commands
 ---
@@ -108,7 +110,11 @@ To look out for
 - A service with no pods in the list: its cluster has no `context` in `infra.json`, or the login to it ran out
   (`gcloud auth login`).
 - `s` opens a shell in a production pod as readily as in staging, and what you type there runs for real.
-- `t` on a service without a Deployment or Rollout (only CronJobs) says so: pick one of its pods instead.
+- `t` on a service without a workload (only CronJobs, or no pods at all) says so: pick one of its pods
+  instead.
+- `t` and `s` name no container: kubectl takes each pod's first, or the one its
+  `kubectl.kubernetes.io/default-container` annotation names. A service's workloads differ in their containers,
+  so one name for all of them fails on the others.
 
 Decisions
 ---
@@ -120,7 +126,8 @@ Decisions
   so the way back is a key, not reopening the popup.
 - **A line per service and environment**, not one per service with a switch: prod and staging sit next to
   each other, and each line's keys act on the environment it shows.
-- **kubectl logs, not stern**: `kubectl logs -l … --prefix` follows every pod of a service already.
+- **kubectl logs, not stern**: `kubectl logs -l … --prefix` follows every pod of a workload already; a service
+  with several gets a kubectl each, in one window.
 - **No database key**: what a service's database is and how to reach it differs from one setup to the next
   (Cloud SQL through IAM, a proxy, a console); the resource list shows a service's database user, and its
   manifest names the instance.

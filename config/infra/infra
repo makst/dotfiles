@@ -3,9 +3,10 @@
 # What runs on the infrastructure, in a picker (docs/infra.md): the teams, then a team's services in each
 # environment, then a service's pods and resources, from the catalog (config/infra/catalog) and, for the pods,
 # kubectl at the time. l or Enter goes into a line, h back out; on a pod Enter follows its logs, on another
-# resource it opens its manifest in nvim. On a service or anything in it: t follows the logs of its pods (or
-# the pod's), s opens a shell in one, o opens it in Argo CD, m its metrics, c the repo's tmux session, f starts
-# an agent that looks into it; R runs the catalog again. The footer lists the keys that work at the level
+# resource it opens its manifest in nvim. On a service or anything in it: t follows the logs of its pods (on
+# a pod that pod's, on a Deployment or other workload that one's), s opens a shell in one, o opens it in
+# Argo CD, m its metrics, c the repo's tmux session, f starts an agent that looks into it; R runs the catalog
+# again. The footer lists the keys that work at the level
 # shown: on the teams, only l and R. Each opens in a new tmux window of this session; o and
 # m in the browser, through the url templates in ~/.config/dotfiles/infra.json. Keys as in every picker
 # (config/tmux/picker.zsh): it opens in normal mode, j/k move, / filters. Bound to prefix i (cmd+i,
@@ -23,15 +24,14 @@ config=$HOME/.config/dotfiles/infra.json
 self=${0:A}
 
 # key <key>: sets level, team, app, kind and name from a line's key, and, for a service, the catalog's fields:
-# svc (its JSON), sname, env, ctx, ns, repo, wkind and wname (its Deployment or Rollout, if any)
+# svc (its JSON), sname, env, ctx, ns and repo
 key() {
   local -a f=("${(@ps:|:)1}")
   level=$f[1] team=$f[2] app=$f[3] kind=$f[4] name=$f[5]
   [[ -n $app ]] || return 0
   svc=$(jq -c --arg app $app '.services[] | select(.app == $app)' $catalog)
-  local -a v=("${(@f)$(jq -r '.name, .env, .context, .namespace, .repo,
-    ([.resources[] | select(.kind == "Deployment" or .kind == "Rollout")][0] | .kind // "", .name // "")' <<< $svc)}")
-  sname=$v[1] env=$v[2] ctx=$v[3] ns=$v[4] repo=$v[5] wkind=$v[6] wname=$v[7]
+  local -a v=("${(@f)$(jq -r '.name, .env, .context, .namespace, .repo' <<< $svc)}")
+  sname=$v[1] env=$v[2] ctx=$v[3] ns=$v[4] repo=$v[5]
 }
 
 # k <kubectl args…>: kubectl in the service's cluster and namespace
@@ -111,19 +111,30 @@ urlfor() {
         gsub("\\{cluster\\.\($e.key)\\}"; $e.value))' $config
 }
 
-# window <name> <command>: a new tmux window in this session that runs the command and stays a shell after
-window() { tmux new-window -n $1 "$2; exec zsh" }
+# say <text>: in tmux's message line for 4 s: the popup has closed by then, and tmux's own 0.75 s is over
+# before the eye gets there
+say() { tmux display-message -d 4000 "$1" }
 
-# workload: sets sel to the workload's pods as a label selector and c to -c and its first container (the
-# service's own, ahead of a mesh's sidecar), or neither when the service has no Deployment or Rollout:
-# kubectl then takes a pod's first container itself
-workload() {
-  sel= c=()
-  [[ -n $wkind ]] || return 0
-  local -a v=("${(@f)$(k get $wkind $wname -o json 2> /dev/null | jq -r '(.spec.selector.matchLabels
-    | to_entries | map("\(.key)=\(.value)") | join(",")), .spec.template.spec.containers[0].name')}")
-  sel=$v[1]
-  [[ -n $v[2] ]] && c=(-c $v[2])
+# window <name> <command>: a new tmux window in this session that runs the command and stays a shell after;
+# ctrl+c stops the command and what it left running behind &, not the shell that follows
+window() { tmux new-window -n $1 "trap : INT; $2; exec zsh" }
+
+# workloads: sets sels to the pods of the line's workloads, a label selector each: of the workload itself on
+# a Deployment, Rollout, StatefulSet or DaemonSet, of every one the service has on any other line; empty
+# when it has none. A service's workloads differ in their containers (a scheduler, a worker, a cache), so
+# the logs and the shell name none: kubectl takes each pod's own first, the service's ahead of a sidecar.
+workloads() {
+  sels=()
+  local kinds='"Deployment", "Rollout", "StatefulSet", "DaemonSet"'
+  local -a w=("$kind/$name")
+  [[ $kinds == *\"$kind\"* ]] ||
+    w=("${(@f)$(jq -r ".resources[] | select(.kind | IN($kinds)) | \"\(.kind)/\(.name)\"" <<< $svc)}")
+  w=(${w:#})
+  (( $#w )) || return 0
+  # one workload comes back as itself, several as a list
+  sels=("${(@f)$(k get $w -o json 2> /dev/null | jq -r '(.items // [.])[] | .spec.selector.matchLabels // {}
+    | to_entries | map("\(.key)=\(.value)") | join(",") | select(. != "")')}")
+  sels=(${sels:#})
 }
 
 # --keys comes first: it takes no key, and fzf asks it at every load and change of mode
@@ -143,13 +154,13 @@ case $1 in
     list $2
     exit 0 ;;
   --enter)
-    # into a team or a service, at its first line; on a pod its logs, on another resource its manifest. The
-    # label and the cursor wait for fzf's load event (--landing): with --track and --id-nth, which every
+    # into a team or a service, at its first line, without the filter that found it: it would hide the new
+    # level's lines; on a pod its logs, on another resource its manifest. The label and the cursor wait for fzf's load event (--landing): with --track and --id-nth, which every
     # picker has, fzf drops what is chained after reload-sync
     case $level in
       (T|S) print -rl -- $2 '' > $INFRA_LANDING
             print -rn -- $2 > $INFRA_SHOWN
-            print -r -- "reload-sync($self --list '$2')" ;;
+            print -r -- "clear-query+reload-sync($self --list '$2')" ;;
       (R) [[ $kind == Pod ]] && print -r -- "become($self --logs '$2')" ||
             print -r -- "become($self --manifest '$2')" ;;
     esac
@@ -161,7 +172,7 @@ case $1 in
     local above=$(parent $up)
     print -rl -- "$above" $up > $INFRA_LANDING
     print -rn -- "$above" > $INFRA_SHOWN
-    print -r -- "reload-sync($self --list '$above')"
+    print -r -- "clear-query+reload-sync($self --list '$above')"
     exit 0 ;;
   --landing)
     # at fzf's load event, what --enter or --back left in $INFRA_LANDING: the level now shown, for the frame's
@@ -180,7 +191,7 @@ case $1 in
     print -r -- "change-border-label( infra${shown:+ › ${${shown#*|}//|/ › }} )+pos($at)"
     exit 0 ;;
   --refresh)
-    ${0:A:h}/catalog > /dev/null || tmux display-message "catalog: $(<${catalog:h}/error)"
+    ${0:A:h}/catalog > /dev/null || say "catalog: $(<${catalog:h}/error)"
     print -r -- "reload-sync($self --list '$(parent $2)')"
     exit 0 ;;
   --preview)
@@ -195,34 +206,45 @@ case $1 in
         k get pods 2>&1 ;;
       (R)
         if [[ $kind == Pod ]]; then
-          workload
-          k logs $name --tail 60 $c 2>&1 || k describe pod $name 2>&1
+          k logs $name --tail 60 2>&1 || k describe pod $name 2>&1
         else
           k get $kind $name -o yaml 2>&1
         fi ;;
     esac
     exit 0 ;;
   --logs)
-    # one pod's logs, or all the workload's pods', each line prefixed with its pod
-    workload
+    # one pod's logs, or those of every pod of the line's workloads, each line prefixed with its pod: a
+    # kubectl per workload, all in one window, where ctrl+c stops them together
     if [[ $kind == Pod ]]; then
-      window "logs:$sname" "kubectl --context $ctx -n $ns logs -f --tail 100 $name $c"
-    elif [[ -n $sel ]]; then
-      window "logs:$sname" "kubectl --context $ctx -n $ns logs -f --tail 50 --prefix --max-log-requests 20 \
--l '$sel' $c"
+      window "logs:$sname" "kubectl --context $ctx -n $ns logs -f --tail 100 $name"
+      exit 0
+    fi
+    workloads
+    if (( $#sels )); then
+      local sel
+      local -a follow
+      for sel in $sels; do
+        follow+=("kubectl --context $ctx -n $ns logs -f --tail 50 --prefix --max-log-requests 200 -l '$sel'")
+      done
+      window "logs:$sname" "${(j: & :)follow} & wait"
     else
-      tmux display-message "$sname has no Deployment or Rollout: pick one of its pods"
+      say "$sname has no Deployment, Rollout, StatefulSet or DaemonSet: pick one of its pods"
     fi
     exit 0 ;;
   --shell)
-    local pod=$name
-    workload
+    # in the pod, or in the first running pod of the line's workloads
+    local pod=$name sel
     if [[ $kind != Pod ]]; then
-      [[ -n $sel ]] && pod=$(k get pods -l $sel --field-selector status.phase=Running -o name 2> /dev/null | head -1)
+      pod=
+      workloads
+      for sel in $sels; do
+        pod=$(k get pods -l $sel --field-selector status.phase=Running -o name 2> /dev/null | head -1)
+        [[ -n $pod ]] && break
+      done
       pod=${pod#pod/}
     fi
-    [[ -n $pod ]] || { tmux display-message "$sname has no running pod"; exit 0 }
-    window "sh:$sname" "kubectl --context $ctx -n $ns exec -it $pod $c -- \
+    [[ -n $pod ]] || { say "$sname has no running pod"; exit 0 }
+    window "sh:$sname" "kubectl --context $ctx -n $ns exec -it $pod -- \
 sh -c 'command -v bash > /dev/null && exec bash || exec sh'"
     exit 0 ;;
   --manifest)
@@ -231,7 +253,7 @@ sh -c 'command -v bash > /dev/null && exec bash || exec sh'"
   --url)
     # o: Argo CD, m: metrics; $3 says which
     local url=$(urlfor $3)
-    [[ -n $url ]] && open $url || tmux display-message "no urls.$3 in $config (docs/infra.md)"
+    [[ -n $url ]] && open $url || say "no urls.$3 in $config (docs/infra.md)"
     exit 0 ;;
   --code)
     # the repo's session, named as the sessionizer (cmd+k) names it
@@ -250,12 +272,12 @@ sh -c 'command -v bash > /dev/null && exec bash || exec sh'"
 $(jq -r .cluster <<< $svc), namespace $ns, kubectl context $ctx. Read only: change nothing in the cluster or the cloud."
     local error=$(cd $dir && zsh -i -c "agent check-$sname-$env ${(q)prompt}" 2>&1 > /dev/tty |
       grep -v "can't change option: zle")
-    [[ -z $error ]] || tmux display-message "agent: ${error//$'\n'/ }"
+    [[ -z $error ]] || say "agent: ${error//$'\n'/ }"
     exit 0 ;;
 esac
 
 if [[ ! -r $catalog ]]; then
-  tmux display-message 'no catalog yet: run ~/.config/infra/catalog (docs/infra.md)'
+  say 'no catalog yet: run ~/.config/infra/catalog (docs/infra.md)'
   exit 0
 fi
 export INFRA_LANDING=$(mktemp -t infra-landing) || exit 1
