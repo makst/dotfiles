@@ -42,6 +42,8 @@
 --             queue of messages on disk (add, list, update, claim once, release, finish, modes), in a throwaway state dir
 --   waiting:  user/messages/waiting.lua finds who is waiting on you: whether a text asks, which Slack messages
 --             and sent mails wait (made-up ones), the ages, the sidebar entry, and e's state file
+--   alerts:   user/messages/alerts.lua says which messages are new to alert, the tmux badge, a notification's
+--             title (several in one), and keeps each alert once (a throwaway state directory, nothing shown)
 --   slack filters: user/slack/filters.lua tells a filter by its view's source (dms, channels, mentions), says
 --             which lists they narrow (the unread and triage ones), keeps a conversation by its kind AND-ed with
 --             mentions, switches dms and channels as one choice, and names the kind an unread list asks Slack for
@@ -1143,3 +1145,60 @@ do
   end
 end
 count('waiting', 1)
+
+-- alerts: user/messages/alerts.lua tells what came in once (docs/slack.md, "Alerts"): which candidates are new
+-- (not alerted before, newer than the source's last offer, at most an hour back), the tmux badge from the
+-- pending ones, a notification's title, several in one, and offer and settle against a throwaway state
+-- directory, outside tmux and with every item on screen, so nothing is shown and no tmux option is set.
+do
+  vim.uv.os_unsetenv('TMUX')
+  local state = vim.fn.tempname()
+  vim.uv.os_setenv('XDG_STATE_HOME', state)
+  local ok, alerts = pcall(require, 'user.messages.alerts')
+  if not ok then
+    problem('alerts', 'user/messages/alerts.lua: ' .. tostring(alerts))
+  else
+    local function expect(what, got, want)
+      if not vim.deep_equal(got, want) then problem('alerts', what .. ' gave ' .. vim.inspect(got) .. ', not ' .. vim.inspect(want)) end
+    end
+    local now = 1800000000
+    local function item(id, ago, kind, who, where)
+      return { id = id, at = now - ago, kind = kind, who = who, where = where, text = 'Can we talk?' }
+    end
+    local st = { since = { ['slack:acme'] = now - 600 }, items = { old = { kind = 'dm', pending = true } } }
+    local new = alerts.fresh(st, 'slack:acme', { item('old', 60, 'dm', 'Ada L.'), item('a', 120, 'dm', 'Ada L.'),
+      item('b', 30, 'mention', 'Jonas K.', '#team-ops'), item('c', 1200, 'dm', 'Bo N.') }, now)
+    expect('fresh: new since the last offer, newest first', vim.tbl_map(function(i) return i.id end, new), { 'b', 'a' })
+    expect('fresh: the first offer looks 15 minutes back, not hours',
+      vim.tbl_map(function(i) return i.id end, alerts.fresh({ since = {}, items = {} }, 'mail:gmail',
+        { item('m1', 600, 'mail', 'Ada L.'), item('m2', 3 * 3600, 'mail', 'Bo N.') }, now)), { 'm1' })
+    expect('badge', alerts.badge({ items = { x = { kind = 'dm', pending = true }, y = { kind = 'mention', pending = true },
+      z = { kind = 'mail', pending = true }, w = { kind = 'mail', pending = false } } }), '@2 ✉1')
+    expect('badge of none', alerts.badge({ items = {} }), '')
+    expect('titles', { alerts.title(item('a', 0, 'mention', 'Jonas K.', '#team-ops')), alerts.title(item('b', 0, 'mail', 'Ada L.')),
+      alerts.title(item('c', 0, 'dm', 'Bo N.')) }, { 'Jonas K. in #team-ops', 'Ada L. · mail', 'Bo N. · DM' })
+    local s = alerts.summary({ item('a', 0, 'mention', 'Jonas K.', '#team-ops'), item('b', 9, 'dm', 'Ada L.'), item('c', 9, 'dm', 'Ada L.') })
+    expect('several in one', { s.title, s.text }, { '3 new: Jonas K., Ada L.', 'Jonas K. in #team-ops: Can we talk?' })
+    if not vim.fn.stdpath('state'):find(state, 1, true) then
+      problem('alerts', "stdpath('state') doesn't follow XDG_STATE_HOME: offer and settle not tried")
+    else
+      local t = os.time()
+      local function live(id, kind) return { id = id, at = t - 30, kind = kind, who = 'Ada L.', text = 'Hi', open = { id = id } } end
+      local shown = function() return true end
+      alerts.offer('mail:gmail', { live('m1', 'mail'), live('m2', 'mail') }, shown)
+      alerts.offer('mail:gmail', { live('m1', 'mail') }, shown)
+      local function kept()
+        local f = io.open(state .. '/nvim/messages/alerts.json')
+        local data = f and vim.json.decode(f:read('*a')) or {}
+        if f then f:close() end
+        return data
+      end
+      expect('offer keeps each once', alerts.badge(kept()), '✉2')
+      alerts.settle('mail:gmail', function(it) if it.open.id == 'm1' then return false end end)
+      expect('settle drops the read one', alerts.badge(kept()), '✉1')
+      alerts.settle('slack:acme', function() return false end)
+      expect('settle of another source', alerts.badge(kept()), '✉1')
+    end
+  end
+end
+count('alerts', 1)

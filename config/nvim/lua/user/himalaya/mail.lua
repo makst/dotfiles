@@ -38,6 +38,10 @@
 -- in ~/.config/dotfiles/mail-kinds.lua, which M's picker adds to); Enter lists them from those 200 (aside), the
 -- Feed grouped by sender. The inbox's own lists leave both piles out (sets_aside), their bar saying how many.
 --
+-- Alerts (user/messages/alerts): each Senders' listing settles what was alerted and, in the nvim that watches
+-- (user/messages/watch), offers the unread mail a person sent to your address (alert_mail); alerts_scan asks for
+-- that listing every 5 minutes there, open_message is a notification's click; e settles the mails it read.
+--
 -- Accounts that read a store (an account whose `account list` backends include pimdir: config/himalaya/config.toml
 -- and the machine file, docs/himalaya.md "Reading from a store") are kept level with the server by neverest
 -- (docs/neverest.md): `neverest sync -a <account>` runs every minute while a list of the account is open, and
@@ -238,19 +242,26 @@ end
 local me = {}
 local render
 
--- ask_me(account): finds out the account's address, then draws the account's lists again
-local function ask_me(account)
-  if me[account] ~= nil then return end
+-- ask_me(account[, on_done]): finds out the account's address, then draws the account's lists again; on_done()
+-- once it is known (at once when it was kept) or the ask is over
+local function ask_me(account, on_done)
+  local function known()
+    if on_done then on_done() end
+    on_done = nil
+  end
+  if me[account] ~= nil then return known() end
   me[account] = cache.get('mail', account, 'me') or false
+  if me[account] then known() end
   run(account, { 'message', 'compose', '--body', '' }, function(t)
     local from = type(t.from) == 'table' and (t.from.email or (t.from[1] and t.from[1].email)) or nil
-    if not from or from:lower() == me[account] then return end
+    if not from or from:lower() == me[account] then return known() end
     me[account] = from:lower()
     cache.put('mail', account, 'me', me[account])
     for buf, st in pairs(lists) do
       if st.account == account and vim.api.nvim_buf_is_valid(buf) then render(buf) end
     end
-  end, { quiet = true })
+    known()
+  end, { quiet = true, on_fail = known })
 end
 
 local function mine(account, a) return a ~= nil and me[account] and (a.email or ''):lower() == me[account] end
@@ -853,10 +864,11 @@ end
 -- from:<address>) by the type of mail they are (user/himalaya/senders); any other kind ('todo') is as none, the
 -- todo list being known by its is:flagged search. group (a triage kind: read, task, decide, none): the cursor goes to that group's first
 -- row once the list has rows (the sidebar's Triage entries), once: later refreshes leave it alone. The filters
--- that are on stay on: search is the place's, they are added to it (full).
-function M.open(account, mailbox, search, kind, group)
+-- that are on stay on: search is the place's, they are added to it (full). focus (an envelope's id: an alert's
+-- click): the cursor goes to that mail and the reader shows it, once the list has it.
+function M.open(account, mailbox, search, kind, group, focus)
   if not account then
-    return M.accounts(function(names) M.open(names[1], mailbox, search, kind, group) end)
+    return M.accounts(function(names) M.open(names[1], mailbox, search, kind, group, focus) end)
   end
   mailbox = (mailbox and mailbox ~= '') and mailbox or 'inbox'
   local win
@@ -911,7 +923,17 @@ function M.open(account, mailbox, search, kind, group)
   lists[buf].want_group = lists[buf].kind == 'triage' and group or nil
   sidebar.show()
   ask_me(account)
-  M.reload(buf, 1)
+  local function go()
+    local st = lists[buf]
+    for i, env in ipairs(st and st.envelopes or {}) do
+      if env.id == focus then
+        local line = line_of(st, i)
+        for _, w in ipairs(vim.fn.win_findbuf(buf)) do pcall(vim.api.nvim_win_set_cursor, w, { line, 0 }) end
+        return M.read(env, buf)
+      end
+    end
+  end
+  M.reload(buf, 1, focus and go or nil)
   sync.watch()
   require('user.messages.watch').start()
   -- the minute timer syncs at once when it starts; opening another list of a running one syncs about now
@@ -1810,6 +1832,12 @@ end
 -- handled(ctx, did): e or s told triage what was done with the messages (user/messages/triage); did =
 -- 'finished': the tasks are done, their kept titles go
 local function handled(ctx, did)
+  -- read now: their alerts drop off the badge (user/messages/alerts)
+  local read = {}
+  for _, env in ipairs(ctx.envelopes) do read[env.id] = true end
+  require('user.messages.alerts').settle('mail:' .. ctx.account, function(it)
+    if read[(it.open or {}).id] then return false end
+  end)
   for _, env in ipairs(ctx.envelopes) do
     local key = triage.key_mail(ctx.account, env.messageId)
     if did == 'finished' then
@@ -2564,10 +2592,14 @@ function M.write_book(buf)
   return require('user.himalaya.complete').book(groups, me[state.account] or nil)
 end
 
--- ask_senders(account[, force, on_done]): the inbox's newest senders_page envelopes, tallied by sender, unless
--- asked less than senders_every seconds ago (force: R, a Feed or Paper trail list's reload); a failure leaves
--- the last tally. on_done() is called when the answer (or the failure) is in, at once when nothing is asked.
-local function ask_senders(account, force, on_done)
+-- alert_mail(account): what the Senders' listing says of the alerts (defined below it)
+local alert_mail
+
+-- ask_senders(account[, force, on_done, silent]): the inbox's newest senders_page envelopes, tallied by sender,
+-- unless asked less than senders_every seconds ago (force: R, a Feed or Paper trail list's reload); a failure
+-- leaves the last tally (silent: says nothing of it). on_done() is called when the answer (or the failure) is in,
+-- at once when nothing is asked. Then the alerts (alert_mail).
+local function ask_senders(account, force, on_done, silent)
   local w = whom_of(account)
   if on_done then table.insert(w.waiting, on_done) end
   local function flush()
@@ -2584,13 +2616,68 @@ local function ask_senders(account, force, on_done)
     w.tally = senders.tally(w.mails)
     cache.put('mail', account, 'senders', { mails = w.mails })
     sidebar.refresh()
+    alert_mail(account)
     flush()
-  end, { quiet = true, on_fail = function()
+  end, { quiet = true, silent = silent, on_fail = function()
     w.asking, w.failed = false, true
     sidebar.refresh()
     flush()
   end })
 end
+
+-- alert_mail(account): what the inbox's newest mail says of the alerts (user/messages/alerts). Any nvim settles
+-- them: an alerted mail is read once it has the seen flag. The watching nvim (user/messages/watch) also offers
+-- the unread mail a person sent to your own address (the orange • of the list: to_me, not yours, not from a
+-- sender that only sends), its subject as the text. Not one the focused reader shows.
+alert_mail = function(account)
+  local alerts = require('user.messages.alerts')
+  local by = {}
+  for _, m in ipairs(whom_of(account).mails or {}) do by[m.id] = m end
+  alerts.settle('mail:' .. account, function(it)
+    local m = by[(it.open or {}).id]
+    if m and has_flag(m, 'seen') then return false end
+  end)
+  if not require('user.messages.watch').holding() then return end
+  local items = {}
+  for _, m in ipairs(whom_of(account).mails or {}) do
+    local from = m.from and m.from[1]
+    if not has_flag(m, 'seen') and to_me(account, m) and from and not mine(account, from) and not automated(from.email) then
+      table.insert(items, { id = 'mail:' .. account .. ':' .. (m.messageId or m.id), kind = 'mail', at = stamp(m.date) or 0,
+        who = sender_name(from), text = m.subject or '', open = { tool = 'mail', account = account, id = m.id, mid = m.messageId } })
+    end
+  end
+  alerts.offer('mail:' .. account, items, function(it)
+    local r = readers[vim.api.nvim_get_current_buf()]
+    local st = r and lists[r.list]
+    if not (st and st.account == account) then return false end
+    for _, e in ipairs(r.envs or {}) do
+      if e.id == it.open.id then return true end
+    end
+    return false
+  end)
+end
+
+-- alerts_scan(done): the watching nvim's look for alerts every 5 minutes (user/messages/watch): each account's
+-- inbox listing (ask_senders, at most every 5 minutes as it is), which alert_mail reads; then done(), nothing said
+function M.alerts_scan(done)
+  if vim.fn.executable('himalaya') == 0 then return done() end
+  M.accounts(function(names)
+    local left = #names
+    for _, account in ipairs(names) do
+      -- your address first: the alerts are the mail to it
+      ask_me(account, function()
+        ask_senders(account, false, function()
+          left = left - 1
+          if left == 0 then done() end
+        end, true)
+      end)
+    end
+  end, true, done)
+end
+
+-- open_message(o): an alert's click (user/messages/alerts, open): the account's inbox, the cursor on the mail and
+-- the mail in the reader
+function M.open_message(o) M.open(o.account, 'inbox', nil, nil, nil, o.id) end
 
 -- kinds_file: this Mac's overrides of senders.kind by sender, { { address, 'feed' | 'paper' | 'inbox' } }
 -- (setup_machine makes it from config/machine), read again when it changed (overrides) and added to by M's

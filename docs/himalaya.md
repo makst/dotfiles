@@ -289,6 +289,15 @@ What you asked and nobody answered yet, as in Slack ([slack](slack.md#waiting-on
    ([slack](slack.md#to-look-out-for), "Which nvims prefetch"), and on `R` in the list or the sidebar; opening the
    list shows that answer, and the count is kept in the messages cache, so it shows at once after a start.
 
+Alerts
+---
+Mail a person sent to your own address (the orange `•` of the list) is told once, as Slack's DMs and mentions
+are ([slack](slack.md#alerts)): a macOS notification, `Ada L. · mail` and the subject, whose click opens the
+inbox with the mail in the reader, and `✉1` in tmux's status line while it is unread; `e` takes it off. The
+nvim that prefetches Slack looks at the inbox's newest 200 mails every 5 minutes, as the sidebar's Senders do,
+and after each listing of them it makes; a mail from a sender that only sends, or to a group you are in, isn't
+alerted.
+
 Saved views
 ---
 A view is a mailbox with a search, saved under a name; a filter is a search alone, switched on and off over
@@ -430,6 +439,7 @@ Config
 | `inbox_triage` | `zsh/bin/inbox_triage`, linked as `~/.local/bin/inbox_triage` | reads the unread with `himalaya` and `slackcli` (no flag changed), sends one batch to `claude -p --restricted --tools "" --strict-mcp-config --max-budget-usd`, keeps one suggestion per item in `~/.local/state/inbox-tasks/triage/` with `batch.md`, `runs.log` and `overrides.log`; its comment describes the files |
 | this Mac's triage rules | `~/.config/dotfiles/inbox-rules.md` (from `config/machine/inbox-rules.md`) | plain-word rules put before the batch |
 | who is waiting on you | `config/nvim/lua/user/messages/waiting.lua`, `watch.lua` | shared with Slack: `waiting.lua` which of your messages wait (asking nothing), the waiting lists' rows and the sidebar's `Waiting` entry, and what `e` drops, kept in `~/.local/state/inbox-tasks/waiting/` (its top comment describes the files); `watch.lua` the one nvim that asks for it in the background, every 15 minutes, holding `~/.cache/nvim/messages/slack/watch.lock` (mail's part is `ask_waiting` in `mail.lua`) |
+| alerts | `config/nvim/lua/user/messages/alerts.lua`, `~/.local/state/nvim/messages/alerts.json`, tmux's `@inbox_alerts` | shared with Slack ([slack](slack.md#config)): what is new to alert, the notification and its click, the badge; mail's part is `alert_mail` and `alerts_scan` in `mail.lua`, after the Senders' listing (`ask_senders`) |
 | triage in nvim | `config/nvim/lua/user/messages/triage.lua` | shared with Slack: reads the suggestions, orders a list into groups with a heading each, counts them for the sidebar's Triage section, `ip` / `ap` select a group, and on `e` / `s` removes the suggestion and logs a disagreement to `overrides.log` |
 | the tasks in nvim | `config/nvim/lua/user/messages/tasks.lua` | shared with Slack: what's kept about a task (triage's title and ask, your `,n` note) in `~/.local/state/inbox-tasks/tasks/`, the agent's drafts in `~/.local/state/inbox-tasks/agent/drafts/`, a row's label, and `p`'s prompt file for `agent_inbox`; its top comment describes the files |
 | nvim's mail | `config/nvim/lua/user/himalaya/` | `mail.lua` the lists, reader and writing; `gmail.lua` Gmail's API for the archive of a Gmail store (curl with ortie's token: the one call that isn't himalaya); `complete.lua` the To:, Cc: and Bcc: lines' menu of addresses, a blink.cmp source (`user/lsp/blink/config.lua`; the address book is built from the cached senders and the open lists, nothing is asked of himalaya); `senders.lua` who sent a mail and what kind it is, from the envelope alone (a row's sender name, a folded run's subject, the sidebar's Senders and a sender's list grouped by kind, whether a mail is Feed, Paper trail or neither; nothing in it asks himalaya); `filters.lua` the filters' part that asks nothing: a list's search with the filters added, which terms a mail matches for the counts (flags, `has:attachment` where the mail says, `date:`), the views file split into filters and views, which lists leave the Feed and Paper trail out; `keymaps.lua` the keys; `config.lua` `:Mail` and the colours (`MailSubject` bold, `MailUnread`, `MailToMe` and `MailNew` in the mentions' colour, the rest links to the theme's groups) |
@@ -511,6 +521,10 @@ To look out for
   over the inbox's newest 200 mails (the Senders' listing), so older mail of either pile isn't there.
 - **The orange `•`** needs the mail's `To` to name the account's own address: mail sent to an alias of yours,
   or with you in `Cc`, isn't marked.
+- **No alerts while no nvim runs**, and only from the nvim that prefetches Slack: with every nvim closed
+  nothing is told and tmux's badge keeps its last count. macOS Focus silences the notifications, the badge still
+  counts; without `terminal-notifier` there is only the badge ([slack](slack.md#to-look-out-for)). A mail is
+  alerted up to 5 minutes after it came, and only when it names your address in `To`, as the orange `•`.
 - **Waiting is read from the headers and a `?`**: an answer that doesn't reach the inbox (filed elsewhere by a
   filter, sent to an alias, given by phone or in Slack) leaves your mail waiting, and so does one from someone
   who was only in Cc (the inbox is searched for mail from the people in `To`, or for all of it when they are more

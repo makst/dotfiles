@@ -1,6 +1,7 @@
 -- The nvim that keeps an eye on mail and Slack in the background (docs/slack.md, "Which nvims prefetch"): one
 -- nvim at a time, of those that may prefetch Slack's views, asks for what no list on screen asks for: who is
--- waiting on you (user/messages/waiting), every 15 minutes. Used by user/slack/config (at start-up, where the
+-- waiting on you (user/messages/waiting), every 15 minutes, and what came in that needs you, every 5 minutes,
+-- which it alerts (user/messages/alerts; after this nvim's other answers of unread Slack or inbox mail too). Used by user/slack/config (at start-up, where the
 -- prefetch starts) and by user/slack/chat and user/himalaya/mail (a list opened), which call start().
 --
 --   watch.start()     this nvim may watch (it has a UI): it tries for the lock now and then each minute, and while
@@ -20,6 +21,8 @@ local cache = require('user.messages.cache')
 local jobs = {
   { name = 'slack waiting', every = 900, run = function(done) require('user.slack.chat').waiting_refresh(done) end },
   { name = 'mail waiting', every = 900, run = function(done) require('user.himalaya.mail').waiting_refresh(done) end },
+  { name = 'slack alerts', every = 300, run = function(done) require('user.slack.chat').alerts_scan(done) end },
+  { name = 'mail alerts', every = 300, run = function(done) require('user.himalaya.mail').alerts_scan(done) end },
 }
 
 local started, held, timer = false, false, nil

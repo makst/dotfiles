@@ -188,7 +188,9 @@ shows its agent's state instead: waiting 󰂞, done but not seen 󰄬, working �
 [agent](agent.md#noticing-an-agent-that-waits)); on the current window's blue tab the mark is black, as
 yellow and cyan don't read on blue. Right: how many
 agents are in each state across all sessions, your pull requests and notifications on GitHub (see
-[github](github.md)), a rounded yellow `PREFIX` badge while the prefix is pressed, date, time, battery.
+[github](github.md)), the Slack messages and mail that need you and are still unread, `@2 ✉1` in yellow (the
+global option `@inbox_alerts`, which nvim sets: [slack](slack.md#alerts)), a rounded yellow `PREFIX` badge while
+the prefix is pressed, date, time, battery.
 Windows are two spaces apart, as the session name and the first window, and so are the groups on the right;
 a tab's rounded ends take the place of the padding spaces, so nothing moves when you switch windows. The date,
 time and battery are grey, as the text, and end flush with the edge. The rounded ends are the `` and ``

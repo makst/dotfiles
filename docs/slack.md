@@ -175,6 +175,27 @@ What you asked and nobody answered yet, as in mail ([himalaya](himalaya.md#waiti
    before. Opening the list shows that answer, and it is kept in the messages cache, so the count shows at once
    after a start.
 
+Alerts
+---
+What came in that needs you is told once, without opening nvim's Slack or mail: a macOS notification, and a badge
+in tmux's status line while it is unread.
+1. What needs you: a Slack DM or group DM message from a person (not a bot), a Slack message that names you
+   (`@you`; not `@here`, `@channel` or a group), and mail a person sent to your own address (the orange `•` of
+   mail's list: [himalaya](himalaya.md#alerts)).
+2. The notification's title says who and where (`Jonas K. in #team-ops`, `Ada L. · DM`, `Ada L. · mail`), its
+   text the first line (a mail's subject). Several that come in one answer are one notification, `3 new: Ada L.,
+   Jonas K.`, which opens the newest. Clicking it brings tmux to that nvim's pane, its terminal to the front, and
+   opens the message: in its channel or DM with its thread in the reader, as `gc` does, or the mail in the inbox
+   with the reader on it. Nothing is notified for a message the focused reader already shows.
+3. The badge, `@2 ✉1` in yellow on the right of tmux's status line ([tmux](tmux.md#status-bar)), counts the
+   alerted messages still unread: Slack's, then mail's. Marking one read (`e`) takes it off, in any nvim; it is
+   gone when nothing alerted is unread.
+4. Who looks: the nvim that prefetches ([To look out for](#to-look-out-for), "Which nvims prefetch"), after each
+   of its answers of unread Slack or inbox mail, and every 5 minutes by itself: Slack's unread conversations
+   without the messages (one call), and their messages only when the DMs or mentions changed; mail's newest 200
+   inbox mails, as the sidebar's Senders. What was alerted is kept on disk, so a second nvim or a restart
+   doesn't alert it again.
+
 Views
 ---
 A view is a list saved under a name: what's unread, a channel or a search; a filter is a switch that narrows
@@ -321,6 +342,7 @@ Config
 | `slackcli` formula | `Brewfile`, from the `shaharia-lab/tap` tap | the CLI, a native arm64 binary |
 | this Mac's views and filters | `~/.config/dotfiles/slack-views.lua` (from `config/machine/slack-views.lua`) | the views and filters, one `{ name, workspace, source }` per line (a filter: the source `dms`, `channels` or `mentions`), read by nvim's Slack each time and added to by `gS`; until it's there, nvim reads the repo's starting set. Which filters are on is kept in memory only, per workspace |
 | `;#`'s conversations | the messages cache, `~/.cache/nvim/messages/slack/<workspace>/` | written by `chat.lua` through `user/messages/cache.lua`, directories mode 700, files 600, one file per key: `conversations` (what `;#` lists, kept a day), `list:<kind>:<key>` (each list's last answer, first page), `names` (who the user ids are, and who each DM is with: a person no answer named, as Later's carries no users, is asked of Slack once with `users info`, a DM's person with `conversations members list`), `summary` (the sidebar's counts, and each unread conversation's read cursor for the new line), `waiting` (the waiting list's rows, when they were asked, and the messages found answered, so each is read once) and `thread:<channel>:<ts>` (each thread read, with the reply count and newest reply the list knew); and a folder per thread whose files `gf` downloaded, `files/files_<channel>_<ts>-<hash>/` (mail's attachments go in `~/.cache/nvim/messages/mail/<account>/files/`); `:Messages clear-cache slack` empties it, and so does deleting the directory |
+| alerts | `config/nvim/lua/user/messages/alerts.lua`, `~/.local/state/nvim/messages/alerts.json`, tmux's `@inbox_alerts` | shared with mail: which messages are new to alert, the notification (`terminal-notifier`, as `config/agent/hooks/notify.sh` sends one) and its click, and the badge; the file keeps what was alerted for 7 days and whether it is still unread, and its top comment describes it; `@inbox_alerts` is read by `status-right` in `config/tmux/tmux.conf`. Slack's part is `alert_slack` and `alerts_scan` in `chat.lua` |
 | who is waiting on you, the watching nvim | `config/nvim/lua/user/messages/waiting.lua`, `watch.lua` | shared with mail ([himalaya](himalaya.md#config)): which of your messages wait, the waiting lists' rows and the sidebar entry, what `e` drops (`~/.local/state/inbox-tasks/waiting/`); the nvim that asks for it every 15 minutes (Slack's part is `ask_waiting` in `chat.lua`) |
 | prefetch | `config/nvim/lua/user/slack/config.lua`, `vim.g.slack_prefetch` | `true` (the default) asks Slack for this Mac's views in the background five seconds after nvim starts or opens its first list (with `slackcli` installed and a workspace logged in), in the nvims that [To look out for](#to-look-out-for) lists; `false` only asks when a list is opened |
 | the people | the messages cache, key `users` | `slackcli users list`'s active users (`id`, `name` the handle, `real_name`), asked the first time a write buffer opens and again once a day old; what `@` completes and `:w` turns into mentions |
@@ -384,6 +406,14 @@ To look out for
   `~/.cache/nvim/messages/slack/watch.lock`, renewed each minute while it runs (taken over at once when it quits,
   5 minutes after it was killed), and asks who is waiting on you every 15 minutes; `vim.g.slack_prefetch` doesn't
   turn that off.
+- **No alerts while no nvim runs**: they come from the nvim that prefetches, so with every nvim closed nothing
+  is told, and the tmux badge keeps its last count until an nvim starts again. Only that one nvim alerts: one
+  started with a file, as `$EDITOR` or headless never does, nor another nvim while it runs.
+- **macOS Focus silences the notifications** (and so do terminal-notifier's notifications turned off in System
+  Settings → Notifications); the badge still counts. Without `terminal-notifier` there is only the badge.
+- **An alert is as quick as the look**: up to 5 minutes after the message, or the next answer of an unread list
+  on screen in that nvim. A thread reply that names you counts as read once no followed thread mentions you
+  (`e` can't mark a thread read).
 - **Waiting is read from Slack's search and a `?`**: a message is found only once Slack's search has it (a
   minute or so), an answer elsewhere (another channel, a call, a reaction) leaves it waiting, a question without
   a `?` is never in it; `e` drops one for good. A channel's own message (not a thread reply) isn't followed: in a
@@ -436,6 +466,15 @@ Decisions
   [himalaya](himalaya.md), so going through Slack is going through mail and nothing new is learnt. A message
   is a line, as in mail, rather than a chat window: the job is catching up and answering, not chatting live,
   which the Slack app does better.
+- **Alerts from the nvim that prefetches, not a daemon**: it already asks Slack and the inbox, so the alerts
+  cost almost nothing more, and nothing runs when no nvim does, as with mail's sync
+  ([himalaya](himalaya.md#decisions)). Slack's own notifications would do it for Slack, but not jump to nvim,
+  and they need the app open.
+- **No key to jump to the newest alert**: the key that goes to what needs you, `cmd+shift+space`, is the agents'
+  ([tmux](tmux.md#keys)); its family is Space ([design](design.md#same-key-every-layer)), whose other
+  modifiers are taken (`cmd+space` Spotlight, `ctrl+cmd+space` the emoji picker, `alt+space` AeroSpace), and a
+  third modifier on `cmd+shift+space` would be a key no other layer has. A letter of its own would start a
+  family of one. The click does the jump, and the badge says when to open `slack` or `inbox`.
 - **Waiting on others from the search, one read per message**: Slack has no "unanswered" filter, and Later
   holds what others asked of you, not what you asked of them. Your own messages come from one search, and only
   those that ask, in a DM or a thread, are read further; one found answered is never read again, as an answer

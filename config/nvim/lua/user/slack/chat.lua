@@ -16,6 +16,10 @@
 -- unread messages, all following the filters; its counts are the last answer of any unread list (summary),
 -- asked in a call of its own (conversations unread, without --messages) only when no list has brought one.
 --
+-- Alerts (user/messages/alerts): each unread answer (absorb) settles what was alerted and, in the nvim that
+-- watches (user/messages/watch), offers its DMs and mentions of you (alert_slack); alerts_scan looks every 5
+-- minutes there, open_message is a notification's click.
+--
 -- Writing: :w turns the @names and #channels typed into Slack's mentions (user/slack/mentions, with the people
 -- `users list` gave); the menu of people, channels and emoji is user/slack/complete (a blink.cmp source).
 --
@@ -735,9 +739,14 @@ local function is_dm(c)
   return (c.is_im or c.is_mpim or (c.name or ''):match('^mpdm%-')) and true or false
 end
 
+-- alert_slack(ws, data): the alerts of an unread answer (user/messages/alerts; defined with the reader's text,
+-- below)
+local alert_slack
+
 -- absorb(ws, data, partial): takes an unread answer into summary. An answer of every type replaces it; one of
 -- some types (partial) can't tell what the others' state is: true only adds and updates, a kind ('dms' or
--- 'channels', an answer of every unread conversation of that kind) replaces that kind's and leaves the other's.
+-- 'channels', an answer of every unread conversation of that kind) replaces that kind's and leaves the other's. Then
+-- its alerts.
 local function absorb(ws, data, partial)
   local s = restore(ws) or { convs = {} }
   summary[ws] = s
@@ -769,6 +778,7 @@ local function absorb(ws, data, partial)
   s.failed = nil
   save_summary(ws)
   sidebar.refresh()
+  alert_slack(ws, data)
 end
 
 -- forget(ws, channel): a conversation marked read leaves the summary, so the sidebar needn't ask again; returns
@@ -780,6 +790,10 @@ local function forget(ws, channel)
   s.convs[channel] = nil
   save_summary(ws)
   sidebar.refresh()
+  -- its alerts are read now: the badge drops them
+  require('user.messages.alerts').settle('slack:' .. ws, function(it)
+    if (it.open or {}).channel == channel and not (it.open or {}).thread_ts then return false end
+  end)
   return function()
     local now = summary[ws]
     if now and not now.convs[channel] then now.convs[channel] = conv end
@@ -2135,6 +2149,123 @@ local function plain(ws, msg)
     table.insert(out, text)
   end
   return table.concat(out, '\n')
+end
+
+-- alert_slack(ws, data): what an unread answer says of the alerts (user/messages/alerts). Any nvim settles them: an
+-- alerted message is read once its conversation is no longer unread or its read cursor is past it (a thread's,
+-- once no followed thread mentions you). The watching nvim (user/messages/watch) also offers the answer's
+-- messages that need you: from a person (not you, not a bot), in a DM or a group DM, or naming you (<@you>, not
+-- @here or @channel), the unread thread replies too. Not one the focused reader shows.
+alert_slack = function(ws, data)
+  local alerts = require('user.messages.alerts')
+  local s = summary[ws] or { convs = {} }
+  alerts.settle('slack:' .. ws, function(it)
+    local o = it.open or {}
+    if o.thread_ts then
+      if data.threads and (data.threads.mention_count or 0) == 0 then return false end
+      return nil
+    end
+    local c = s.convs[o.channel]
+    if not c then return false end
+    if c.last_read and (tonumber(c.last_read) or 0) >= (tonumber(o.ts) or 0) then return false end
+  end)
+  if not require('user.messages.watch').holding() then return end
+  local any = type((data.threads or {}).items) == 'table' and #data.threads.items > 0
+  for _, c in ipairs(data.unread_channels or {}) do any = any or c.messages ~= nil end
+  if not any then return end
+  whoami(ws, function(uid)
+    local items = {}
+    local function consider(channel, where, dm, msg, thread_ts)
+      if not msg.user or msg.user == uid or msg.bot_id or msg.subtype == 'bot_message' then return end
+      local named = tostring(msg.text or ''):find('<@' .. uid .. '[>|]') ~= nil
+      if not (dm or named) then return end
+      table.insert(items, { id = 'slack:' .. ws .. ':' .. channel .. ':' .. msg.ts, kind = dm and 'dm' or 'mention',
+        at = tonumber(msg.ts), who = look.short(who(ws, msg.user, msg.username)), where = not dm and where or nil,
+        text = plain(ws, msg):match('[^\n]+') or '', open = { tool = 'slack', ws = ws, channel = channel, ts = msg.ts,
+          thread_ts = thread_ts } })
+    end
+    for _, c in ipairs(data.unread_channels or {}) do
+      for _, msg in ipairs(c.messages or {}) do consider(c.id, conversation_name(ws, c), is_dm(c), msg) end
+    end
+    for _, t in ipairs((data.threads or {}).items or {}) do
+      local replies = type(t.unread_replies) == 'table' and t.unread_replies or type(t.replies) == 'table' and t.replies or {}
+      for _, msg in ipairs(replies) do
+        consider(t.channel_id, channel_name(ws, t.channel_id), (t.channel_id or ''):match('^D') ~= nil, msg, t.thread_ts)
+      end
+    end
+    alerts.offer('slack:' .. ws, items, function(it)
+      local r = readers[vim.api.nvim_get_current_buf()]
+      if not (r and r.row and r.row.channel == it.open.channel) then return false end
+      for _, m in ipairs(r.msgs or {}) do
+        if m.ts == it.open.ts then return true end
+      end
+      return false
+    end)
+  end)
+end
+
+-- scanned[ws]: what the last alerts_scan saw of the conversations that need you, so it reads their messages
+-- only when that changed
+local scanned = {}
+
+-- alerts_scan(done): the watching nvim's look for alerts every 5 minutes (user/messages/watch): each workspace's
+-- unread conversations without the messages (one cheap call, absorbed); when the DMs or the mentions of you
+-- changed since the last look, their unread messages (DMs and group DMs in one call, the conversations that
+-- mention you in another), which absorb offers as alerts. Then done(); nothing said, failed or not.
+function M.alerts_scan(done)
+  if vim.fn.executable('slackcli') == 0 then return done() end
+  M.workspaces(function(found)
+    local left = #found
+    local function one()
+      left = left - 1
+      if left == 0 then done() end
+    end
+    local quiet = { quiet = true, silent = true }
+    for _, ws in ipairs(found) do
+      run(ws, { 'conversations', 'unread', '--fields', 'id,name,user,mention_count,has_unreads,unread_count,is_im,is_mpim' },
+        function(data)
+          absorb(ws, data)
+          local dms, named, sig = 0, 0, {}
+          for _, c in ipairs(data.unread_channels or {}) do
+            if is_dm(c) then
+              dms = dms + 1
+              table.insert(sig, c.id .. ':' .. (c.unread_count or c.mention_count or 1))
+            elseif (c.mention_count or 0) > 0 then
+              named = named + 1
+              table.insert(sig, c.id .. ':' .. c.mention_count)
+            end
+          end
+          table.sort(sig)
+          local key = table.concat(sig, ' ') .. ' threads:' .. ((data.threads or {}).mention_count or 0)
+          if key == scanned[ws] then return one() end
+          scanned[ws] = key
+          local calls = {}
+          if dms > 0 then
+            table.insert(calls, { 'conversations', 'unread', '--messages', '--types', 'dms,groups', '--max-conversations',
+              tostring(math.min(dms, 10)), '--limit', '10' })
+          end
+          if named > 0 or ((data.threads or {}).mention_count or 0) > 0 then
+            table.insert(calls, { 'conversations', 'unread', '--messages', '--max-conversations',
+              tostring(math.min(math.max(named, 1), 10)), '--limit', '10' })
+          end
+          local function nxt(i)
+            local args = calls[i]
+            if not args then return one() end
+            run(ws, args, function(d)
+              absorb(ws, d, vim.tbl_contains(args, '--types'))
+              nxt(i + 1)
+            end, vim.tbl_extend('force', quiet, { on_fail = function() nxt(i + 1) end }))
+          end
+          nxt(1)
+        end, vim.tbl_extend('force', quiet, { on_fail = one }))
+    end
+  end, true, done)
+end
+
+-- open_message(o): an alert's click (user/messages/alerts, open): the message in its channel or DM, the cursor on
+-- it (a reply: on its thread) and its thread in the reader, as gc shows one
+function M.open_message(o)
+  M.open(o.ws, 'channel', { id = o.channel, name = channel_name(o.ws, o.channel) }, nil, o.channel .. '/' .. (o.thread_ts or o.ts))
 end
 
 -- hand_over(rows): the rows' tasks, each with its thread read from Slack, to the inbox agent
