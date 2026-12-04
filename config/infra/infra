@@ -6,15 +6,15 @@
 # number. l or Enter goes into a line, h back out; on a pod Enter follows its logs, on another
 # resource it opens its manifest in nvim. On a service or anything in it: t follows the logs of its pods (on
 # a pod that pod's, on a Deployment or other workload that one's; a Google Cloud service's from Cloud
-# Logging), T opens them in the Logs Explorer, e in Error Reporting, s opens a shell in a pod, o opens
-# the line's first web page (Argo CD, or the Cloud Console), m its metrics (Grafana; the Cloud
+# Logging), T opens them in the Logs Explorer, e in Error Reporting, s opens a shell in a pod, o a menu of
+# the line's web pages (o again: the first, Argo CD or the Cloud Console), m its metrics (Grafana; the Cloud
 # Console for Google Cloud), c the repo's tmux session, f starts an agent that looks into it; R runs the
 # catalog again. The footer lists the keys that work at the level shown: on the teams, only l, [ ] and R. t,
 # s and a manifest open in a new tmux window of this session; the pages in the browser, Argo CD's and the
 # metrics' through the url templates in ~/.config/dotfiles/infra.json. Keys as in every picker
 # (config/tmux/picker.zsh): it opens in normal mode, j/k move, / filters. Bound to prefix i (cmd+i,
 # config/tmux/tmux.conf); arguments go to fzf. `infra --list [key]` prints the lines of a level, for fzf's
-# reload; --preview, --enter, --back, --env, --landing, --refresh, --logs, --shell, --open <letter>,
+# reload; --preview, --enter, --back, --env, --landing, --refresh, --logs, --shell, --pages, --open <letter>,
 # --code and --agent take a line's key and are the keys' actions; --tail <project> <filter> follows Cloud
 # Logging; --keys prints the footer's keys for the level shown. The environment shown is in $INFRA_ENV, a
 # file --env writes (empty: the first tab).
@@ -113,7 +113,7 @@ log_jq='
     + "\u001b[\($s | colour)m\($s[:4] | . + " " * (4 - length))\u001b[0m \u001b[90m\($who)\u001b[0m "
     + ($text | if $short then split("\n")[0] else . end)'
 
-# pages: the line's web pages, one per line, "<letter>\t<what>\t<url>", the one o opens first: Argo CD
+# pages: the line's web pages, one per line, "<letter>\t<what>\t<url>", the one o o opens first: Argo CD
 # for a k8s service, the Cloud Console for a Google Cloud one. Argo CD's and the metrics' addresses are
 # infra.json's urls templates; Google's are its own and the same for everyone
 pages() {
@@ -390,9 +390,9 @@ if [[ $1 == --keys ]]; then
   fi
   if [[ $shown == S\|* ]] && jq -e --arg app ${shown##*|} \
       'any(.services[]; .app == $app and (.kind // "k8s") != "k8s")' $catalog > /dev/null; then
-    print -r -- "h back · [ ] env · t logs · T explorer · e errors · o console · m console · c code · f agent · R reload"
+    print -r -- "h back · [ ] env · t logs · T explorer · e errors · o pages · m console · c code · f agent · R reload"
   elif [[ -n $shown ]]; then
-    print -r -- "l opens · h back · [ ] env · t logs · T explorer · e errors · s shell · o Argo CD · m metrics · c code · f agent · R reload$elsewhere"
+    print -r -- "l opens · h back · [ ] env · t logs · T explorer · e errors · s shell · o pages · m metrics · c code · f agent · R reload$elsewhere"
   else
     # the projects gcp.projects doesn't list, so a new one gets noticed
     local unmapped=$(jq -r '.unmapped // [] | length' $catalog)
@@ -584,6 +584,29 @@ sh -c 'command -v bash > /dev/null && exec bash || exec sh'"
       jq -r --argjson short false $log_jq <<< $json
       last=$(jq -r --arg last "$last" '.[-1].timestamp // $last' <<< $json)
     done ;;
+  --pages)
+    # o: the line's pages in a menu, a letter each; o again opens the first
+    local -a lines=(${(f)"$(pages)"})
+    (( $#lines )) || { say "no pages for $sname"; exit 0 }
+    local line letter keys= choice
+    local -a binds
+    for line in $lines; do
+      letter=${line%%$'\t'*}
+      # braced: zsh reads "$letter:a…" as the :a modifier
+      keys+="${letter}:alt-${letter},"
+      binds+=(--bind "alt-${letter}:become(print -r ${letter})")
+    done
+    choice=$(for line in $lines; do
+        local -a f=("${(@ps:\t:)line}")
+        print -r -- "$f[1]"$'\t'$'\e[33;1m'"$f[1]"$'\e[0m'"  $f[2]  "$'\e[90m'"${${f[3]#https://}%%/*}"$'\e[0m'
+      done | picker "pages · $sname${name:+ › $name}" --keys "${keys}o:alt-o" \
+        --header "a letter opens · Enter opens · q back" --bind "alt-o:become(print -r ${lines[1]%%$'\t'*})" \
+        $binds)
+    letter=${choice%%$'\t'*}
+    for line in $lines; do
+      [[ -n $letter && ${line%%$'\t'*} == $letter ]] && { open ${line##*$'\t'}; break }
+    done
+    exit 0 ;;
   --open)
     # --open <key> <letter>: one of the line's pages: T the Logs Explorer (l), e Error Reporting, m metrics;
     # o the first
@@ -649,7 +672,7 @@ choice=$(list | picker infra \
   --bind "alt-h:transform:$self --back {1}" --bind "load:+transform:$self --landing" \
   --bind "alt-t:transform:[[ {1} == [SR]* ]] && echo \"become($self --logs {1})\"" \
   --bind "alt-s:transform:[[ {1} == [SR]* ]] && $self --k8s {1} && echo \"become($self --shell {1})\"" \
-  --bind "alt-o:transform:[[ {1} == [SR]* ]] && echo \"execute-silent($self --open {1} o)\"" \
+  --bind "alt-o:transform:[[ {1} == [SR]* ]] && echo \"execute($self --pages {1})\"" \
   --bind "alt-g:transform:[[ {1} == [SR]* ]] && echo \"execute-silent($self --open {1} l)\"" \
   --bind "alt-e:transform:[[ {1} == [SR]* ]] && echo \"execute-silent($self --open {1} e)\"" \
   --bind "alt-m:transform:[[ {1} == [SR]* ]] && echo \"execute-silent($self --open {1} m)\"" \

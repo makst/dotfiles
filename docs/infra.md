@@ -126,7 +126,7 @@ shell. The tab shown is filled, in red for a `prod…` one, and the frame's labe
 | `T` | the same logs in the Logs Explorer, the last hour, the query filled in |
 | `e` | Error Reporting for the service, or the function on its line (a codebase: the project's list); not for Cloud SQL or Memorystore |
 | `s` | a shell in the pod, or in the first running pod of the workload or the service |
-| `o` | the line's first web page: Argo CD (`urls.argocd`) for a k8s service, the Cloud Console for a Google Cloud one |
+| `o` | a menu of the line's web pages, a letter each, `o` again for the first: Argo CD (`a`, `urls.argocd`) for a k8s service, the Cloud Console (`m`) for a Google Cloud one; also the metrics, the Firebase console (`f`, functions), the service's address (`u`, Cloud Run), the Logs Explorer (`l`), Error Reporting (`e`) and the repo (`r`) |
 | `m` | the service's metrics: a k8s one's dashboard (`urls.metrics`), a Google Cloud one's page in the Cloud Console |
 | `c` | the tmux session of the repo with its values (its clone among zoxide's directories) |
 | `f` | an agent (`agent`, in that clone) that looks into the service, told where it runs and to change nothing |
@@ -222,7 +222,9 @@ Decisions
   and a gRPC library; reading takes about a second and a half and needs nothing more.
 - **Google's page addresses in the script, Argo CD's and Grafana's in `infra.json`**: the Cloud Console's and
   Firebase's are the same for everyone; a company's own hosts aren't.
-- **`T` and `e` beside `t`**: `T` is the bigger form of `t`, as `N` of `n`; `e` for errors was free.
+- **`o` a menu, `m`, `T` and `e` straight to a page**: a service has up to seven pages, too many for a key
+  each; the ones used most keep one. `o o` opens the first, Argo CD for a k8s service, where `o` used to go.
+  `T` is the bigger form of `t`, as `N` of `n`; `e` for errors was free.
 - **kubectl logs, not stern**: `kubectl logs -l … --prefix` follows every pod of a workload already; a service
   with several gets a kubectl each, in one window.
 - **No database key**: what a service's database is and how to reach it differs from one setup to the next
