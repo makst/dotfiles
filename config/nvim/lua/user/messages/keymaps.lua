@@ -18,11 +18,11 @@ function M.sidebar_keys(buf)
   map('<leader>e', function() sidebar().hide() end, 'hide the sidebar')
 end
 
--- triage_keys(buf, select): ip and ap in a triage list (user/messages/triage) select the group under the cursor
--- instead of a paragraph, so vip e takes a group at once: vim's own grammar, a group being the list's paragraph
+-- triage_keys(buf, select): ip and ap in a triage list (user/messages/triage) or mail's list of one sender
+-- (grouped by type) select the group under the cursor instead of a paragraph, so vip e takes a group at once: vim's own grammar, a group being the list's paragraph
 function M.triage_keys(buf, select)
   for _, obj in ipairs({ 'ip', 'ap' }) do
-    vim.keymap.set({ 'x', 'o' }, obj, select, { buffer = buf, desc = 'Triage: the group under the cursor' })
+    vim.keymap.set({ 'x', 'o' }, obj, select, { buffer = buf, desc = 'Messages: the group under the cursor (triage, a sender)' })
   end
 end
 

@@ -10,7 +10,9 @@
 --                         rows in place, grouped read, task, decide, then those without a suggestion, each group in
 --                         the order it had; returns groups, { { kind, from, to } } (row numbers)
 --   triage.mark(buf, ns, groups)
---                         a heading line above each group ("mark read · 4"), as virtual lines, so a row stays a line
+--                         a heading line above each group ("mark read · 4"), as virtual lines, so a row stays a line;
+--                         a group's label when it has one (mail's sender list: { label, from, to }, "Run failed ·
+--                         2"), else its kind's; a group with neither draws none
 --   triage.select_keys(buf, groups_of)
 --                         ip / ap in visual and operator mode select the group under the cursor (vip e: a group
 --                         at once; the keys are in user/messages/keymaps); groups_of() gives the list's groups
@@ -91,10 +93,15 @@ function M.order(rows, key_of)
 end
 
 function M.mark(buf, ns, groups)
-  for i, g in ipairs(groups) do
-    local lines = { { { labels[g.kind] .. ' · ' .. (g.to - g.from + 1), 'MessagesDay' } } }
-    if i > 1 then table.insert(lines, 1, { { '' } }) end
-    vim.api.nvim_buf_set_extmark(buf, ns, g.from - 1, 0, { virt_lines = lines, virt_lines_above = true, strict = false })
+  local drawn = false
+  for _, g in ipairs(groups) do
+    local label = g.label or (g.kind and labels[g.kind])
+    if label then
+      local lines = { { { label .. ' · ' .. (g.to - g.from + 1), 'MessagesDay' } } }
+      if drawn then table.insert(lines, 1, { { '' } }) end
+      drawn = true
+      vim.api.nvim_buf_set_extmark(buf, ns, g.from - 1, 0, { virt_lines = lines, virt_lines_above = true, strict = false })
+    end
   end
 end
 

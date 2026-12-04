@@ -9,8 +9,8 @@
 --
 -- Each list asks himalaya again (R, and every 5 minutes while it is on screen); what it showed last is kept in
 -- the messages cache (user/messages/cache, tool 'mail': `list:<mailbox>:<search>` the first page's envelopes,
--- `visit:list:…` the newest mail it had shown, `boxes` the sidebar's mailboxes and counts, `me` the account's
--- address), so a list opens with its last answer at once; a message's text is kept in memory only (msgs).
+-- `visit:list:…` the newest mail it had shown, `boxes` the sidebar's mailboxes and counts, `senders` its
+-- senders, `me` the account's address), so a list opens with its last answer at once; a message's text is kept in memory only (msgs).
 -- A list's lines are rows of one or more envelopes (arrange: threads, runs of one sender's mails; za opens
 -- one). u takes the last action back (undos). Opening a message marks nothing: it stays
 -- unread until e (read), s (starred and read) or U (unread) says what was done with it. An action (mark, star,
@@ -24,10 +24,13 @@
 --
 -- A sidebar on the left of the tab (user/messages/sidebar) lists, top to bottom, the Filters (this Mac's views but
 -- the triage and todo ones), a Triage section per account (what inbox_triage left, counted by group from the
--- triage view's list in memory or in the cache, and the todo view) and each account's mailboxes with their unread
--- counts: the names from `mailbox list` at once, the counts from `mailbox list --counts` (one
--- IMAP STATUS per mailbox, so slow) in the background, when the sidebar opens, on R there, and after a list
--- reloads, at most once a minute per account (a store's counts: whenever a sync changed something).
+-- triage view's list in memory or in the cache, and the todo view), a Senders section per account and each
+-- account's mailboxes with their unread counts: the names from `mailbox list` at once, the counts from `mailbox
+-- list --counts` (one IMAP STATUS per mailbox, so slow) in the background, when the sidebar opens, on R there,
+-- and after a list reloads, at most once a minute per account (a store's counts: whenever a sync changed
+-- something). The Senders are the inbox's newest 200 envelopes tallied by sender (user/himalaya/senders), asked
+-- at the same moments but at most every 5 minutes, kept in the cache as `senders`; Enter on one opens a sender
+-- list, the inbox searched from:<address> and grouped by the kind of mail (senders.types).
 --
 -- Accounts that read a store (an account whose `account list` backends include pimdir: config/himalaya/config.toml
 -- and the machine file, docs/himalaya.md "Reading from a store") are kept level with the server by neverest
@@ -50,8 +53,9 @@ local senders = require('user.himalaya.senders')
 local has_flag, automated, sender_name = senders.has_flag, senders.automated, senders.sender_name
 local subject_key, run_subject = senders.subject_key, senders.run_subject
 
--- lists[buf] = { account, mailbox, page, query, envelopes, reader, drafts, loading, stayed }: a list buffer's state; reader is
--- its reader, stayed the message e or s took out of the list while the reader stayed on it (act), want_group the
+-- lists[buf] = { account, mailbox, page, query, kind, envelopes, reader, drafts, loading, stayed }: a list buffer's state; kind
+-- is 'triage' (grouped by triage's suggestions), 'sender' (one sender's mail grouped by type) or nil (see switch),
+-- groups the triage or sender list's groups (render); reader is its reader, stayed the message e or s took out of the list while the reader stayed on it (act), want_group the
 -- triage group the cursor goes to once the list has rows (go_group), loading true while himalaya is asked (reload), drafts true when the mailbox is the account's drafts (Enter writes a message there instead of reading it)
 -- readers[buf] = { list, id, html, msg, links }: a reader buffer's state, list being the list it was opened from,
 -- msg the message as himalaya read it (laid out again on a resize), links its links as layout put them ({ line,
@@ -250,25 +254,32 @@ local function refs_of(env)
   return type(r) == 'table' and r or (type(r) == 'string' and r ~= '' and { r } or {})
 end
 
--- arrange(state): orders state.envelopes for the list and says what each line is, state.rows[line] = { from, to,
--- group, member }: the envelopes from..to of state.envelopes, more than one for a group shown folded. The
--- newest comes first; the mails of a thread (one answers another on the page, or they share a subject and one
--- is a reply) stand together where its newest is, and so do three or more mails of one day from a sender that
--- only sends (a run). A group is one line until za opens it (state.open[group.key]), then a line per mail,
--- member counting them. A triage view keeps its own order and has no groups.
-local function arrange(state)
-  local envs, rows = state.envelopes, {}
-  state.rows = rows
-  if state.triage then
-    for i = 1, #envs do rows[i] = { from = i, to = i } end
-    return
-  end
+-- newest_first(envs): the envelopes sorted by date in place, newest first, those of one date in the order they
+-- came; returns at[env] = { time, place } for the caller's use
+local function newest_first(envs)
   local at = {}
   for i, e in ipairs(envs) do at[e] = { stamp(e.date) or 0, i } end
   table.sort(envs, function(a, b)
     if at[a][1] ~= at[b][1] then return at[a][1] > at[b][1] end
     return at[a][2] < at[b][2]
   end)
+  return at
+end
+
+-- arrange(state): orders state.envelopes for the list and says what each line is, state.rows[line] = { from, to,
+-- group, member }: the envelopes from..to of state.envelopes, more than one for a group shown folded. The
+-- newest comes first; the mails of a thread (one answers another on the page, or they share a subject and one
+-- is a reply) stand together where its newest is, and so do three or more mails of one day from a sender that
+-- only sends (a run). A group is one line until za opens it (state.open[group.key]), then a line per mail,
+-- member counting them. A triage or sender list (state.kind) keeps the order render gave it, a line per mail.
+local function arrange(state)
+  local envs, rows = state.envelopes, {}
+  state.rows = rows
+  if state.kind then
+    for i = 1, #envs do rows[i] = { from = i, to = i } end
+    return
+  end
+  local at = newest_first(envs)
   -- threads: a union of the mails that answer one another, and of those with one subject when one is a reply
   local parent, by_mid, by_subject = {}, {}, {}
   local function find(x)
@@ -360,10 +371,16 @@ local function line_of(state, index)
   return index
 end
 
--- list_key(state): the list's name in the messages cache: its mailbox and search
+-- list_key(state): the list's name in the messages cache: its mailbox and search (a sender list shares it with
+-- the same from: search, the mails being the same)
 local function list_key(state)
   return 'list:' .. box(state.account, state.mailbox):lower() .. ':' .. (state.query or '') ..
-      (state.triage and ':triage' or '')
+      (state.kind == 'triage' and ':triage' or '')
+end
+
+-- sender_of(state): the address a sender list is of (its search's from:), nil for any other list
+local function sender_of(state)
+  return state.kind == 'sender' and (state.query or ''):match('from:(%S+)') or nil
 end
 
 -- go_group(buf): the cursor of the windows showing a triage list to the first row of the group the sidebar's
@@ -391,16 +408,26 @@ end
 -- wider than Slack's, which has no marks there), else each day has a line above its first message
 -- (user/messages/look). A line `▲ new since …` goes under the mails that came since the list was last opened
 -- (state.since). Columns are computed from the line, as • and  take 3 bytes.
+-- A triage or sender list (state.kind) has a line per mail, in groups with a heading each (triage.mark), the day
+-- always in the row and no new line: a triage list grouped by suggestion (triage.order), each row's reason at
+-- its end; a sender list grouped by type (senders.types), without the sender's column, the bar saying whose.
 function render(buf)
   local state = lists[buf]
   local lines, rows, stamps = {}, {}, {}
-  -- a triage view: grouped by suggestion, each row's reason at its end, the day always in the row
   local function key(env) return triage.key_mail(state.account, env.messageId) end
-  state.groups = state.triage and triage.order(state.envelopes, key) or nil
+  local sender = sender_of(state)
+  if state.kind == 'triage' then
+    state.groups = triage.order(state.envelopes, key)
+  elseif state.kind == 'sender' then
+    newest_first(state.envelopes)
+    state.groups = senders.types(state.envelopes)
+  else
+    state.groups = nil
+  end
   arrange(state)
   local envs = state.envelopes
   for l, row in ipairs(state.rows) do stamps[l] = stamp(envs[row.from].date) end
-  local dated = state.triage or look.dated(stamps, #state.rows)
+  local dated = state.kind ~= nil or look.dated(stamps, #state.rows)
   local todo = (state.query or ''):match('is:flagged')
   local last_day, new_line
   for l, row in ipairs(state.rows) do
@@ -433,15 +460,16 @@ function render(buf)
       head = head .. ' ' .. tag
     else
       rows[l] = {}
-      head = head .. fit(shown, 16)
+      -- a sender list is all one sender's: the bar says whose, the rows leave the column out
+      if not sender then head = head .. fit(shown, 16) end
     end
     local r = rows[l]
-    r.unread, r.direct, r.quiet, r.name = unread, direct, automated(from and from.email), name
+    r.unread, r.direct, r.quiet, r.name = unread, direct, automated(from and from.email), not sender and name or nil
     r.bullet, r.flag, r.marks_end = #bullet, #bullet, #bullet + #flag + #attach
     r.date, r.date_end, r.name_col, r.name_end = c0, name_col - 2, name_col, #head
     local subject = folded and g.kind == 'run' and run_subject(vim.list_slice(envs, row.from, row.to)) or env.subject or ''
-    local line = head .. '  ' .. subject:gsub('[\r\n]', ' ')
-    local s = state.triage and triage.get(key(env))
+    local line = head .. (sender and '' or '  ') .. subject:gsub('[\r\n]', ' ')
+    local s = state.kind == 'triage' and triage.get(key(env))
     -- in a task list (is:flagged), what's kept about the task: its title, your note, the agent's draft
     local label = not s and todo and not folded and env.messageId and tasks.label(key(env)) or ''
     r.why = (s or label ~= '') and #line or nil
@@ -449,7 +477,7 @@ function render(buf)
     if label ~= '' then line = line .. '  · ' .. label end
     table.insert(lines, line)
     -- the first row that isn't newer than the last visit, with newer ones above it, gets the new line
-    if state.since and not state.triage and not new_line and l > 1 and t and t <= state.since and
+    if state.since and not state.kind and not new_line and l > 1 and t and t <= state.since and
         (stamps[l - 1] or 0) > state.since then
       new_line = l
     end
@@ -476,7 +504,7 @@ function render(buf)
     -- the quiet marks: * and the paperclip (the • is the text's colour, bold)
     vim.api.nvim_buf_set_extmark(buf, ns, l, r.flag, { end_col = r.marks_end, hl_group = 'MailMarks', priority = 200 })
     vim.api.nvim_buf_set_extmark(buf, ns, l, r.date, { end_col = r.date_end, hl_group = 'MailDate' })
-    look.avatar(buf, ns, l, r.name_col, r.name, r.name_end, r.quiet)
+    if r.name then look.avatar(buf, ns, l, r.name_col, r.name, r.name_end, r.quiet) end
     if r.tag then
       vim.api.nvim_buf_set_extmark(buf, ns, l, r.tag, { end_col = r.name_end, hl_group = 'MailMarks', priority = 210 })
     end
@@ -497,13 +525,18 @@ function render(buf)
   local bar = string.format(' page %d  %d', state.page, #envs)
   if unread_all then
     bar = bar .. ' of ' .. math.max(unread_all, #envs) .. ' unread'
+  elseif sender then
+    -- whose: the name the newest mail gives, and the rest of the search when g/ added to it
+    local from = envs[1] and envs[1].from and envs[1].from[1]
+    local rest = vim.trim((state.query:gsub('from:%S+', '', 1)))
+    bar = bar .. '  from ' .. (from and sender_name(from) or sender) .. (rest ~= '' and ('  matching ' .. rest) or '')
   elseif state.query then
     bar = bar .. '  matching ' .. state.query
   else
     bar = bar .. ' of ' .. (state.total or '?')
   end
   if state.cached then bar = bar .. '  as of ' .. look.when(state.cached, os.date('%Y-%m-%d', state.cached) ~= os.date('%Y-%m-%d')) end
-  bar = bar:gsub('%%', '%%%%') .. (state.triage and triage.bar() or '')
+  bar = bar:gsub('%%', '%%%%') .. (state.kind == 'triage' and triage.bar() or '')
   local info = { key = 'mail:' .. state.account, title = function() return state.account .. ': ' .. state.mailbox end,
     busy = function() return state.loading end,
     span = function(line) if state.rows[line] and #state.envelopes > 0 then return line, line end end }
@@ -670,14 +703,23 @@ local function close_reader(list)
 end
 
 -- switch(buf, search, kind): the list buffer now lists its mailbox with this search (nil: all of it) and kind
--- ('triage' or nil). When that isn't what it listed, what it showed goes: the rows (the ones the messages cache
--- kept for the new search come instead, at once, until himalaya answers), the reader, whose message may not
--- be in the new list, the open groups. The new line is put where this list's last visit ended.
+-- ('triage', 'sender' or nil; any other, a view's 'todo', is nil). When that isn't what it listed, what it
+-- showed goes: the rows (the ones the messages cache kept for the new search come instead, at once, until
+-- himalaya answers), the reader, whose message may not be in the new list, the open groups. The new line is put
+-- where this list's last visit ended. A triage or sender list and the plain mailbox share the buffer, so ip / ap
+-- (a group) are bound here while the list has a kind and taken away when it has none.
 local function switch(buf, search, kind)
   local state = lists[buf]
-  local triaged = kind == 'triage' or nil
-  local changed = not state.listed or state.query ~= search or state.triage ~= triaged
-  state.query, state.triage, state.listed = search, triaged, true
+  kind = (kind == 'triage' or kind == 'sender') and kind or nil
+  local changed = not state.listed or state.query ~= search or state.kind ~= kind
+  if kind and not state.kind then
+    triage.select_keys(buf, function() return lists[buf] and lists[buf].groups end)
+  elseif state.kind and not kind then
+    for _, obj in ipairs({ 'ip', 'ap' }) do
+      pcall(vim.keymap.del, { 'x', 'o' }, obj, { buffer = buf })
+    end
+  end
+  state.query, state.kind, state.listed = search, kind, true
   if changed then
     close_reader(buf)
     local kept, at = cache.get('mail', state.account, list_key(state))
@@ -692,8 +734,9 @@ end
 -- open([account, mailbox, search, kind]): the list of an account's mailbox (the default account, the inbox, when
 -- nil) in a tab of its own, or in the window of this tab that already shows a list; with search, only the
 -- messages matching it (a view), else all of them; kind 'triage' (a view's fifth field) groups them by what
--- inbox_triage suggested (user/messages/triage); any other kind ('todo') is as none, the todo list being known
--- by its is:flagged search. group (a triage kind: read, task, decide, none): the cursor goes to that group's first
+-- inbox_triage suggested (user/messages/triage), kind 'sender' (the sidebar's Senders entries, with a search
+-- from:<address>) by the type of mail they are (user/himalaya/senders); any other kind ('todo') is as none, the
+-- todo list being known by its is:flagged search. group (a triage kind: read, task, decide, none): the cursor goes to that group's first
 -- row once the list has rows (the sidebar's Triage entries), once: later refreshes leave it alone.
 function M.open(account, mailbox, search, kind, group)
   if not account then
@@ -743,17 +786,9 @@ function M.open(account, mailbox, search, kind, group)
     pcall(vim.api.nvim_buf_delete, old, {})
   end
   vim.wo.cursorline, vim.wo.wrap, vim.wo.number, vim.wo.relativenumber = true, false, false, false
-  -- a triage view and the plain mailbox share the buffer: the kind of the last open counts
-  local was = lists[buf].triage
+  -- a triage or sender list and the plain mailbox share the buffer: the kind of the last open counts
   switch(buf, search, kind)
-  lists[buf].want_group = lists[buf].triage and group or nil
-  if lists[buf].triage and not was then
-    triage.select_keys(buf, function() return lists[buf] and lists[buf].groups end)
-  elseif was and not lists[buf].triage then
-    for _, obj in ipairs({ 'ip', 'ap' }) do
-      pcall(vim.keymap.del, { 'x', 'o' }, obj, { buffer = buf })
-    end
-  end
+  lists[buf].want_group = lists[buf].kind == 'triage' and group or nil
   sidebar.show()
   ask_me(account)
   M.reload(buf, 1)
@@ -1564,7 +1599,11 @@ function M.search()
   if not state then return end
   vim.ui.input({ prompt = 'Search ' .. state.mailbox .. ': ', default = state.query or '' }, function(query)
     if query == nil then return end
-    switch(list, vim.trim(query) ~= '' and vim.trim(query) or nil, state.triage and 'triage' or nil)
+    query = vim.trim(query) ~= '' and vim.trim(query) or nil
+    -- a sender list stays one while its search still names a sender
+    local kind = state.kind
+    if kind == 'sender' and not (query or ''):match('from:%S') then kind = nil end
+    switch(list, query, kind)
     M.reload(list, 1)
   end)
 end
@@ -1905,8 +1944,8 @@ function M.pick_mailbox(title, on_pick, account)
   if account then show({ account }) else M.accounts(show) end
 end
 
--- The sidebar's provider (user/messages/sidebar): this Mac's views, then one section per account with its
--- mailboxes, each with its unread count when himalaya has told it.
+-- The sidebar's provider (user/messages/sidebar): this Mac's views, triage, each account's senders, then one
+-- section per account with its mailboxes, each with its unread count when himalaya has told it.
 
 -- boxes[account] = { names, unread, at, asking, counting, failed }: the account's mailboxes in order (the inbox
 -- first), unread[lower-case name] the unread count of each, at when the counts were asked last
@@ -1979,6 +2018,61 @@ local function ask_names(account)
   end })
 end
 
+-- whom[account] = { tally, at, asking, failed }: who sent the account's newest inbox mail (the sidebar's Senders
+-- section): tally as senders.tally gives it, at when it was asked last. Kept in the messages cache ('senders',
+-- the tally alone: names, addresses, counts), so a new nvim shows the last one at once.
+local whom = {}
+local senders_every, senders_page, senders_shown = 300, 200, 12
+
+local function whom_of(account)
+  if not whom[account] then
+    local kept = cache.get('mail', account, 'senders')
+    whom[account] = { tally = type(kept) == 'table' and kept or nil }
+  end
+  return whom[account]
+end
+
+-- ask_senders(account[, force]): the inbox's newest senders_page envelopes, tallied by sender, unless asked
+-- less than senders_every seconds ago (force: R); a failure leaves the last tally
+local function ask_senders(account, force)
+  local w = whom_of(account)
+  if w.asking or (not force and os.time() - (w.at or 0) < senders_every) then return end
+  w.asking, w.at = true, os.time()
+  run(account, { 'envelope', 'list', '-m', box(account, 'inbox'), '--page-size', tostring(senders_page) }, function(data)
+    w.asking, w.failed = false, nil
+    w.tally = senders.tally(data.envelopes or {})
+    cache.put('mail', account, 'senders', w.tally)
+    sidebar.refresh()
+  end, { quiet = true, on_fail = function()
+    w.asking, w.failed = false, true
+    sidebar.refresh()
+  end })
+end
+
+-- open_sender(account, s): the list of what the sender s (a tally entry) sent to the account's inbox, grouped by
+-- type
+local function open_sender(account, s) M.open(account, 'inbox', 'from:' .. s.email, 'sender') end
+
+-- pick_sender(account): every sender of the account's tally in a picker, as "name  address  unread of total";
+-- Enter opens the one picked as the sidebar's entry does
+local function pick_sender(account)
+  local tally = whom_of(account).tally or {}
+  local entries = {}
+  for i, s in ipairs(tally) do
+    table.insert(entries, string.format('%d\t%s  %s  %s', i, s.name, s.email,
+      s.unread > 0 and (s.unread .. ' unread of ' .. s.total) or tostring(s.total)))
+  end
+  require('fzf-lua').fzf_exec(entries, require('user.fzf-lua.config').picker(account .. ' senders', {
+    fzf_opts = { ['--no-multi'] = true, ['--delimiter'] = '\t', ['--with-nth'] = '2..' },
+    actions = {
+      enter = function(selected)
+        local s = selected[1] and tally[tonumber(selected[1]:match('^(%d+)'))]
+        if s then open_sender(account, s) end
+      end,
+    },
+  }))
+end
+
 -- tab_list(): the list shown in this tab: its buffer, state and window
 local function tab_list()
   for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
@@ -1999,7 +2093,10 @@ function sidebar.show(toggle)
   local bars = require('user.messages.sidebar')
   if toggle then bars.toggle('mail', sidebar) else bars.show('mail', sidebar) end
   if bars.shown('mail') then
-    for _, account in ipairs(sidebar_accounts()) do ask_names(account) end
+    for _, account in ipairs(sidebar_accounts()) do
+      ask_names(account)
+      ask_senders(account)
+    end
   end
 end
 
@@ -2008,6 +2105,7 @@ function sidebar.listed(account)
   if not require('user.messages.sidebar').shown('mail') then return end
   sidebar.refresh()
   if box_of(account).names then ask_counts(account) end
+  ask_senders(account)
 end
 
 function sidebar.title() return 'Mail' end
@@ -2030,7 +2128,7 @@ local function triage_keys(account, v)
     local newest
     for _, grouped in ipairs({ true, false }) do
       local kept, at = cache.get('mail', account,
-        list_key({ account = account, mailbox = mailbox, query = v[4], triage = grouped or nil }))
+        list_key({ account = account, mailbox = mailbox, query = v[4], kind = grouped and 'triage' or nil }))
       if type(kept) == 'table' and kept.envelopes and (not newest or (tonumber(at) or 0) > newest) then
         envs, newest = kept.envelopes, tonumber(at) or 0
       end
@@ -2044,7 +2142,8 @@ end
 
 -- sections(): the sidebar's sections, top to bottom: Filters (every view but the triage and todo ones, with
 -- the unread count of those that list a mailbox's unread), a Triage section per account (what inbox_triage
--- left, by group, then the todo view), then each account's mailboxes. A view's kind (fifth field) 'triage' or
+-- left, by group, then the todo view), a Senders section per account (the first senders_shown of the tally,
+-- each with its unread count, then `N more…` for the picker), then each account's mailboxes. A view's kind (fifth field) 'triage' or
 -- 'todo' puts it in Triage; a todo view without the field stays in Filters.
 function sidebar.sections()
   local _, cur = tab_list()
@@ -2060,7 +2159,7 @@ function sidebar.sections()
       badge = count and count > 0 and tostring(count) or nil, unread = count ~= nil and count > 0,
       open = function() M.open(v[2], v[3], v[4], v[5]) end,
       current = cur ~= nil and cur.account == v[2] and same(v[2], cur.mailbox, v[3]) and cur.query == v[4] and
-        (cur.triage or false) == (v[5] == 'triage') }
+        cur.kind == (v[5] == 'triage' and 'triage' or nil) }
   end
   local entries = {}
   for _, v in ipairs(all) do
@@ -2089,6 +2188,36 @@ function sidebar.sections()
       if dv then table.insert(section.entries, view_entry(dv, dv[1])) end
       table.insert(out, section)
     end
+  end
+  for _, account in ipairs(names) do
+    local w = whom_of(account)
+    local section = { name = #names > 1 and (account .. ' senders') or 'Senders', entries = {},
+      note = not w.tally and (w.failed and 'not loaded: R tries again' or 'loading…') or nil }
+    local tally = w.tally or {}
+    local shown = vim.list_slice(tally, 1, senders_shown)
+    -- two addresses of one name: each with its domain, or its part before the @ when that is the same too
+    local named = {}
+    for _, s in ipairs(shown) do named[s.name] = (named[s.name] or 0) + 1 end
+    for _, s in ipairs(shown) do
+      local text = s.name
+      if named[s.name] > 1 then
+        local user, domain = s.email:match('^(.-)@(.*)$')
+        local alike = 0
+        for _, o in ipairs(shown) do
+          if o.name == s.name and o.email:match('@(.*)$') == domain then alike = alike + 1 end
+        end
+        text = text .. '  ' .. ((alike > 1 or not domain) and (user or s.email) or domain)
+      end
+      table.insert(section.entries, { id = 'sender\0' .. account .. '\0' .. s.email, text = text,
+        badge = s.unread > 0 and tostring(s.unread) or nil, unread = s.unread > 0,
+        open = function() open_sender(account, s) end,
+        current = cur ~= nil and cur.account == account and sender_of(cur) == s.email and same(account, cur.mailbox, 'inbox') })
+    end
+    if #tally > #shown then
+      table.insert(section.entries, { id = 'senders\0' .. account, text = (#tally - #shown) .. ' more…',
+        open = function() pick_sender(account) end })
+    end
+    if section.note or #section.entries > 0 then table.insert(out, section) end
   end
   for _, account in ipairs(names) do
     local b = box_of(account)
@@ -2125,6 +2254,7 @@ function sidebar.reload()
   for _, account in ipairs(sidebar_accounts()) do
     local b = box_of(account)
     if b.names then ask_counts(account, true) else ask_names(account) end
+    ask_senders(account, true)
   end
 end
 

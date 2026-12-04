@@ -43,9 +43,10 @@ What it is
   in its colour with the address and the day and time dim (`Fri 28 Nov 23:10`), then `to` and `cc` dim under
   the name; no block behind them. The winbar says the account and mailbox, and `7 of 50` on the right. A
   sidebar on the left of the tab lists, top to bottom, the *Filters* (this Mac's views but triage and todo), a
-  *Triage* section (what `inbox_triage` left, by group, and the todo view) and each account's mailboxes with
-  their unread counts, a mailbox below another (Gmail's nested labels, `notifications/jira`) indented under it
-  without the part they share, and `[Gmail]/` left out; `,e` shows and hides it.
+  *Triage* section (what `inbox_triage` left, by group, and the todo view), the *Senders* of the newest inbox
+  mail (most unread first; Enter lists one sender's mail grouped by the kind of mail it is) and each account's
+  mailboxes with their unread counts, a mailbox below another (Gmail's nested labels, `notifications/jira`)
+  indented under it without the part they share, and `[Gmail]/` left out; `,e` shows and hides it.
 - **Writing is a buffer.** It starts with `To`, `Cc`, `Bcc`, `Subject` and `Attach` lines, then the body (a
   reply's quote under it); the bar above it and its status line say which account it goes out from and what
   it is (`gmail · reply to Ada L.`), as Slack's do. `:w` asks Send, Draft or Cancel. himalaya builds the
@@ -134,6 +135,15 @@ Going through a mailbox
    group's first row. Last comes `todo`. The counts are those of the `triage` view's list as it is open or
    was last shown (nothing is asked of himalaya for them): without a list yet, only the note and `todo` show.
    `todo` has no count: nothing keeps one without listing the starred mail.
+   The Senders section (`Senders`, or `<account> senders`) lists who sent the inbox's newest 200 mails, the 12
+   with the most unread first (then the most mail), each with its unread count; two of one name get their
+   domain after it. `N more…` opens all of them in a picker. Enter lists that sender's inbox mail (a
+   `from:<address>` search) grouped by the kind of mail it is, read from the subject: `Run failed · 2`, `Your
+   invoice … is ready · 3`, a person's threads, then `other · 4` for kinds with one mail; a sender whose every
+   mail differs gets no headings. The list leaves the sender's column out, its bar says `from Harbor CI`, and
+   `vip` selects a group as in the `triage` view; the keys act as in any list. The senders are asked when the
+   sidebar opens, on `R` and after a list of the account reloads, at most every 5 minutes; until the first
+   answer, the last nvim's show.
 3. Enter on the first message, then one key per message: `e` done, `dd` not wanted, `r` / `a` and `:w` `s` to
    answer, `s` to do later, `U` to come back to, `M` to file it. `dd`, `U` and `M` open the next message (which
    marks nothing); after `e` or `s` the message stays in the reader, and `]]` goes on or skips one.
@@ -268,7 +278,7 @@ In a list and in the reader (`;?` lists them):
 | `go` | open the message's HTML in the browser, from the list too, as `go` opens a Slack message in Slack |
 | `gx` | open the link under the cursor, else the nearest on the line (reader; the text shows only its label) |
 | `q` | close the reader, or the list and its tab |
-| `vip` / `vap` | in the `triage` view: select the group under the cursor (mark read, tasks, you decide), for `e` or `s` on all of it |
+| `vip` / `vap` | in the `triage` view or a sender's list: select the group under the cursor (mark read, tasks, you decide; a kind of mail), for `e` or `s` on all of it |
 
 In a write buffer, `:w` sends or saves it to the drafts.
 
@@ -302,8 +312,8 @@ Config
 | this Mac's triage rules | `~/.config/dotfiles/inbox-rules.md` (from `config/machine/inbox-rules.md`) | plain-word rules put before the batch |
 | triage in nvim | `config/nvim/lua/user/messages/triage.lua` | shared with Slack: reads the suggestions, orders a list into groups with a heading each, counts them for the sidebar's Triage section, `ip` / `ap` select a group, and on `e` / `s` removes the suggestion and logs a disagreement to `overrides.log` |
 | the tasks in nvim | `config/nvim/lua/user/messages/tasks.lua` | shared with Slack: what's kept about a task (triage's title and ask, your `,n` note) in `~/.local/state/inbox-tasks/tasks/`, the agent's drafts in `~/.local/state/inbox-tasks/agent/drafts/`, a row's label, and `p`'s prompt file for `agent_inbox`; its top comment describes the files |
-| nvim's mail | `config/nvim/lua/user/himalaya/` | `mail.lua` the lists, reader and writing; `senders.lua` who sent a mail and what kind it is, from the envelope alone (a row's sender name, a folded run's subject; nothing in it asks himalaya); `keymaps.lua` the keys; `config.lua` `:Mail` and the colours (`MailSubject` bold, `MailUnread`, `MailToMe` and `MailNew` in the mentions' colour, the rest links to the theme's groups) |
-| what nvim keeps of mail | the messages cache, `~/.cache/nvim/messages/mail/<account>/` | written by `mail.lua` through `user/messages/cache.lua` (directories mode 700, files 600), one file per key: `list:<mailbox>:<search>` (the first page of each list's last answer: senders, subjects, flags, no bodies), `visit:list:…` (the newest mail the list had shown, for the new line), `boxes` (the sidebar's mailboxes and counts), `me` (the account's own address); and `files/` with the attachments `gf` downloaded. A message's text is kept in memory only, for the 30 read last. `:Messages clear-cache mail` empties it |
+| nvim's mail | `config/nvim/lua/user/himalaya/` | `mail.lua` the lists, reader and writing; `senders.lua` who sent a mail and what kind it is, from the envelope alone (a row's sender name, a folded run's subject, the sidebar's Senders and a sender's list grouped by kind; nothing in it asks himalaya); `keymaps.lua` the keys; `config.lua` `:Mail` and the colours (`MailSubject` bold, `MailUnread`, `MailToMe` and `MailNew` in the mentions' colour, the rest links to the theme's groups) |
+| what nvim keeps of mail | the messages cache, `~/.cache/nvim/messages/mail/<account>/` | written by `mail.lua` through `user/messages/cache.lua` (directories mode 700, files 600), one file per key: `list:<mailbox>:<search>` (the first page of each list's last answer: senders, subjects, flags, no bodies), `visit:list:…` (the newest mail the list had shown, for the new line), `boxes` (the sidebar's mailboxes and counts), `senders` (the Senders section: each sender's name, address, unread and total, not the mails), `me` (the account's own address); and `files/` with the attachments `gf` downloaded. A message's text is kept in memory only, for the 30 read last. `:Messages clear-cache mail` empties it |
 | how messages look | `config/nvim/lua/user/messages/` | shared with Slack ([slack](slack.md#config)): `markdown.lua` a mail's Markdown (or plain text) as styled text for the reader, `wrap.lua` lays it out in lines of a width; `look.lua` the initials, day lines, current-message bar, status line and winbar focus; `sidebar.lua` and `keymaps.lua` the sidebar and its keys (mail's part is at the end of `mail.lua`: views, mailboxes, counts); `config.lua` their colours, made from the theme's |
 | this Mac's views | `~/.config/dotfiles/himalaya-views.lua` (from `config/machine/himalaya-views.lua`) | the saved views, one `{ name, account, mailbox, search[, 'triage' | 'todo'] }` per line, read by nvim's mail each time and added to by `gS`; a view of an account this Mac doesn't have is left out |
 
@@ -431,6 +441,16 @@ Decisions
   The counts come from `mailbox list --counts`, asked after the names and not more than once a minute per
   account (one IMAP STATUS per mailbox is slow); the list itself isn't refreshed by a timer, so the counts
   aren't either.
+- **Senders grouped by the subject's shape**: himalaya's envelopes give the sender, subject, date and flags,
+  nothing of the headers or the body, and a mail's body for each of a sender's mails would be one read per
+  mail. So a kind is read from the subject (`senders.types`): a tag in brackets at its start, the words before
+  a colon, else a person's whole subject (a thread, a numbered series) or anyone else's first two words, with
+  digits, ids, addresses, links and quoted parts left out. A sender that puts the kind in a header or the body,
+  or whose subjects all start with something else (a repository's name, a customer's), groups by that instead
+  or not at all, and a newsletter whose subjects all differ gets one list without headings. The section counts
+  only the inbox's newest 200 mails (one `envelope list`, a second or two over IMAP, every 5 minutes at most),
+  so a sender whose mail is older or filed elsewhere isn't there; Enter lists the inbox only, with the usual
+  page of a search.
 - **The next message after an action**: going through a mailbox is one decision per message, so an action on
   the message being read shows the next one instead of leaving you in the list, and one in the list moves the
   cursor on.

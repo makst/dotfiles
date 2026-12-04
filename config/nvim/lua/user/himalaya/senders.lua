@@ -1,6 +1,7 @@
 -- Who sent a mail and what kind of mail it is, read from himalaya's envelopes alone (sender, subject, date,
 -- flags): pure functions, no himalaya call, no buffer. Used by user/himalaya/mail (a list's rows and folded
--- runs) and checks/nvim.lua (senders); relies on user/messages/look for a person's short name.
+-- runs, the sidebar's Senders section, a sender's list grouped by kind) and checks/nvim.lua (senders); relies
+-- on user/messages/look for a person's short name.
 --
 --   senders.has_flag(env, flag)   whether the envelope has the flag (its iana name: seen, flagged, …)
 --   senders.automated(email)      true for an address that only sends (no-reply, notifications, alerts, …)
