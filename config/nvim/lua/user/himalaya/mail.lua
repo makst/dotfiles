@@ -36,7 +36,7 @@
 -- from:<address> and grouped by the kind of mail (senders.types). The same 200 mails make the Set aside
 -- section: how many unread are Feed and how many Paper trail (senders.kind, with this Mac's overrides by sender
 -- in ~/.config/dotfiles/mail-kinds.lua, which M's picker adds to); Enter lists them from those 200 (aside), the
--- Feed grouped by sender.
+-- Feed grouped by sender. The inbox's own lists leave both piles out (sets_aside), their bar saying how many.
 --
 -- Accounts that read a store (an account whose `account list` backends include pimdir: config/himalaya/config.toml
 -- and the machine file, docs/himalaya.md "Reading from a store") are kept level with the server by neverest
@@ -387,6 +387,8 @@ end
 -- a name the views file no longer has is ignored
 local on = {}
 local views
+-- overrides(): this Mac's piles by sender (kinds_file, at the end with the Feed and Paper trail lists)
+local overrides
 
 -- filters_of(account): the account's filters, { name, account, '*', search }, in the views file's order
 local function filters_of(account) return (filters.split(views({ account }))) end
@@ -412,6 +414,13 @@ local function full(state)
   local terms = vim.tbl_map(function(f) return f[4] end, on_filters(state.account))
   if #terms == 0 then return state.query end
   return filters.compose(state.query, terms)
+end
+
+-- sets_aside(state): whether the list leaves out the Feed and the Paper trail (senders.kind): the inbox's own
+-- lists, as filters.sets_aside says (state.view is the search M.open was given: a view's)
+local function sets_aside(state)
+  return filters.sets_aside({ inbox = box(state.account, state.mailbox):lower() == box(state.account, 'inbox'):lower(),
+    kind = state.kind, query = state.query, view = state.view })
 end
 
 -- list_key(state): the list's name in the messages cache: its mailbox and full search (a sender list shares it
@@ -458,6 +467,12 @@ end
 function render(buf)
   local state = lists[buf]
   local lines, rows, stamps = {}, {}, {}
+  -- the inbox's own lists leave the Feed and Paper trail out (a reload or aside.changed brings back a mail an
+  -- override puts in the inbox again)
+  if sets_aside(state) then
+    local over = overrides()
+    state.envelopes = vim.tbl_filter(function(e) return not senders.kind(e, over) end, state.envelopes)
+  end
   local function key(env) return triage.key_mail(state.account, env.messageId) end
   local sender = sender_of(state)
   -- a list whose rows are all one sender's, or grouped under a heading naming the sender, has no sender column
@@ -606,6 +621,7 @@ function render(buf)
   elseif not takes_filters(state) and #on_filters(state.account) > 0 then
     bar = bar .. '  (filters off in a task list)'
   end
+  if sets_aside(state) then bar = bar .. aside.left(state) end
   if state.cached then bar = bar .. '  as of ' .. look.when(state.cached, os.date('%Y-%m-%d', state.cached) ~= os.date('%Y-%m-%d')) end
   bar = bar:gsub('%%', '%%%%') .. (state.kind == 'triage' and triage.bar() or '')
   local info = { key = 'mail:' .. state.account, title = function() return state.account .. ': ' .. state.mailbox end,
@@ -874,6 +890,8 @@ function M.open(account, mailbox, search, kind, group)
   vim.wo.cursorline, vim.wo.wrap, vim.wo.number, vim.wo.relativenumber = true, false, false, false
   -- a triage or sender list and the plain mailbox share the buffer: the kind of the last open counts
   switch(buf, search, kind)
+  -- a view's search, which leaves the Feed and Paper trail out as the plain inbox does (sets_aside)
+  lists[buf].view = search
   lists[buf].want_group = lists[buf].kind == 'triage' and group or nil
   sidebar.show()
   ask_me(account)
@@ -1914,6 +1932,7 @@ function M.search()
     local kind = state.kind
     if kind == 'sender' and not (query or ''):match('from:%S') then kind = nil end
     switch(list, query, kind)
+    state.view = nil
     M.reload(list, 1)
   end)
 end
@@ -2517,7 +2536,7 @@ local kinds_read = {}
 
 -- overrides(): kinds_file as { [address lower case] = kind }, the last line of an address winning; read again
 -- when its time changed. A file that doesn't load is reported and gives none.
-local function overrides()
+function overrides()
   local st = vim.uv.fs_stat(kinds_file)
   local mtime = st and (st.mtime.sec .. '.' .. st.mtime.nsec) or false
   if kinds_read.mtime == mtime then return kinds_read.map end
@@ -2587,6 +2606,25 @@ function aside.counts(account)
   return c
 end
 
+-- aside.left(state): what an inbox list left out, for its bar: ` · 41 in Feed, 12 in Paper trail`, counted
+-- among the Senders' listing as the list's search would find them (its unread when it lists the unread), ''
+-- when it left out nothing
+function aside.left(state)
+  local mails = whom_of(state.account).mails or {}
+  local search = full(state)
+  if search then mails = filters.keep(mails, { search }, os.time()) or mails end
+  local c, over = { feed = 0, paper = 0 }, overrides()
+  for _, m in ipairs(mails) do
+    local kind = senders.kind(m, over)
+    if kind then c[kind] = c[kind] + 1 end
+  end
+  local parts = {}
+  for _, kind in ipairs({ 'feed', 'paper' }) do
+    if c[kind] > 0 then table.insert(parts, c[kind] .. ' in ' .. aside.name[kind]) end
+  end
+  return #parts > 0 and (' · ' .. table.concat(parts, ', ')) or ''
+end
+
 -- aside.reload(buf[, on_done, quiet]): a Feed or Paper trail list asked again: the Senders' listing (forced),
 -- then its mails from it
 function aside.reload(buf, on_done, quiet)
@@ -2610,12 +2648,14 @@ function aside.reload(buf, on_done, quiet)
 end
 
 -- aside.changed(account): the overrides changed: the account's lists drawn again (a Feed or Paper trail list
--- made again from the listing), and the sidebar's counts
+-- made again from the listing; an inbox list, which drops what is set aside now, asked again for what is back
+-- in it), and the sidebar's counts
 function aside.changed(account)
   for buf, st in pairs(lists) do
     if st.account == account and vim.api.nvim_buf_is_valid(buf) then
       if aside.name[st.kind] then st.envelopes = aside.of(st) end
       render(buf)
+      if sets_aside(st) then sync.reload(buf) end
     end
   end
   sidebar.refresh()
@@ -2754,7 +2794,8 @@ function sidebar.title() return 'Mail' end
 -- neither has one. The same search listed without the groups (the unread view) holds the same mails, so it
 -- counts too, on screen and in the cache, where the newer of the two answers is taken: the counts are then as
 -- fresh as whichever of the two lists was looked at last. Only a list without filters counts (its full search
--- is the view's), so a switch doesn't change what the groups count.
+-- is the view's), so a switch doesn't change what the groups count; a view of the inbox leaves the Feed and
+-- Paper trail out of them, as its list does.
 local function triage_keys(account, v)
   local mailbox = (v[3] and v[3] ~= '') and v[3] or 'inbox'
   local envs
@@ -2775,8 +2816,14 @@ local function triage_keys(account, v)
     end
   end
   if not envs then return nil end
+  -- a triage view of the inbox leaves the Feed and Paper trail out (sets_aside), the cached answer too
+  local aside_too = filters.sets_aside({ inbox = box(account, mailbox):lower() == box(account, 'inbox'):lower(),
+    kind = 'triage', query = v[4], view = v[4] })
+  local over = aside_too and overrides()
   local keys = {}
-  for _, env in ipairs(envs) do table.insert(keys, triage.key_mail(account, env.messageId)) end
+  for _, env in ipairs(envs) do
+    if not (aside_too and senders.kind(env, over)) then table.insert(keys, triage.key_mail(account, env.messageId)) end
+  end
   return keys
 end
 

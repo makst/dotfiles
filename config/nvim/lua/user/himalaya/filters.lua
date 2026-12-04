@@ -19,6 +19,12 @@
 --   filters.keep(envs, searches, now)
 --                                   the envelopes that match every search, in their order; nil when one can't
 --                                   be tested
+--   filters.sets_aside(place)       whether a list leaves out the Feed and the Paper trail: place = { inbox,
+--                                   kind, query, view }, inbox true for the INBOX mailbox, query the place's
+--                                   own search, view the search a view opened it with. True for the inbox as
+--                                   it is (with the filters) and opened as a view (unread, triage); false for
+--                                   a search typed with g/, a sender's list, the piles themselves ('feed',
+--                                   'paper'), another mailbox and a task list (is:flagged)
 local M = {}
 
 function M.split(views)
@@ -190,6 +196,12 @@ function M.keep(envs, searches, now)
     if all then table.insert(out, env) end
   end
   return out
+end
+
+function M.sets_aside(place)
+  if not place.inbox or place.kind == 'sender' or place.kind == 'feed' or place.kind == 'paper' then return false end
+  if (place.query or ''):match('is:flagged') then return false end
+  return place.query == nil or place.query == place.view
 end
 
 return M

@@ -30,7 +30,8 @@
 --             only { address, 'feed' | 'paper' | 'inbox' } lines
 --   filters:  user/himalaya/filters.lua splits the views file's lines into filters and views, adds the filters'
 --             terms to a place's search (none twice, an `or` search in parentheses), tests each term it knows on
---             made-up envelopes (nil for one it doesn't) and recounts the senders' tally under filters
+--             made-up envelopes (nil for one it doesn't), recounts the senders' tally under filters and says
+--             which lists leave the Feed and Paper trail out (the inbox's own, not a search or another list)
 --   mentions: user/slack/mentions.lua turns @handle, @Name, @here and #channel in a message into Slack's markup
 --             (not in code, an address or a link; a word that fits nobody comes back as a list) and back
 --   completion: user/slack/complete.lua and user/himalaya/complete.lua: where an @, # or : and a To:, Cc: or Bcc:
@@ -689,6 +690,17 @@ do
     expect('a word is not tested', filters.test('is:unread invoice', new, now), nil)
     expect('a range is not tested', filters.test('date:2026-11..', new, now), nil)
     expect('testable', { filters.testable('is:unread date:2w -is:flagged'), filters.testable('tag:work') }, { true, false })
+    -- sets_aside: the inbox's own lists leave the Feed and Paper trail out, a search and the other lists don't
+    local places = {
+      { { inbox = true }, true }, { { inbox = true, query = 'is:unread', view = 'is:unread' }, true },
+      { { inbox = true, kind = 'triage', query = 'is:unread', view = 'is:unread' }, true },
+      { { inbox = true, query = 'from:ada@example.com' }, false },
+      { { inbox = true, kind = 'triage', query = 'invoice' }, false },
+      { { inbox = true, kind = 'sender', query = 'from:news@example.com', view = 'from:news@example.com' }, false },
+      { { inbox = true, kind = 'feed' }, false }, { { inbox = true, kind = 'paper' }, false },
+      { { inbox = false }, false }, { { inbox = true, query = 'is:flagged', view = 'is:flagged' }, false },
+    }
+    for i, p in ipairs(places) do expect('sets_aside of place ' .. i, filters.sets_aside(p[1]), p[2]) end
     -- keep and the recount: the senders of what the filters leave, each counted over it
     local mails = senders.facts({
       env({}, 1), env({ 'seen' }, 2), env({ 'seen' }, 3),
