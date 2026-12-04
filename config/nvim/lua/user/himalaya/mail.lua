@@ -14,10 +14,10 @@
 -- A list's lines are rows of one or more envelopes (arrange: threads, runs of one sender's mails; za opens
 -- one). u takes the last action back (undos). Opening a message marks nothing: it stays
 -- unread until e (read), s (starred and read) or U (unread) says what was done with it. An action (mark, star,
--- move, delete) is done in the list and the reader first, which show the next message at once, and then asked of
+-- move, delete) is done in the list and the reader first, which show the next message at once (but e: it stays), and then asked of
 -- himalaya; if that fails, the list is reloaded and the error shown. Writing is a buffer of headers and a body; :w asks whether to send it or save it to the drafts, and
 -- himalaya builds the message (encoding, threading headers, the answered flag, a forward's attachments). Enter
--- in the drafts writes a saved draft again; an action on the message being read goes on to the next one. A
+-- in the drafts writes a saved draft again; an action on the message being read goes on to the next one, except e. A
 -- view (this Mac's ~/.config/dotfiles/himalaya-views.lua) is a mailbox opened with a search; gS saves the
 -- list's search as one.
 --
@@ -43,8 +43,8 @@ local files = require('user.messages.files')
 local triage = require('user.messages.triage')
 local tasks = require('user.messages.tasks')
 
--- lists[buf] = { account, mailbox, page, query, envelopes, reader, drafts, loading }: a list buffer's state; reader is
--- its reader, loading true while himalaya is asked (reload), drafts true when the mailbox is the account's drafts (Enter writes a message there instead of reading it)
+-- lists[buf] = { account, mailbox, page, query, envelopes, reader, drafts, loading, stayed }: a list buffer's state; reader is
+-- its reader, stayed the message e took out of the list while the reader stayed on it (act), loading true while himalaya is asked (reload), drafts true when the mailbox is the account's drafts (Enter writes a message there instead of reading it)
 -- readers[buf] = { list, id, html, msg, links }: a reader buffer's state, list being the list it was opened from,
 -- msg the message as himalaya read it (laid out again on a resize), links its links as layout put them ({ line,
 -- from, to, url }, for gx)
@@ -1171,17 +1171,27 @@ local function to_line(list, index)
   look.paint(list)
 end
 
--- step(delta): in a reader, the next (1) or previous (-1) message of its list
+-- step(delta): in a reader, the next (1) or previous (-1) message of its list; from a message e took out of
+-- the list (state.stayed), the one that followed it or the one before that
 function M.step(delta)
   local ctx = context()
   if not ctx then return end
   local state = lists[ctx.list]
-  for i, env in ipairs(state.envelopes) do
-    if env.id == ctx.ids[1] and state.envelopes[i + delta] then
-      to_line(ctx.list, i + delta)
-      return M.read(state.envelopes[i + delta], ctx.list)
-    end
+  local envs, to = state.envelopes, nil
+  for i, env in ipairs(envs) do
+    if env.id == ctx.ids[1] then to = i + delta end
   end
+  -- the message e took out of the list while the reader stayed on it: on from where it was
+  if not to and state.stayed and state.stayed.id == ctx.ids[1] then
+    local follows = #envs + 1
+    for i, env in ipairs(envs) do
+      if env.id == state.stayed.next then follows = i end
+    end
+    to = delta > 0 and follows or follows - 1
+  end
+  if not (to and envs[to]) then return end
+  to_line(ctx.list, to)
+  return M.read(envs[to], ctx.list)
 end
 
 -- fold(): za in a list: opens the group on the cursor's line (a thread, a run of one sender's mails) into a
@@ -1224,7 +1234,9 @@ end
 -- shows the list's next one at once, found by id, so a mailbox is gone through one decision per message; else
 -- the list's cursor goes on to the row after the ones acted on (a row that left the list makes room for it).
 -- Without a next one (the end of the page), a message moved or deleted closes the reader that showed it, and
--- one starred or marked stays in it. When the last action in flight on the list has finished, or one failed
+-- one starred or marked stays in it. With ctx.stay (e), nothing moves: the reader keeps showing its message and
+-- the cursor its line, and when the message left the list, state.stayed = { id, next } says which one followed
+-- it, for ]] and [[ (step). When the last action in flight on the list has finished, or one failed
 -- (himalaya's error is shown), the list is asked again so it is what the mailbox is. step, when the action can
 -- be taken back: { text, inverse, side } (see undos); it is remembered for u and its text shown.
 local inflight = {}
@@ -1353,8 +1365,14 @@ local function act(ctx, removes, args, apply, step)
   for i, env in ipairs(state.envelopes) do
     if after and env.id == after.id then index = i end
   end
-  if index and (reading or not removes) then to_line(list, index) end
-  if index and reading then
+  if ctx.stay then
+    if removes and reading then state.stayed = { id = shown.id, next = after and after.id } end
+  elseif index and (reading or not removes) then
+    to_line(list, index)
+  end
+  if ctx.stay then
+    look.paint(list)
+  elseif index and reading then
     M.read(state.envelopes[index], list)
   elseif removes and reading then
     close_reader(list)
@@ -1473,7 +1491,8 @@ end
 -- mark(read): e (read) and U (unread): marks the messages read or unread, one way only, so a selection of both
 -- kinds never flips. Unread means not handled yet (docs/himalaya.md, "Going through a mailbox"). In a list of
 -- the tasks (a search with is:flagged, as the starred view is), e is a task finished, as e in Slack's Later: the
--- star goes too and the message leaves the list.
+-- star goes too and the message leaves the list. After e nothing moves (ctx.stay, see act): the reader keeps
+-- showing the message and the cursor stays, ]] goes on; U goes on to the next one.
 -- handled(ctx, did): e or s told triage what was done with the messages (user/messages/triage); did =
 -- 'finished': the tasks are done, their kept titles go
 local function handled(ctx, did)
@@ -1492,6 +1511,7 @@ function M.mark(read)
   local ctx = context()
   if not ctx then return end
   local n, back = #ctx.ids, side(ctx)
+  ctx.stay = read
   if read then handled(ctx, 'read') end
   if read and (lists[ctx.list].query or ''):match('is:flagged') then
     handled(ctx, 'finished')

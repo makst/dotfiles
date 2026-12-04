@@ -97,9 +97,11 @@ Reading mail
 3. `e` done: marks it read and leaves it in the mailbox. `s` a task: stars it and marks it read (on a starred
    one: unstars it). `U` not done after all: marks it unread. `M` moves it to another mailbox, the archive
    (Gmail's All Mail) too. `dd` deletes. `e` and `U` only ever mark one way, so a selection of read and unread
-   messages doesn't flip. Done on the message
-   the reader shows (in the reader, or on its line of the list), the reader then shows the next one; done on
-   another row, the cursor goes on to the row below, so `e` `e` `s` `e` goes down a list by its subjects. The
+   messages doesn't flip. `e` only marks: the reader keeps
+   showing the message and the cursor stays where it is, and `]]` goes on when you want the next one (also
+   from a message `e` took out of an unread list: `]]` shows the one that followed it). The other keys go on
+   by themselves: done on the message the reader shows (in the reader, or on its line of the list), the reader
+   then shows the next one; done on another row, the cursor goes on to the row below. The
    list and the reader change first and himalaya is asked after, so a key never waits for the server; if it
    fails, the list is read again and the error shown. In the list, `V` selects several messages for the same
    keys, and a folded thread or run counts as all its mails.
@@ -126,8 +128,8 @@ Going through a mailbox
    counts a moment later (himalaya asks the server one mailbox at a time). In a view that finds `is:unread`,
    the badge is its mailbox's count.
 3. Enter on the first message, then one key per message: `e` done, `dd` not wanted, `r` / `a` and `:w` `s` to
-   answer, `s` to do later, `U` to come back to, `M` to file it. Each opens the next message (which marks
-   nothing); `]]` skips one.
+   answer, `s` to do later, `U` to come back to, `M` to file it. Each but `e` opens the next message (which
+   marks nothing); after `e` the message stays in the reader, and `]]` goes on or skips one.
 4. What's starred is what's left to do: the `todo` view (`;@`, `inbox todo`; `starred` is the same) lists it,
    in Gmail across every label. Go through it as through the inbox: Enter, answer, and `e` when the task is
    finished, which there takes the star away too (in any list searched with `is:flagged`), as `e` completes
@@ -236,7 +238,7 @@ In a list and in the reader (`;?` lists them):
 | `]]` / `[[` | next / previous page (list), next / previous message (reader) |
 | `r` / `a` / `f` | reply / reply to everyone / forward |
 | `c` | write a new message from the list's account |
-| `e` | done: mark read, the message stays in its mailbox (in the `todo` view: the star goes too); then the next message |
+| `e` | done: mark read, the message stays in its mailbox (in the `todo` view: the star goes too); the reader keeps showing it and the cursor stays (`]]` goes on) |
 | `dd` (`d` on a selection) | delete: to the trash, for good when it's there already; then the next message |
 | `M` | move to a mailbox of the same account, picked from the list (Gmail: a label; the archive is All Mail); then the next message |
 | `s` | a task: star and mark read (all starred already: unstar); then the next message |
@@ -418,6 +420,9 @@ Decisions
 - **The next message after an action**: going through a mailbox is one decision per message, so an action on
   the message being read shows the next one instead of leaving you in the list, and one in the list moves the
   cursor on.
+- **But `e` stays**: `e` says a message is handled, not that you're done looking at it, and the reader
+  jumping to the next one took it away. So `e` only marks, in mail and in Slack, and `]]` is the key that goes
+  on; `s`, `U`, `M` and `dd` still go on by themselves.
 - **Threads and runs folded, by rule, not by a setting**: more than half of an inbox can be one sender's
   notices, so the rows that need reading were pages apart. A run is only made of a sender that only sends, so
   a person's mails are never hidden behind a count; a thread shows its newest mail, which is the one to answer.

@@ -17,7 +17,7 @@ local function shared(buf)
   local function map(lhs, rhs, desc) vim.keymap.set('n', lhs, rhs, { buffer = buf, nowait = true, desc = 'Slack: ' .. desc }) end
   map('r', function() chat().write('reply') end, 'reply in the thread')
   map('c', function() chat().write('compose') end, 'write a new message in the channel')
-  map('e', function() chat().done() end, 'done: the conversation read (a channel: up to here; Later: completed); then the next message')
+  map('e', function() chat().done() end, 'done: the conversation read (a channel: up to here; Later: completed); the reader stays on it')
   map('s', function() chat().save() end, 'a task: save for later and mark read as e does; then the next message')
   map('U', function() chat().unread() end, 'mark the channel unread from this message')
   map('u', function() chat().undo() end, 'undo the last e, s or U: the read cursor and Later as Slack had them')

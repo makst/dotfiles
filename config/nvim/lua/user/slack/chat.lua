@@ -14,8 +14,8 @@
 -- The messages cache (user/messages/cache) keeps between sessions the conversations ;# lists (pick), each list's
 -- last answer and the names it shows, and each thread read; a list asks slackcli again (R).
 -- Opening a message doesn't mark it read, because Slack keeps one read cursor per channel, so marking one would
--- mark every message before it: `e` (done) moves the cursor up to the message on purpose. An action on the
--- message being read goes on to the next one.
+-- mark every message before it: `e` (done) moves the cursor up to the message on purpose. s on the message
+-- being read goes on to the next one; e stays on it.
 local M = {}
 
 local ns = vim.api.nvim_create_namespace('user.slack')
@@ -30,7 +30,8 @@ local mrkdwn = require('user.slack.mrkdwn')
 -- end (older pages: a stack of them); more the unread conversations not read; loading true while slackcli is
 -- asked (reload), asked when it last was (os.time), dropped the rows ("channel/ts") actions took out since a
 -- reload began, acting the ones an action took out whose slackcli call hasn't returned (a reload keeps them out
--- of its answer too), again true when a reload is wanted after the one running.
+-- of its answer too), again true when a reload is wanted after the one running, stayed the row e took out
+-- while the reader stayed on it (after).
 -- A row is a message: { channel, cname, ts, thread_ts, user, text, replies, permalink }.
 -- readers[buf] = { list, row, msgs, at }: a reader's state: the thread of the list's row, its messages, and at[line]
 -- the message shown on each line
@@ -1734,28 +1735,41 @@ function M.read(row, list, force, keep)
     end)
 end
 
--- step(delta): the next (1) or previous (-1) row of the list in the reader
+-- step(delta): the next (1) or previous (-1) row of the list in the reader; from a row e took out of the list
+-- (state.stayed), the row that followed it or the one before that
 function M.step(delta)
   local ctx = context()
   if not ctx then return end
-  local rows = lists[ctx.list].rows
+  local state = lists[ctx.list]
+  local rows = state.rows
+  local here, to = row_id(ctx.row), nil
   for i, row in ipairs(rows) do
-    if row_id(row) == row_id(ctx.row) and rows[i + delta] then
-      for _, w in ipairs(vim.fn.win_findbuf(ctx.list)) do vim.api.nvim_win_set_cursor(w, { i + delta, 0 }) end
-      return M.read(rows[i + delta], ctx.list)
-    end
+    if row_id(row) == here then to = i + delta end
   end
+  -- the row e took out of the list while the reader stayed on it: on from where it was
+  if not to and state.stayed and state.stayed.id == here then
+    local follows = #rows + 1
+    for i, row in ipairs(rows) do
+      if row_id(row) == state.stayed.next then follows = i end
+    end
+    to = delta > 0 and follows or follows - 1
+  end
+  if not (to and rows[to]) then return end
+  for _, w in ipairs(vim.fn.win_findbuf(ctx.list)) do vim.api.nvim_win_set_cursor(w, { to, 0 }) end
+  return M.read(rows[to], ctx.list)
 end
 
--- after(ctx, drop): what follows an action on a row: the rows drop(row) is true for leave the list (without
--- asking slackcli again, which for what's unread is one call per conversation), and when the action was on
--- the row the reader shows, the reader goes on to the next row left; without one, it closes. Actions are done
+-- after(ctx, drop[, stay]): what follows an action on a row: the rows drop(row) is true for leave the list
+-- (without asking slackcli again, which for what's unread is one call per conversation), and when the action
+-- was on the row the reader shows, the reader goes on to the next row left; without one, it closes. With stay
+-- (e), the reader keeps showing what it shows and nothing moves: state.stayed = { id, next } says which row
+-- followed the one that left, for ]] and [[ (step). Actions are done
 -- on screen first and sent to Slack after (docs/slack.md, "To look out for"), so it returns undo(), which
 -- puts the rows back (and the reader on its row) when slackcli refuses, and settle(), to call when slackcli
 -- answered. Until then the rows are in state.acting, which a reload keeps out of its answer. Rows are told
 -- apart by row_id, as a reload made new ones; undo puts the old rows back only if no reload replaced them
 -- meanwhile, else it asks again.
-local function after(ctx, drop)
+local function after(ctx, drop, stay)
   local state = lists[ctx.list]
   local shown = ctx.reader and readers[ctx.reader]
   local here = row_id(ctx.row)
@@ -1801,6 +1815,10 @@ local function after(ctx, drop)
   end
   render(ctx.list)
   if not on_shown then return undo, settle end
+  if stay then
+    if drop then state.stayed = { id = here, next = next_row and row_id(next_row) } end
+    return undo, settle
+  end
   if not next_row then
     if drop then close_reader(ctx.list) end
     return undo, settle
@@ -1875,18 +1893,20 @@ end
 -- the unread DMs), the whole conversation is: Slack keeps one read cursor per channel, so marking one message
 -- marks every older one too, and in a newest-first list those are below it, unseen; so the cursor goes to the
 -- conversation's newest message and all its rows leave the list. In a channel, it's marked read up to this
--- message; in the saved items, it's completed. Then the next one. Thread replies keep their own read state in
--- Slack, which slackcli can't change: e marks the channel.
+-- message; in the saved items, it's completed. The reader keeps showing what it shows and the cursor stays (]]
+-- goes on); called by s, it goes on to the next one. A search's results have no read state: e says so. Thread
+-- replies keep their own read state in Slack, which slackcli can't change: e marks the channel.
 function M.done(ctx)
   ctx = ctx or context()
   if not ctx then return end
+  local stay = not ctx.saving
   local state = lists[ctx.list]
   local row = ctx.row
   if not ctx.saving then triage.handled(triage.key_slack(ctx.ws, row.channel), 'read', about(ctx.ws, row)) end
   local here = row_id(row)
   if state.kind == 'saved' then
     tasks.finished(tasks.key_saved(ctx.ws, row.channel, row.ts))
-    local undo, settle = after(ctx, function(r) return row_id(r) == here end)
+    local undo, settle = after(ctx, function(r) return row_id(r) == here end, stay)
     return run(ctx.ws, { 'saved', 'complete', '--channel-id', row.channel, '--timestamp', row.ts }, function()
       settle()
       remember_undo({ ws = ctx.ws, cname = conv(ctx.ws, row), completed = { channel = row.channel, ts = row.ts },
@@ -1894,9 +1914,12 @@ function M.done(ctx)
       vim.notify('✓ Completed  ·  u undoes', vim.log.levels.INFO)
     end, { on_fail = undo })
   end
-  if state.kind == 'search' then return after(ctx) end
+  if state.kind == 'search' then
+    if stay then return vim.notify('A search result: nothing to mark read here', vim.log.levels.INFO) end
+    return after(ctx)
+  end
   if state.kind == 'threads' then
-    local undo, settle = after(ctx, function(r) return row_id(r) == here end)
+    local undo, settle = after(ctx, function(r) return row_id(r) == here end, stay)
     remember_undo({ ws = ctx.ws, cname = conv(ctx.ws, row), rows = undo })
     return settle() -- nothing is asked of Slack, so nothing is in flight
   end
@@ -1908,7 +1931,7 @@ function M.done(ctx)
     end
   end
   local restore = inbox and forget(ctx.ws, row.channel) or function() end
-  local undo, settle = after(ctx, inbox and function(r) return r.channel == row.channel end or nil)
+  local undo, settle = after(ctx, inbox and function(r) return r.channel == row.channel end or nil, stay)
   run(ctx.ws, { 'conversations', 'mark-read', row.channel, '--ts', ts, '--yes' }, function(data)
     settle()
     if not inbox then forget(ctx.ws, row.channel) end
