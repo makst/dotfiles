@@ -1,24 +1,30 @@
--- This Mac's saved mail views (docs/himalaya.md, "Saved views"): setup_machine copies this file to
+-- This Mac's saved mail views and filters (docs/himalaya.md, "Saved views"): setup_machine copies this file to
 -- ~/.config/dotfiles/himalaya-views.lua, where nvim's mail (config/nvim/lua/user/himalaya/mail.lua) reads it and
--- gS adds to it, so each Mac keeps its own set. A view is a mailbox with a search, listed first in ;@ and opened
--- by name with :Mail / `inbox`. One line per view, { name, account, mailbox, search[, kind] }: the mailbox as
--- himalaya's -m takes it (a name, an alias like archive, or a role like inbox), the search in its language (g/);
--- kind 'triage' groups the list by what inbox_triage suggested (docs/himalaya.md, "Triage"), and 'todo' marks
--- the view tasks land in: the sidebar lists those two under Triage (the groups, then todo) and every other view
--- under Filters; each is still opened by name. A todo view without 'todo' stays under Filters: this file is
--- copied once, so add the field to your own copy by hand. A view of
--- an account this Mac doesn't have is left out. gS adds its line before the closing brace: keep that on a line
--- of its own. checks/nvim.lua ("views") checks this starting set: each account one of
--- config/himalaya/config.toml's, each name used once per account.
+-- gS adds to it, so each Mac keeps its own set. One line each, { name, account, mailbox, search[, kind] }: the
+-- mailbox as himalaya's -m takes it (a name, an alias like archive, or a role like inbox), the search in its
+-- language (g/).
+-- A line whose mailbox is '*' is a filter: no place of its own, its search is switched on and off in the
+-- sidebar's Filters and added to the search of whatever list is open (a mailbox, a sender, the triage list, a
+-- view; not the todo or starred list), several at once; `inbox <name>` opens the inbox with it alone on.
+-- Any other line is a view, a mailbox with a search: listed first in ;@, opened by name with :Mail / `inbox`,
+-- and in the sidebar under Views, or, with kind 'triage' (the list grouped by what inbox_triage suggested,
+-- docs/himalaya.md, "Triage") or 'todo' (the view tasks land in), under Triage. This file is copied once:
+-- add a filter or a field to your own copy by hand. A line of an account this Mac doesn't have is left out.
+-- gS adds its line before the closing brace: keep that on a line of its own. checks/nvim.lua ("views") checks
+-- this starting set: each account one of config/himalaya/config.toml's, each name used once per account, a
+-- filter without a kind.
 return {
-  { 'unread', 'gmail', 'inbox', 'is:unread' },
+  { 'unread', 'gmail', '*', 'is:unread' },
+  { 'starred', 'gmail', '*', 'is:flagged' },
+  { 'attachments', 'gmail', '*', 'has:attachment' },
+  { 'last 2 weeks', 'gmail', '*', 'date:2w' },
   { 'triage', 'gmail', 'inbox', 'is:unread', 'triage' },
   { 'todo', 'gmail', 'archive', 'is:flagged', 'todo' },
-  { 'starred', 'gmail', 'archive', 'is:flagged' },
-  { 'attachments', 'gmail', 'inbox', 'has:attachment date:2w' },
-  { 'unread', 'posteo', 'inbox', 'is:unread' },
+  { 'unread', 'posteo', '*', 'is:unread' },
+  { 'starred', 'posteo', '*', 'is:flagged' },
+  { 'attachments', 'posteo', '*', 'has:attachment' },
+  { 'last 2 weeks', 'posteo', '*', 'date:2w' },
   { 'triage', 'posteo', 'inbox', 'is:unread', 'triage' },
   { 'todo', 'posteo', 'inbox', 'is:flagged', 'todo' },
-  { 'starred', 'posteo', 'inbox', 'is:flagged' },
   { 'Services unread', 'posteo', 'INBOX.Services', 'is:unread' },
 }

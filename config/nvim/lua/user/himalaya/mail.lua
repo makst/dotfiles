@@ -8,7 +8,7 @@
 -- (user/messages/markdown and user/messages/wrap, as Slack's reader does); the rest is plain Lua.
 --
 -- Each list asks himalaya again (R, and every 5 minutes while it is on screen); what it showed last is kept in
--- the messages cache (user/messages/cache, tool 'mail': `list:<mailbox>:<search>` the first page's envelopes,
+-- the messages cache (user/messages/cache, tool 'mail': `list:<mailbox>:<full search>` the first page's envelopes,
 -- `visit:list:…` the newest mail it had shown, `boxes` the sidebar's mailboxes and counts, `senders` its
 -- senders, `me` the account's address), so a list opens with its last answer at once; a message's text is kept in memory only (msgs).
 -- A list's lines are rows of one or more envelopes (arrange: threads, runs of one sender's mails; za opens
@@ -18,19 +18,22 @@
 -- himalaya; if that fails, the list is reloaded and the error shown. Writing is a buffer of headers and a body; :w asks whether to send it or save it to the drafts, and
 -- himalaya builds the message (encoding, threading headers, the answered flag, a forward's attachments). Enter
 -- in the drafts writes a saved draft again; an action on the message being read goes on to the next one, except e and s. A
--- view (this Mac's ~/.config/dotfiles/himalaya-views.lua) is a mailbox opened with a search; gS saves the
--- list's search as one. A view's fifth field 'triage' or 'todo' says which one is the triage list and the todo
--- list (the sidebar's Triage section).
+-- view (this Mac's ~/.config/dotfiles/himalaya-views.lua) is a mailbox opened with a search; gS saves what the
+-- list shows as one. A view's fifth field 'triage' or 'todo' says which one is the triage list and the todo
+-- list (the sidebar's Triage section). A line of that file whose mailbox is '*' is a filter instead: a search
+-- switched on and off in the sidebar and added to every list's own search but a task list's (full, below), the
+-- set that is on kept per account while nvim runs.
 --
--- A sidebar on the left of the tab (user/messages/sidebar) lists, top to bottom, the Filters (this Mac's views but
--- the triage and todo ones), a Triage section per account (what inbox_triage left, counted by group from the
--- triage view's list in memory or in the cache, and the todo view), a Senders section per account and each
+-- A sidebar on the left of the tab (user/messages/sidebar) lists, top to bottom, the Filters (the '*' lines, each
+-- a switch), a Triage section per account (what inbox_triage left, counted by group from the triage view's list
+-- in memory or in the cache, and the todo view), the Views (the other views), a Senders section per account and each
 -- account's mailboxes with their unread counts: the names from `mailbox list` at once, the counts from `mailbox
 -- list --counts` (one IMAP STATUS per mailbox, so slow) in the background, when the sidebar opens, on R there,
 -- and after a list reloads, at most once a minute per account (a store's counts: whenever a sync changed
 -- something). The Senders are the inbox's newest 200 envelopes tallied by sender (user/himalaya/senders), asked
--- at the same moments but at most every 5 minutes, kept in the cache as `senders`; Enter on one opens a sender
--- list, the inbox searched from:<address> and grouped by the kind of mail (senders.types).
+-- at the same moments but at most every 5 minutes, kept in the cache as `senders` (each mail's sender, date and
+-- flags, so the tally can follow the filters); Enter on one opens a sender list, the inbox searched
+-- from:<address> and grouped by the kind of mail (senders.types).
 --
 -- Accounts that read a store (an account whose `account list` backends include pimdir: config/himalaya/config.toml
 -- and the machine file, docs/himalaya.md "Reading from a store") are kept level with the server by neverest
@@ -52,6 +55,9 @@ local tasks = require('user.messages.tasks')
 local senders = require('user.himalaya.senders')
 local has_flag, automated, sender_name = senders.has_flag, senders.automated, senders.sender_name
 local subject_key, run_subject = senders.subject_key, senders.run_subject
+-- the filters' searches and tests (user/himalaya/filters); stamp reads himalaya's dates
+local filters = require('user.himalaya.filters')
+local stamp = filters.stamp
 
 -- lists[buf] = { account, mailbox, page, query, kind, envelopes, reader, drafts, loading, stayed }: a list buffer's state; kind
 -- is 'triage' (grouped by triage's suggestions), 'sender' (one sender's mail grouped by type) or nil (see switch),
@@ -182,17 +188,6 @@ end
 -- newsletters pad their preview lines with (the zero-width joiner stays: emoji are built with it)
 local function unseen(text)
   return (text:gsub('\226\128[\139\140]', ''):gsub('\239\187\191', ''):gsub('\205\143', ''):gsub('\194\173', ''))
-end
-
--- stamp(iso): himalaya's date (2026-11-26T10:00:00Z or with an offset) as unix time; nil when it isn't one
-local function stamp(iso)
-  local y, mo, d, h, mi, s, rest = (iso or ''):match('^(%d+)-(%d+)-(%d+)T(%d+):(%d+):(%d+)(.*)$')
-  if not y then return nil end
-  local sign, oh, om = rest:match('([+-])(%d%d):?(%d%d)')
-  local offset = sign and (sign == '-' and -1 or 1) * (tonumber(oh) * 3600 + tonumber(om) * 60) or 0
-  local now = os.time()
-  local local_offset = now - os.time(os.date('!*t', now))
-  return os.time({ year = y, month = mo, day = d, hour = h, min = mi, sec = s }) + local_offset - offset
 end
 
 -- address(a): one address as it goes in a header, the name quoted where it holds a , ; " < > or @
@@ -371,10 +366,47 @@ local function line_of(state, index)
   return index
 end
 
--- list_key(state): the list's name in the messages cache: its mailbox and search (a sender list shares it with
--- the same from: search, the mails being the same)
+-- A list is a place and the filters that are on. The place is the mailbox, state.query (its own search: a
+-- sender's from:, a view's search, what g/ typed) and state.kind; the filters are the views file's lines with
+-- mailbox '*' (user/himalaya/filters), switched on and off in the sidebar. What the list asks himalaya, and so
+-- its cache key, is full(state): the place's search with the on filters' terms. What a key does to a mail (e
+-- finishing a task, ,n, p) and which sidebar entry is the current one go by the place; whether a row leaves
+-- the list after e, s or U goes by the full search.
+-- on[account] = { [name] = true }: the account's filters that are on, shared by the tabs, kept while nvim runs;
+-- a name the views file no longer has is ignored
+local on = {}
+local views
+
+-- filters_of(account): the account's filters, { name, account, '*', search }, in the views file's order
+local function filters_of(account) return (filters.split(views({ account }))) end
+
+-- on_filters(account): those of the account's filters that are on
+local function on_filters(account)
+  local set, out = on[account] or {}, {}
+  for _, f in ipairs(filters_of(account)) do
+    if set[f[1]] then table.insert(out, f) end
+  end
+  return out
+end
+
+-- takes_filters(state): whether the filters apply to the list: not to a task list (its place searched with
+-- is:flagged: the todo view, starred), whose tasks an unread switch would hide
+local function takes_filters(state) return not (state.query or ''):match('is:flagged') end
+
+-- full(state): the search the list asks himalaya (nil: all of the mailbox): state.query with the terms of the
+-- on filters, a term it has already not added twice; state.query alone where the filters don't apply or for
+-- state.bare (a made-up state that names a list without filters)
+local function full(state)
+  if state.bare or not takes_filters(state) then return state.query end
+  local terms = vim.tbl_map(function(f) return f[4] end, on_filters(state.account))
+  if #terms == 0 then return state.query end
+  return filters.compose(state.query, terms)
+end
+
+-- list_key(state): the list's name in the messages cache: its mailbox and full search (a sender list shares it
+-- with the same from: search, the mails being the same)
 local function list_key(state)
-  return 'list:' .. box(state.account, state.mailbox):lower() .. ':' .. (state.query or '') ..
+  return 'list:' .. box(state.account, state.mailbox):lower() .. ':' .. (full(state) or '') ..
       (state.kind == 'triage' and ':triage' or '')
 end
 
@@ -482,8 +514,9 @@ function render(buf)
       new_line = l
     end
   end
+  local search = full(state)
   if #lines == 0 then
-    lines = { state.loading and 'Asking mail…' or state.query and 'No message matches ' .. state.query or 'No messages' }
+    lines = { state.loading and 'Asking mail…' or search and 'No message matches ' .. search or 'No messages' }
   end
   vim.bo[buf].modifiable = true
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
@@ -521,19 +554,27 @@ function render(buf)
     end
   end
   -- the bar: how many mails are listed, of how many: the mailbox's, or its unread ones in a list of the unread
-  local unread_all = (state.query or ''):match('^%s*is:unread%s*$') and sidebar.unread and sidebar.unread(state.account, state.mailbox)
+  -- (the place's search or the unread filter alone); then the place, then the names of the filters that are on
+  local unread_all = (search or ''):match('^%s*is:unread%s*$') and sidebar.unread and sidebar.unread(state.account, state.mailbox)
+  local named = takes_filters(state) and vim.tbl_map(function(f) return f[1] end, on_filters(state.account)) or {}
   local bar = string.format(' page %d  %d', state.page, #envs)
   if unread_all then
-    bar = bar .. ' of ' .. math.max(unread_all, #envs) .. ' unread'
-  elseif sender then
+    bar = bar .. ' of ' .. math.max(unread_all, #envs) .. (state.query and ' unread' or '')
+  end
+  if sender then
     -- whose: the name the newest mail gives, and the rest of the search when g/ added to it
     local from = envs[1] and envs[1].from and envs[1].from[1]
     local rest = vim.trim((state.query:gsub('from:%S+', '', 1)))
     bar = bar .. '  from ' .. (from and sender_name(from) or sender) .. (rest ~= '' and ('  matching ' .. rest) or '')
-  elseif state.query then
+  elseif state.query and not unread_all then
     bar = bar .. '  matching ' .. state.query
-  else
+  elseif not state.query and #named == 0 then
     bar = bar .. ' of ' .. (state.total or '?')
+  end
+  if #named > 0 then
+    bar = bar .. ' · ' .. table.concat(named, ' · ')
+  elseif not takes_filters(state) and #on_filters(state.account) > 0 then
+    bar = bar .. '  (filters off in a task list)'
   end
   if state.cached then bar = bar .. '  as of ' .. look.when(state.cached, os.date('%Y-%m-%d', state.cached) ~= os.date('%Y-%m-%d')) end
   bar = bar:gsub('%%', '%%%%') .. (state.kind == 'triage' and triage.bar() or '')
@@ -546,16 +587,17 @@ function render(buf)
   end
 end
 
--- reload(buf[, page, on_done, quiet]): asks himalaya for the list buffer's mailbox again (its search when it
--- has one), then calls on_done(); quiet (a background reload) shows neither the command nor "refreshing…"
+-- reload(buf[, page, on_done, quiet]): asks himalaya for the list buffer's mailbox again (its full search when
+-- it has one), then calls on_done(); quiet (a background reload) shows neither the command nor "refreshing…"
 function M.reload(buf, page, on_done, quiet)
   buf = buf or vim.api.nvim_get_current_buf()
   local state = lists[buf]
   if not state then return end
   state.page = page or state.page
-  local args = state.query and { 'envelope', 'search', '--sort', 'newest-first' } or { 'envelope', 'list' }
+  local search = full(state)
+  local args = search and { 'envelope', 'search', '--sort', 'newest-first' } or { 'envelope', 'list' }
   vim.list_extend(args, { '-m', box(state.account, state.mailbox), '--page', tostring(state.page) })
-  if state.query then table.insert(args, state.query) end
+  if search then table.insert(args, search) end
   state.loading = not quiet
   state.seq = (state.seq or 0) + 1
   local seq = state.seq
@@ -626,7 +668,7 @@ local views_file = vim.fn.expand('~/.config/dotfiles/himalaya-views.lua')
 -- views(names): the saved views of the accounts in names, each { name, account, mailbox, search[, kind] }, as this
 -- Mac's views_file lists them (setup_machine makes it from config/machine); read each time, so gS's and a hand
 -- edit show at once. A file that doesn't load is reported and gives none.
-local function views(names)
+function views(names)
   if vim.fn.filereadable(views_file) == 0 then return {} end
   local ok, all = pcall(dofile, views_file)
   if not ok or type(all) ~= 'table' then
@@ -637,8 +679,10 @@ local function views(names)
   return vim.tbl_filter(function(v) return type(v) == 'table' and vim.tbl_contains(names, v[2]) end, all)
 end
 
--- command(args): :Mail's arguments, [<account>] [<view> | <mailbox>]: the account when the first one names one,
--- the rest the name of one of its views, else a mailbox (which may hold spaces, "[Gmail]/Sent Mail")
+-- command(args): :Mail's arguments, [<account>] [<view> | <filter> | <mailbox>]: the account when the first one
+-- names one, the rest the name of one of its views, or of a filter (the inbox with that filter alone on,
+-- open_filter), else a mailbox (which may hold spaces, "[Gmail]/Sent Mail")
+local open_filter
 function M.command(args)
   M.accounts(function(names)
     local account
@@ -646,7 +690,10 @@ function M.command(args)
     account = account or names[1]
     local rest = table.concat(args, ' ')
     for _, v in ipairs(views({ account })) do
-      if v[1] == rest then return M.open(account, v[3], v[4], v[5]) end
+      if v[1] == rest then
+        if v[3] == '*' then return open_filter(account, v[1]) end
+        return M.open(account, v[3], v[4], v[5])
+      end
     end
     M.open(account, rest)
   end)
@@ -702,16 +749,18 @@ local function close_reader(list)
   if state then state.reader, state.want = nil, nil end
 end
 
--- switch(buf, search, kind): the list buffer now lists its mailbox with this search (nil: all of it) and kind
--- ('triage', 'sender' or nil; any other, a view's 'todo', is nil). When that isn't what it listed, what it
+-- switch(buf, search, kind): the list buffer now lists its mailbox with this search (the place's own, nil: all
+-- of it), the filters that are on, and kind ('triage', 'sender' or nil; any other, a view's 'todo', is nil).
+-- When that isn't what it listed (its full search or kind changed: also after a filter was switched), what it
 -- showed goes: the rows (the ones the messages cache kept for the new search come instead, at once, until
 -- himalaya answers), the reader, whose message may not be in the new list, the open groups. The new line is put
 -- where this list's last visit ended. A triage or sender list and the plain mailbox share the buffer, so ip / ap
--- (a group) are bound here while the list has a kind and taken away when it has none.
+-- (a group) are bound here while the list has a kind and taken away when it has none. Returns whether it changed.
 local function switch(buf, search, kind)
   local state = lists[buf]
   kind = (kind == 'triage' or kind == 'sender') and kind or nil
-  local changed = not state.listed or state.query ~= search or state.kind ~= kind
+  local key = list_key({ account = state.account, mailbox = state.mailbox, query = search, kind = kind })
+  local changed = not state.listed or state.key ~= key or state.kind ~= kind
   if kind and not state.kind then
     triage.select_keys(buf, function() return lists[buf] and lists[buf].groups end)
   elseif state.kind and not kind then
@@ -719,7 +768,7 @@ local function switch(buf, search, kind)
       pcall(vim.keymap.del, { 'x', 'o' }, obj, { buffer = buf })
     end
   end
-  state.query, state.kind, state.listed = search, kind, true
+  state.query, state.kind, state.listed, state.key = search, kind, true, key
   if changed then
     close_reader(buf)
     local kept, at = cache.get('mail', state.account, list_key(state))
@@ -729,6 +778,7 @@ local function switch(buf, search, kind)
   end
   local seen = cache.get('mail', state.account, 'visit:' .. list_key(state))
   state.since, state.seen = tonumber(seen), tonumber(seen)
+  return changed
 end
 
 -- open([account, mailbox, search, kind]): the list of an account's mailbox (the default account, the inbox, when
@@ -737,7 +787,8 @@ end
 -- inbox_triage suggested (user/messages/triage), kind 'sender' (the sidebar's Senders entries, with a search
 -- from:<address>) by the type of mail they are (user/himalaya/senders); any other kind ('todo') is as none, the
 -- todo list being known by its is:flagged search. group (a triage kind: read, task, decide, none): the cursor goes to that group's first
--- row once the list has rows (the sidebar's Triage entries), once: later refreshes leave it alone.
+-- row once the list has rows (the sidebar's Triage entries), once: later refreshes leave it alone. The filters
+-- that are on stay on: search is the place's, they are added to it (full).
 function M.open(account, mailbox, search, kind, group)
   if not account then
     return M.accounts(function(names) M.open(names[1], mailbox, search, kind, group) end)
@@ -1219,8 +1270,8 @@ local function settled(list)
 end
 
 -- undos: what u takes back, the newest last, at most 10 (per nvim): each step { text, account, list, before,
--- removed, inverse, side }: text what was done, before the envelopes as they were, removed whether they left
--- the list, inverse the queue items that put the mailbox back (flag_back, move_back), side() what puts back
+-- removed, key, inverse, side }: text what was done, before the envelopes as they were, removed whether they left
+-- the list, key the list's list_key then, inverse the queue items that put the mailbox back (flag_back, move_back), side() what puts back
 -- what was kept beside the mailbox (triage's suggestion, the task's title and note)
 local undos = {}
 
@@ -1333,7 +1384,7 @@ local function act(ctx, removes, args, apply, step)
   end })
   pump(ctx.account)
   if not step then return end
-  step.account, step.list, step.before, step.removed = ctx.account, list, before, removes
+  step.account, step.list, step.before, step.removed, step.key = ctx.account, list, before, removes, list_key(state)
   table.insert(undos, step)
   if #undos > 10 then table.remove(undos, 1) end
   vim.notify(step.text .. '  ·  u undoes', vim.log.levels.INFO)
@@ -1346,7 +1397,11 @@ function M.undo()
   local step = table.remove(undos)
   if not step then return vim.notify('Nothing to undo', vim.log.levels.INFO) end
   local list, state = step.list, lists[step.list]
-  if state and vim.api.nvim_buf_is_valid(list) then
+  -- the rows go back into the list they left, not into another search the buffer lists since (g/, a filter
+  -- switched): that one is only read again
+  if state and vim.api.nvim_buf_is_valid(list) and list_key(state) ~= step.key then
+    inflight[list] = (inflight[list] or 0) + 1
+  elseif state and vim.api.nvim_buf_is_valid(list) then
     local have = {}
     for _, env in ipairs(state.envelopes) do have[env.id] = env end
     for _, env in ipairs(step.before) do
@@ -1413,8 +1468,10 @@ function M.move(to)
 end
 
 -- set(ctx, names, on[, step]): adds (on) or removes the flags on ctx's messages, in the list at once and then
--- through himalaya. In a list that only shows unread mail (a search with is:unread), messages marked read leave
--- it. step: its text and side for u; nothing is remembered when no message's flags change.
+-- through himalaya. In a list that only shows unread mail (its full search has is:unread: the place's or the
+-- unread filter's), messages marked read leave it; so do messages a filter that is on no longer matches once
+-- their flags changed (s taking the star away with starred on), as far as filters.test can tell. step: its
+-- text and side for u; nothing is remembered when no message's flags change.
 local function set(ctx, names, on, step)
   local args = { 'flag', on and 'add' or 'remove', '-m', box(ctx.account, ctx.mailbox) }
   for _, name in ipairs(names) do vim.list_extend(args, { '-f', name }) end
@@ -1423,18 +1480,30 @@ local function set(ctx, names, on, step)
     step.inverse = flag_back(ctx, vim.tbl_map(function(name) return { name, on } end, names))
     if #step.inverse == 0 then step = nil end
   end
-  local query = lists[ctx.list].query or ''
-  if on and vim.tbl_contains(names, 'seen') and query:match('is:unread') then return act(ctx, true, args, nil, step) end
-  act(ctx, false, args, function(env)
+  local state = lists[ctx.list]
+  local function apply(env)
     env.flags = vim.tbl_filter(function(f) return not vim.tbl_contains(names, f.iana) end, env.flags or {})
     if on then for _, name in ipairs(names) do table.insert(env.flags, { iana = name }) end end
-  end, step)
+  end
+  local leaves = on and vim.tbl_contains(names, 'seen') and (full(state) or ''):match('is:unread') ~= nil
+  if not leaves and takes_filters(state) then
+    local now = os.time()
+    for _, env in ipairs(ctx.envelopes) do
+      local after = vim.deepcopy(env)
+      apply(after)
+      for _, f in ipairs(on_filters(ctx.account)) do
+        leaves = leaves or filters.test(f[4], after, now) == false
+      end
+    end
+  end
+  if leaves then return act(ctx, true, args, nil, step) end
+  act(ctx, false, args, apply, step)
 end
 
 -- mark(read): e (read) and U (unread): marks the messages read or unread, one way only, so a selection of both
 -- kinds never flips. Unread means not handled yet (docs/himalaya.md, "Going through a mailbox"). In a list of
--- the tasks (a search with is:flagged, as the starred view is), e is a task finished, as e in Slack's Later: the
--- star goes too and the message leaves the list. After e nothing moves (ctx.stay, see act): the reader keeps
+-- the tasks (its place searched with is:flagged, as the starred view is; the starred filter doesn't make one),
+-- e is a task finished, as e in Slack's Later: the star goes too and the message leaves the list. After e nothing moves (ctx.stay, see act): the reader keeps
 -- showing the message and the cursor stays, ]] goes on; U goes on to the next one.
 -- handled(ctx, did): e or s told triage what was done with the messages (user/messages/triage); did =
 -- 'finished': the tasks are done, their kept titles go
@@ -1497,7 +1566,7 @@ function M.star()
   table.insert(queue_of(ctx.account).items, { args = { 'flag', 'add', '-m', box(ctx.account, ctx.mailbox), '-f', 'flagged',
     head.id }, done = function() end, failed = function() end })
   local args = vim.list_extend({ 'flag', 'add', '-m', box(ctx.account, ctx.mailbox), '-f', 'seen' }, vim.deepcopy(ctx.ids))
-  act(ctx, (lists[ctx.list].query or ''):match('is:unread') ~= nil, args, function(env)
+  act(ctx, (full(lists[ctx.list]) or ''):match('is:unread') ~= nil, args, function(env)
     env.flags = vim.tbl_filter(function(f) return f.iana ~= 'seen' and (env ~= head or f.iana ~= 'flagged') end, env.flags or {})
     table.insert(env.flags, { iana = 'seen' })
     if env == head then table.insert(env.flags, { iana = 'flagged' }) end
@@ -1511,7 +1580,7 @@ tasks.on_draft(function()
   end
 end)
 
--- in_todo(ctx): whether the action is in a task list (a search with is:flagged, as the todo view is) or its
+-- in_todo(ctx): whether the action is in a task list (its place searched with is:flagged, as the todo view is) or its
 -- reader; says where to go when not
 local function in_todo(ctx)
   if (lists[ctx.list].query or ''):match('is:flagged') then return true end
@@ -1591,13 +1660,16 @@ function M.page(delta)
 end
 
 -- search(): asks for a query in himalaya's search language (from:alice is:unread has:attachment date:2w …) and
--- lists only the messages that match; an empty query lists them all again
+-- lists only the messages that match; an empty query lists them all again. It is the place's search: the
+-- filters that are on stay on top of it (the prompt names them)
 function M.search()
   local ctx = context()
   local list = ctx and ctx.list or vim.api.nvim_get_current_buf()
   local state = lists[list]
   if not state then return end
-  vim.ui.input({ prompt = 'Search ' .. state.mailbox .. ': ', default = state.query or '' }, function(query)
+  local named = takes_filters(state) and vim.tbl_map(function(f) return f[1] end, on_filters(state.account)) or {}
+  local prompt = 'Search ' .. state.mailbox .. (#named > 0 and (' (filters: ' .. table.concat(named, ', ') .. ')') or '') .. ': '
+  vim.ui.input({ prompt = prompt, default = state.query or '' }, function(query)
     if query == nil then return end
     query = vim.trim(query) ~= '' and vim.trim(query) or nil
     -- a sender list stays one while its search still names a sender
@@ -1608,17 +1680,19 @@ function M.search()
   end)
 end
 
--- save_view(): gS, the list's search saved as a view under a name it asks for, so ;@, :Mail and `inbox` open
--- it: a line added to this Mac's views_file.
+-- save_view(): gS, what the list shows saved as a view under a name it asks for, so ;@, :Mail and `inbox` open
+-- it: a line added to this Mac's views_file with the list's mailbox and full search (the place's search and the
+-- filters that are on).
 function M.save_view()
   local ctx = context()
   local state = lists[ctx and ctx.list or vim.api.nvim_get_current_buf()]
   if not state then return end
-  if not state.query then
-    vim.notify('No search to save: search first with g/', vim.log.levels.WARN)
+  local search = full(state)
+  if not search then
+    vim.notify('No search to save: search first with g/, or switch on a filter', vim.log.levels.WARN)
     return
   end
-  vim.ui.input({ prompt = 'Save ' .. state.mailbox .. ' matching ' .. state.query .. ' as: ' }, function(name)
+  vim.ui.input({ prompt = 'Save ' .. state.mailbox .. ' matching ' .. search .. ' as: ' }, function(name)
     name = name and vim.trim(name)
     if not name or name == '' then return end
     for _, v in ipairs(views({ state.account })) do
@@ -1642,7 +1716,7 @@ function M.save_view()
     end
     local function quote(text) return "'" .. text:gsub('\\', '\\\\'):gsub("'", "\\'") .. "'" end
     table.insert(lines, close, string.format('  { %s, %s, %s, %s },', quote(name), quote(state.account),
-      quote(state.mailbox), quote(state.query)))
+      quote(state.mailbox), quote(search)))
     vim.fn.writefile(lines, views_file)
     vim.notify('Saved the view ' .. name .. ' (' .. vim.fn.fnamemodify(views_file, ':~') .. ')', vim.log.levels.INFO)
   end)
@@ -1901,7 +1975,8 @@ end
 
 -- pick_mailbox([title, on_pick, account]): the mailboxes of every account (or of one) in a picker, as
 -- "account  mailbox", each account's inbox first; Enter opens the one picked as a list, or calls
--- on_pick(account, mailbox). Opening (no on_pick), the saved views come first, as "★ account  view". The
+-- on_pick(account, mailbox). Opening (no on_pick), the saved views come first, as "★ account  view", then the
+-- filters, as "○ account  filter", each opening the inbox with that filter alone on (open_filter). The
 -- accounts are asked at the same time.
 function M.pick_mailbox(title, on_pick, account)
   local function show(names)
@@ -1917,9 +1992,14 @@ function M.pick_mailbox(title, on_pick, account)
         if left > 0 then return end
         local entries, picked = {}, {}
         if not on_pick then
-          for _, v in ipairs(views(names)) do
+          local fs, vs = filters.split(views(names))
+          for _, v in ipairs(vs) do
             table.insert(picked, { v[2], v[3], v[4], v[5] })
             table.insert(entries, string.format('%d\t★ %s  %s', #picked, v[2], v[1]))
+          end
+          for _, f in ipairs(fs) do
+            table.insert(picked, { f[2], filter = f[1] })
+            table.insert(entries, string.format('%d\t○ %s  %s', #picked, f[2], f[1]))
           end
         end
         for j, n in ipairs(names) do
@@ -1933,7 +2013,11 @@ function M.pick_mailbox(title, on_pick, account)
           actions = {
             enter = function(selected)
               local p = selected[1] and picked[tonumber(selected[1]:match('^(%d+)'))]
-              if p then (on_pick or M.open)(p[1], p[2], p[3], p[4]) end
+              if p and p.filter then
+                open_filter(p[1], p.filter)
+              elseif p then
+                (on_pick or M.open)(p[1], p[2], p[3], p[4])
+              end
             end,
           },
         }))
@@ -1991,7 +2075,7 @@ local function ask_counts(account, force)
     sidebar.refresh()
     -- a list of the unread says how many there are in its bar
     for buf, st in pairs(lists) do
-      if st.account == account and vim.api.nvim_buf_is_valid(buf) and (st.query or ''):match('^%s*is:unread%s*$') then render(buf) end
+      if st.account == account and vim.api.nvim_buf_is_valid(buf) and (full(st) or ''):match('^%s*is:unread%s*$') then render(buf) end
     end
   end, { quiet = true, on_fail = function()
     b.counting = false
@@ -2018,16 +2102,18 @@ local function ask_names(account)
   end })
 end
 
--- whom[account] = { tally, at, asking, failed }: who sent the account's newest inbox mail (the sidebar's Senders
--- section): tally as senders.tally gives it, at when it was asked last. Kept in the messages cache ('senders',
--- the tally alone: names, addresses, counts), so a new nvim shows the last one at once.
+-- whom[account] = { mails, tally, at, asking, failed }: who sent the account's newest inbox mail (the sidebar's
+-- Senders section): mails what senders.facts keeps of each (sender, date, flags), tally as senders.tally gives
+-- it, at when it was asked last. Kept in the messages cache ('senders': { mails = … }), so a new nvim shows the
+-- last one at once; an entry of the shape before (the tally alone, without the mails) is dropped and asked again.
 local whom = {}
 local senders_every, senders_page, senders_shown = 300, 200, 12
 
 local function whom_of(account)
   if not whom[account] then
     local kept = cache.get('mail', account, 'senders')
-    whom[account] = { tally = type(kept) == 'table' and kept or nil }
+    local mails = type(kept) == 'table' and type(kept.mails) == 'table' and kept.mails or nil
+    whom[account] = { mails = mails, tally = mails and senders.tally(mails) or nil }
   end
   return whom[account]
 end
@@ -2040,8 +2126,9 @@ local function ask_senders(account, force)
   w.asking, w.at = true, os.time()
   run(account, { 'envelope', 'list', '-m', box(account, 'inbox'), '--page-size', tostring(senders_page) }, function(data)
     w.asking, w.failed = false, nil
-    w.tally = senders.tally(data.envelopes or {})
-    cache.put('mail', account, 'senders', w.tally)
+    w.mails = senders.facts(data.envelopes or {})
+    w.tally = senders.tally(w.mails)
+    cache.put('mail', account, 'senders', { mails = w.mails })
     sidebar.refresh()
   end, { quiet = true, on_fail = function()
     w.asking, w.failed = false, true
@@ -2049,14 +2136,27 @@ local function ask_senders(account, force)
   end })
 end
 
+-- tally_of(account): the account's senders as the sidebar lists them, and whether they follow the filters: with
+-- filters on that filters.keep can test on the kept mails, the senders with at least one mail they leave, each
+-- counted over those mails (total the matching ones); else, or with a filter it can't test, the whole tally
+local function tally_of(account)
+  local w = whom_of(account)
+  local terms = vim.tbl_map(function(f) return f[4] end, on_filters(account))
+  if #terms > 0 and w.mails then
+    local kept = filters.keep(w.mails, terms, os.time())
+    if kept then return senders.tally(kept), true end
+  end
+  return w.tally, false
+end
+
 -- open_sender(account, s): the list of what the sender s (a tally entry) sent to the account's inbox, grouped by
 -- type
 local function open_sender(account, s) M.open(account, 'inbox', 'from:' .. s.email, 'sender') end
 
--- pick_sender(account): every sender of the account's tally in a picker, as "name  address  unread of total";
--- Enter opens the one picked as the sidebar's entry does
+-- pick_sender(account): every sender of the account's tally (as the sidebar has it: tally_of) in a picker, as
+-- "name  address  unread of total"; Enter opens the one picked as the sidebar's entry does
 local function pick_sender(account)
-  local tally = whom_of(account).tally or {}
+  local tally = tally_of(account) or {}
   local entries = {}
   for i, s in ipairs(tally) do
     table.insert(entries, string.format('%d\t%s  %s  %s', i, s.name, s.email,
@@ -2071,6 +2171,33 @@ local function pick_sender(account)
       end,
     },
   }))
+end
+
+-- refilter(account): the account's filters changed: each of its lists that now asks another search shows that
+-- one's cached rows and is asked again (a hidden one when it is shown again), and the sidebar is drawn again
+local function refilter(account)
+  for buf, st in pairs(lists) do
+    if st.account == account and st.listed and vim.api.nvim_buf_is_valid(buf) and switch(buf, st.query, st.kind) then
+      if #vim.fn.win_findbuf(buf) > 0 then M.reload(buf, 1) else st.stale = true end
+    end
+  end
+  sidebar.refresh()
+end
+
+-- flip(account, name): Enter on a filter in the sidebar: switched on or off, the lists asked again; the
+-- focus stays in the sidebar (the entry's stay)
+local function flip(account, name)
+  on[account] = on[account] or {}
+  on[account][name] = not on[account][name] or nil
+  refilter(account)
+end
+
+-- open_filter(account, name): :Mail <filter>, `inbox <filter>`, ;@ on a filter: the account's inbox with that
+-- filter alone on
+function open_filter(account, name)
+  on[account] = { [name] = true }
+  M.open(account, 'inbox')
+  refilter(account)
 end
 
 -- tab_list(): the list shown in this tab: its buffer, state and window
@@ -2114,12 +2241,13 @@ function sidebar.title() return 'Mail' end
 -- of its mailbox and search (what is on screen), else from the messages cache (the last answer); nil when
 -- neither has one. The same search listed without the groups (the unread view) holds the same mails, so it
 -- counts too, on screen and in the cache, where the newer of the two answers is taken: the counts are then as
--- fresh as whichever of the two lists was looked at last.
+-- fresh as whichever of the two lists was looked at last. Only a list without filters counts (its full search
+-- is the view's), so a switch doesn't change what the groups count.
 local function triage_keys(account, v)
   local mailbox = (v[3] and v[3] ~= '') and v[3] or 'inbox'
   local envs
   for _, st in pairs(lists) do
-    if st.account == account and st.query == v[4] and st.listed and not st.loading and
+    if st.account == account and full(st) == v[4] and st.listed and not st.loading and
         box(account, st.mailbox):lower() == box(account, mailbox):lower() then
       envs = st.envelopes
     end
@@ -2128,7 +2256,7 @@ local function triage_keys(account, v)
     local newest
     for _, grouped in ipairs({ true, false }) do
       local kept, at = cache.get('mail', account,
-        list_key({ account = account, mailbox = mailbox, query = v[4], kind = grouped and 'triage' or nil }))
+        list_key({ account = account, mailbox = mailbox, query = v[4], kind = grouped and 'triage' or nil, bare = true }))
       if type(kept) == 'table' and kept.envelopes and (not newest or (tonumber(at) or 0) > newest) then
         envs, newest = kept.envelopes, tonumber(at) or 0
       end
@@ -2140,22 +2268,59 @@ local function triage_keys(account, v)
   return keys
 end
 
--- sections(): the sidebar's sections, top to bottom: Filters (every view but the triage and todo ones, with
--- the unread count of those that list a mailbox's unread), a Triage section per account (what inbox_triage
--- left, by group, then the todo view), a Senders section per account (the first senders_shown of the tally,
--- each with its unread count, then `N more…` for the picker), then each account's mailboxes. A view's kind (fifth
--- field) 'triage' or 'todo' puts it in Triage; a todo view without the field stays in Filters. Senders and an
--- account's mailboxes have orders and a search (sidebar.view): Senders by most mail, most unread, newest or
--- name, and searched over every sender of the tally, all matches listed; the mailboxes in the server's order
--- (nested), by most unread or by name (flat, full names), a search listing matches flat.
+-- more_pages(state): whether the list has more mail than it has loaded (a later page, a total above what came,
+-- or a full page when himalaya gave no total): its counts are then at least what they say
+local page_size = 50 -- config/himalaya/config.toml's envelope.list.page-size
+local function more_pages(state)
+  local n = #(state.envelopes or {})
+  if state.page > 1 then return true end
+  if type(state.total) == 'number' then return state.total > n end
+  return n >= page_size
+end
+
+-- filter_count(f, cur): the count of the filter f's entry, and whether it is a lower bound: over the list on
+-- the right (cur) when it is of f's account and takes filters, how many of its loaded mails f leaves (on: all
+-- of them, it is on) or would leave (off; nil when filters.keep can't test f); `unread` alone (no other filter
+-- on, a plain mailbox or no list of the account) is the mailbox's unread count instead, the truer number
+local function filter_count(f, cur)
+  local account, is_on = f[2], (on[f[2]] or {})[f[1]] == true
+  local others = 0
+  for _, o in ipairs(on_filters(account)) do
+    if o[1] ~= f[1] then others = others + 1 end
+  end
+  local unread_only = f[4]:match('^%s*is:unread%s*$') and others == 0
+  if not cur or cur.account ~= account then
+    if unread_only then return sidebar.unread(account, 'inbox') end
+    return nil
+  end
+  if not takes_filters(cur) then return nil end
+  if unread_only and not cur.query and not cur.kind then return sidebar.unread(account, cur.mailbox) end
+  if #cur.envelopes == 0 and cur.loading then return nil end
+  if is_on then return #cur.envelopes, more_pages(cur) end
+  local kept = filters.keep(cur.envelopes, { f[4] }, os.time())
+  if not kept then return nil end
+  return #kept, more_pages(cur)
+end
+
+-- sections(): the sidebar's sections, top to bottom: Filters (the views file's lines with mailbox '*', each a
+-- switch: `● unread` on, `○ starred` off, Enter flips it and the focus stays; its count from filter_count), a
+-- Triage section per account (what inbox_triage left, by group, then the todo view), Views (the other views
+-- but the triage and todo ones, with the unread count of those that list a mailbox's unread), a Senders section
+-- per account (the first senders_shown of the tally, each with its unread count, or with filters on that can
+-- be tested, of the senders with mail they leave, each with how many: tally_of; then `N more…` for the picker),
+-- then each account's mailboxes. A view's kind (fifth field) 'triage' or 'todo' puts it in Triage; a todo view
+-- without the field stays in Views. Senders and an account's mailboxes have orders and a search
+-- (sidebar.view): Senders by most mail, most unread, newest or name, and searched over every sender of the
+-- tally, all matches listed; the mailboxes in the server's order (nested), by most unread or by name (flat,
+-- full names), a search listing matches flat.
 function sidebar.sections()
   local _, cur = tab_list()
   local names = sidebar_accounts()
   local bars = require('user.messages.sidebar')
   local out = {}
   local function same(account, a, b) return box(account, a or ''):lower() == box(account, b or ''):lower() end
-  local all = views(names)
-  -- view_entry(v, text): a view's entry, marked current when its list is the one on the right
+  local fs, all = filters.split(views(names))
+  -- view_entry(v, text): a view's entry, marked current when its list (the place) is the one on the right
   local function view_entry(v, text)
     -- only a view of the unread has its mailbox's count: any other search finds some other number of them
     local count = (v[4] or ''):match('^%s*is:unread%s*$') and sidebar.unread(v[2], v[3] or '') or nil
@@ -2165,13 +2330,17 @@ function sidebar.sections()
       current = cur ~= nil and cur.account == v[2] and same(v[2], cur.mailbox, v[3]) and cur.query == v[4] and
         cur.kind == (v[5] == 'triage' and 'triage' or nil) }
   end
-  local entries = {}
-  for _, v in ipairs(all) do
-    if v[5] ~= 'triage' and v[5] ~= 'todo' then
-      table.insert(entries, view_entry(v, #names > 1 and (v[2] .. '  ' .. v[1]) or v[1]))
-    end
+  local switches = {}
+  for _, f in ipairs(fs) do
+    local is_on = (on[f[2]] or {})[f[1]] == true
+    local count, more = filter_count(f, cur)
+    table.insert(switches, { id = 'filter\0' .. f[2] .. '\0' .. f[1],
+      text = (is_on and '● ' or '○ ') .. (#names > 1 and (f[2] .. '  ') or '') .. f[1],
+      badge = count and count > 0 and (count .. (more and '+' or '')) or nil, unread = is_on, stay = true,
+      open = function() flip(f[2], f[1]) end })
   end
-  table.insert(out, { name = 'Filters', entries = entries })
+  -- without a '*' line there is nothing to switch: the note says where one comes from (docs: "Saved views")
+  table.insert(out, { name = 'Filters', entries = switches, note = #fs == 0 and "none: mailbox '*' in views" or nil })
   for _, account in ipairs(names) do
     local tv, dv
     for _, v in ipairs(all) do
@@ -2193,6 +2362,13 @@ function sidebar.sections()
       table.insert(out, section)
     end
   end
+  local entries = {}
+  for _, v in ipairs(all) do
+    if v[5] ~= 'triage' and v[5] ~= 'todo' then
+      table.insert(entries, view_entry(v, #names > 1 and (v[2] .. '  ' .. v[1]) or v[1]))
+    end
+  end
+  if #entries > 0 then table.insert(out, { name = 'Views', entries = entries }) end
   for _, account in ipairs(names) do
     local w = whom_of(account)
     local orders = { 'most mail', 'most unread', 'newest', 'name' }
@@ -2201,8 +2377,10 @@ function sidebar.sections()
     local section = { name = #names > 1 and (account .. ' senders') or 'Senders', entries = {}, key = key, orders = orders,
       note = not w.tally and (w.failed and 'not loaded: R tries again' or 'loading…') or nil }
     -- the tally is in the order of 'most mail'; every sender of it is searched, but only the first senders_shown
-    -- are listed, unless the search narrows them
-    local tally = w.tally or {}
+    -- are listed, unless the search narrows them. Following the filters, the badge is how many mails they leave.
+    local tally, filtered = tally_of(account)
+    tally = tally or {}
+    if filtered and not section.note and v.search == '' then section.note = 'what the filters leave' end
     local by_order = {
       ['most unread'] = { bars.by(function(s) return s.unread end, true) },
       ['newest'] = { bars.by(function(s) return s.first or math.huge end) },
@@ -2228,7 +2406,7 @@ function sidebar.sections()
         text = text .. '  ' .. ((alike > 1 or not domain) and (user or s.email) or domain)
       end
       table.insert(section.entries, { id = 'sender\0' .. account .. '\0' .. s.email, text = text,
-        badge = s.unread > 0 and tostring(s.unread) or nil, unread = s.unread > 0,
+        badge = filtered and tostring(s.total) or (s.unread > 0 and tostring(s.unread) or nil), unread = s.unread > 0,
         open = function() open_sender(account, s) end,
         current = cur ~= nil and cur.account == account and sender_of(cur) == s.email and same(account, cur.mailbox, 'inbox') })
     end

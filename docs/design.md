@@ -115,7 +115,7 @@ hand the job to it instead of doing it their own way.
 | Coding agents | the agent layer (`zsh/functions/agent.zsh`), running the tool `git config agent.tool` names (Claude Code by default) | `agent`, `agent_ci` from the GitHub inbox, nvim's review comments (`;n`), the tmux marks and `cmd+shift+j`; each tool plugs in through the interface in [agent](agent.md#one-layer-any-tool) |
 | Telling you something happened elsewhere | a macOS notification (terminal-notifier) you can click, and a mark in tmux's status line | the agent tools' hooks for agents that wait or finish, the GitHub watcher for pull requests ([github](github.md)), the shell for a command that ran 30 s or more (through the agents' `notify.sh`, [zsh](zsh.md#long-commands)) |
 | Files to open | nvim-tree inside nvim, yazi in the shell, both on `,e` | one key, the tool depends on where you are ([nvim](nvim.md#decisions)); in mail's and Slack's tab `,e` is that tab's own tree, the sidebar below; a message's attachments and files are downloaded and shown in yazi too (`gf`, `messages/files.lua`), which previews images and PDFs, rather than drawn in nvim |
-| What needs reading, at a glance | the sidebar of nvim's mail and Slack tab (`,e`): this Mac's filters (views), what `inbox_triage` left by group, mail's senders with the most mail, and what has unread messages, each with its count, from the last counts mail and Slack gave | `;@` and `;#` stay the way to any mailbox or conversation by name: they pick from every one, the sidebar shows the few that need you, so neither does the other's job ([slack](slack.md#decisions)) |
+| What needs reading, at a glance | the sidebar of nvim's mail and Slack tab (`,e`): this Mac's filters (in mail, switches over the list that is open; in Slack, views) and views, what `inbox_triage` left by group, mail's senders with the most mail, and what has unread messages, each with its count, from the last counts mail and Slack gave | `;@` and `;#` stay the way to any mailbox or conversation by name: they pick from every one, the sidebar shows the few that need you, so neither does the other's job ([slack](slack.md#decisions)) |
 | Sorting the unread | `inbox_triage`, from the shell only: one Claude call without tools, capped | each tool's `triage` view only shows its suggestions, agreed to with `e` / `s` / `vip`; the tasks stay stars and Later (`todo` views), no list of their own ([himalaya](himalaya.md#triage)) |
 | Mail | himalaya, the CLI, with Gmail and Posteo over IMAP and SMTP | nvim's mail (`;@`, `inbox`) and scripts run its commands with `--json`; an agent gets it as `himalaya mcp` ([himalaya](himalaya.md)) |
 | Signing in to mail without a password | ortie: the browser login once, the token in the Keychain | himalaya runs `ortie token show` for an account whose organisation has turned app passwords off; the others keep their password ([ortie](ortie.md)) |
@@ -297,9 +297,9 @@ mail's list), as vim's folds. The lessons reader (`:Lessons`, [agent](agent.md#l
 has the same shape and vim's verbs: `a` adds a lesson, `cc` rewords it first, `dd` drops it as it deletes a
 message, `u` takes the last one back, `q` closes. `,e` shows the tree of the place you are in: the file tree
 in nvim, yazi in zsh and, in the tab of mail or Slack, the sidebar of views and unread conversations (`l`
-or Enter opens, `R` reads the counts again, `q` closes, as in the file tree; `g/` there narrows a section as it
-narrows a list and stays, and `o` switches a section to its next order, a key no other layer has, so it joins no
-family). `?` lists the keys,
+or Enter opens, or switches one of mail's filters, `R` reads the counts again, `q` closes, as in the file
+tree; `g/` there narrows a section as it narrows a list and stays, and `o` switches a section to its next
+order, a key no other layer has, so it joins no family). `?` lists the keys,
 searchable: `;?` in nvim (VS Code and Android Studio too), `C-a ?` in tmux, `g?` in fugitive's buffers, and
 `?` in normal mode in every picker; in zsh, where you type commands rather than press keys, `;?` lists the
 commands; `ctrl+/` shows / hides a picker's preview.

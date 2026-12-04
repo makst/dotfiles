@@ -16,6 +16,9 @@
 --                                 without the seen flag, first the place of its newest mail in the list given
 --                                 (1 is the newest of all; the sidebar's `newest` order); most mails first (who
 --                                 fills the inbox), then most unread, then by name
+--   senders.facts(envelopes)      what the sidebar keeps of each mail for its Senders: the sender, date, flags
+--                                 and attachment, enough for tally and for user/himalaya/filters to test a
+--                                 filter on (no subject, no recipients)
 --   senders.types(envelopes)      one sender's envelopes (newest first) put in groups by the kind of mail they
 --                                 are, in place; returns { { label, from, to } } (indexes). See types below.
 local M = {}
@@ -164,6 +167,22 @@ function M.tally(envelopes)
     if a.name:lower() ~= b.name:lower() then return a.name:lower() < b.name:lower() end
     return a.email < b.email
   end)
+  return out
+end
+
+-- facts(envelopes): each envelope cut down to { from = { { name, email } }, date, flags = { { iana } },
+-- hasAttachment }, in the order given
+function M.facts(envelopes)
+  local out = {}
+  for _, env in ipairs(envelopes or {}) do
+    local from = env.from and env.from[1]
+    local flags = {}
+    for _, f in ipairs(env.flags or {}) do
+      if f.iana then table.insert(flags, { iana = f.iana }) end
+    end
+    table.insert(out, { from = from and { { name = from.name, email = from.email } } or nil, date = env.date,
+      flags = flags, hasAttachment = env.hasAttachment })
+  end
   return out
 end
 

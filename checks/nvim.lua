@@ -10,7 +10,8 @@
 --             so an update that moves them breaks one place (docs/design.md, "Fits in one head", item 6)
 --   views:    each mail view a new Mac starts with (config/machine/himalaya-views.lua) has a name, an account
 --             of config/himalaya/config.toml, a mailbox and a search (and 'triage' or 'todo' as a fifth field, the
---             sidebar's Triage section), and no account has two of one name; each
+--             sidebar's Triage section; a filter, mailbox '*', has none and a search), and no account has two of
+--             one name; each
 --             Slack view (config/machine/slack-views.lua) has a name, the workspace '*' and a source, each name once
 --   unread:   mail opens a message without --seen, its e / U mark read / unread one way and s stars and marks
 --             read, so unread means not handled yet in mail as in Slack (docs/himalaya.md, "Decisions")
@@ -21,6 +22,9 @@
 --             drops a corrupt file (in a throwaway cache directory)
 --   senders:  user/himalaya/senders.lua names senders, tallies them (most mails first) and groups one sender's
 --             mail by the kind its subject's shape says, from made-up envelopes
+--   filters:  user/himalaya/filters.lua splits the views file's lines into filters and views, adds the filters'
+--             terms to a place's search (none twice, an `or` search in parentheses), tests each term it knows on
+--             made-up envelopes (nil for one it doesn't) and recounts the senders' tally under filters
 local repo = arg[1]
 local files = { unpack(arg, 2) }
 local config = repo .. '/config/nvim'
@@ -227,7 +231,8 @@ count('internals', internal)
 -- views: the mail views setup_machine gives a new Mac, which nvim opens by account and name; a view of an
 -- account that isn't in the shared config would never show, and a second one of a name could never be opened;
 -- a fifth field is 'triage' (the list grouped by inbox_triage) or 'todo' (the view the sidebar's Triage section
--- lists after the groups), nothing else
+-- lists after the groups), nothing else; a filter (mailbox '*') has no fifth field, the sidebar never opens it as
+-- a list, and a search, without which switching it would change nothing
 local accounts = {}
 for name in (read(repo .. '/config/himalaya/config.toml') or ''):gmatch('%[accounts%.([%w_-]+)%]') do accounts[name] = true end
 local views_file = 'config/machine/himalaya-views.lua'
@@ -241,6 +246,8 @@ for i, v in ipairs(views) do
   local where = views_file .. ', view ' .. i
   if type(v) ~= 'table' or not (#v == 4 or (#v == 5 and (v[5] == 'triage' or v[5] == 'todo'))) then
     problem('views', where .. ": not { name, account, mailbox, search[, 'triage' | 'todo'] }")
+  elseif v[3] == '*' and (#v ~= 4 or type(v[4]) ~= 'string' or vim.trim(v[4]) == '') then
+    problem('views', where .. ' (' .. tostring(v[1]) .. "): a filter (mailbox '*') is { name, account, '*', search }, a search not empty")
   elseif not accounts[v[2]] then
     problem('views', where .. ' (' .. tostring(v[1]) .. '): no account ' .. tostring(v[2]) .. ' in config/himalaya/config.toml')
   elseif named[v[2] .. '/' .. v[1]] then
@@ -477,6 +484,79 @@ do
   end
 end
 count('senders', 1)
+
+-- filters: user/himalaya/filters.lua, the pure part of mail's filters (the sidebar's switches): split (a '*'
+-- line is a filter, any other a view, in the file's order), compose (terms added once, an or-search wrapped),
+-- test of each term it reads on made-up envelopes against a fixed now (nil for a term it can't read, and for
+-- has:attachment on an envelope that doesn't say), keep, and the senders' tally recounted over what keep leaves.
+do
+  local ok, filters = pcall(require, 'user.himalaya.filters')
+  local sok, senders = pcall(require, 'user.himalaya.senders')
+  if not ok or not sok then
+    problem('filters', 'user/himalaya/filters.lua or senders.lua: ' .. tostring(ok and senders or filters))
+  else
+    local function expect(what, got, want)
+      if not vim.deep_equal(got, want) then problem('filters', what .. ' gave ' .. vim.inspect(got) .. ', not ' .. vim.inspect(want)) end
+    end
+    -- split: '*' lines are filters, the rest views, each in order
+    local fs, vs = filters.split({ { 'unread', 'a', '*', 'is:unread' }, { 'todo', 'a', 'archive', 'is:flagged', 'todo' },
+      { 'starred', 'a', '*', 'is:flagged' }, { 'services', 'a', 'INBOX.Services', 'is:unread' } })
+    expect('split filters', vim.tbl_map(function(v) return v[1] end, fs), { 'unread', 'starred' })
+    expect('split views', vim.tbl_map(function(v) return v[1] end, vs), { 'todo', 'services' })
+    expect('split of an old file', #(filters.split({ { 'unread', 'a', 'inbox', 'is:unread' } })), 0)
+    -- compose: the place's search first, each new term once, an or-search in ( )
+    expect('compose a sender', filters.compose('from:ci@example.com', { 'is:unread' }), 'from:ci@example.com is:unread')
+    expect('compose two', filters.compose('from:ci@example.com', { 'is:unread', 'has:attachment date:2w' }),
+      'from:ci@example.com is:unread has:attachment date:2w')
+    expect('compose no term twice', filters.compose('is:unread', { 'is:unread', 'IS:UNREAD is:flagged' }), 'is:unread is:flagged')
+    expect('compose a mailbox', filters.compose(nil, { 'is:flagged' }), 'is:flagged')
+    expect('compose nothing', filters.compose(nil, {}), nil)
+    expect('compose an or', filters.compose('from:a or from:b', { 'is:unread' }), '(from:a or from:b) is:unread')
+    expect('compose a phrase', filters.compose('"weekly sync"', { 'is:unread' }), '"weekly sync" is:unread')
+    -- test: each term on envelopes, against a fixed now (local noon, 2026-12-04)
+    local now = os.time({ year = 2026, month = 12, day = 4, hour = 12 })
+    local function iso(t) return os.date('!%Y-%m-%dT%H:%M:%SZ', t) end
+    local function env(flags, days, attach)
+      local f = {}
+      for _, name in ipairs(flags) do table.insert(f, { iana = name }) end
+      return { from = { { email = 'ci@example.com', name = 'Harbor CI' } }, flags = f, date = iso(now - days * 86400), hasAttachment = attach }
+    end
+    local new, seen, star = env({}, 1, true), env({ 'seen' }, 3, false), env({ 'seen', 'flagged' }, 20)
+    expect('is:unread', { filters.test('is:unread', new, now), filters.test('is:unread', seen, now) }, { true, false })
+    expect('is:read', filters.test('is:read', seen, now), true)
+    expect('is:flagged', { filters.test('is:flagged', star, now), filters.test('is:flagged', new, now) }, { true, false })
+    expect('has:attachment', { filters.test('has:attachment', new, now), filters.test('has:attachment', seen, now) }, { true, false })
+    expect('has:attachment unknown', filters.test('has:attachment', star, now), nil)
+    expect('date:2w', { filters.test('date:2w', seen, now), filters.test('date:2w', star, now) }, { true, false })
+    expect('date:2d', { filters.test('date:2d', new, now), filters.test('date:2d', seen, now) }, { true, false })
+    expect('date:1mo', filters.test('date:1mo', star, now), true)
+    expect('date:today', { filters.test('date:today', env({}, 0), now), filters.test('date:today', new, now) }, { true, false })
+    expect('date:yesterday', filters.test('date:yesterday', new, now), true)
+    expect('date: a month', filters.test('date:2026-11', star, now), true)
+    expect('a negated term', filters.test('-is:unread', seen, now), true)
+    expect('two terms', filters.test('is:unread date:2d', new, now), true)
+    expect('from: is not tested', filters.test('from:ci@example.com', new, now), nil)
+    expect('a word is not tested', filters.test('is:unread invoice', new, now), nil)
+    expect('a range is not tested', filters.test('date:2026-11..', new, now), nil)
+    expect('testable', { filters.testable('is:unread date:2w -is:flagged'), filters.testable('tag:work') }, { true, false })
+    -- keep and the recount: the senders of what the filters leave, each counted over it
+    local mails = senders.facts({
+      env({}, 1), env({ 'seen' }, 2), env({ 'seen' }, 3),
+      { from = { { email = 'ada@example.com', name = 'Ada Lindqvist' } }, flags = {}, date = iso(now - 86400), subject = 'x' },
+      { from = { { email = 'bill@example.com', name = 'Billing' } }, flags = { { iana = 'seen' } }, date = iso(now - 30 * 86400) },
+    })
+    expect('facts keep no subject', mails[4].subject, nil)
+    expect('keep', #filters.keep(mails, { 'is:unread' }, now), 2)
+    expect('keep of an untestable filter', filters.keep(mails, { 'from:ada' }, now), nil)
+    local function said(tally) return vim.tbl_map(function(s) return s.email .. ' ' .. s.unread .. '/' .. s.total end, tally) end
+    expect('the tally', said(senders.tally(mails)), { 'ci@example.com 1/3', 'ada@example.com 1/1', 'bill@example.com 0/1' })
+    expect('the tally under unread', said(senders.tally(filters.keep(mails, { 'is:unread' }, now))),
+      { 'ada@example.com 1/1', 'ci@example.com 1/1' })
+    expect('the tally under last 2 weeks', said(senders.tally(filters.keep(mails, { 'date:2w' }, now))),
+      { 'ci@example.com 1/3', 'ada@example.com 1/1' })
+  end
+end
+count('filters', 1)
 
 -- sidebar: the pure helpers of user/messages/sidebar.lua, which mail's and Slack's sidebar share for a section's
 -- order (o) and search (g/): next_order wraps and takes an unknown name for the default, matches is smart-case

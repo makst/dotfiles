@@ -12,8 +12,8 @@ local function sidebar() return require('user.messages.sidebar') end
 -- sidebar_keys(buf): the keys of a sidebar buffer
 function M.sidebar_keys(buf)
   local function map(lhs, rhs, desc) vim.keymap.set('n', lhs, rhs, { buffer = buf, nowait = true, desc = 'Sidebar: ' .. desc }) end
-  map('<CR>', function() sidebar().activate() end, 'open the entry in the list on the right (a section: fold it)')
-  map('l', function() sidebar().activate() end, 'open the entry in the list on the right (a section: fold it)')
+  map('<CR>', function() sidebar().activate() end, 'open the entry in the list on the right (a section: fold it; a filter: switch it)')
+  map('l', function() sidebar().activate() end, 'open the entry in the list on the right (a section: fold it; a filter: switch it)')
   map('R', function() sidebar().reload() end, 'read the counts again')
   map('o', function() sidebar().cycle_order() end, "the section's next order (most unread, name, …)")
   map('g/', function() sidebar().search() end, "search the section: narrows it, stays until an empty search")

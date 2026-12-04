@@ -38,12 +38,14 @@ What it is
   The message under the cursor has a green bar in the sign column, the status line shows the mode, the
   mailbox and `● ok`, `refreshing…` or himalaya's last error, and the focused window's bar is in the accent,
   the other one dim. The list's bar says how much it shows, `50 of 58782`, `50 of 304 unread` in a list of
-  the unread, and `as of 17:44` while the rows are still the last answer. The reader reads like Slack's: the
+  the unread, then the filters that are on (`from Harbor CI · unread · last 2 weeks`), and `as of 17:44`
+  while the rows are still the last answer. The reader reads like Slack's: the
   subject in bold, then the sender's initials and name
   in its colour with the address and the day and time dim (`Fri 28 Nov 23:10`), then `to` and `cc` dim under
   the name; no block behind them. The winbar says the account and mailbox, and `7 of 50` on the right. A
-  sidebar on the left of the tab lists, top to bottom, the *Filters* (this Mac's views but triage and todo), a
-  *Triage* section (what `inbox_triage` left, by group, and the todo view), the *Senders* of the newest inbox
+  sidebar on the left of the tab lists, top to bottom, the *Filters* (switches such as `● unread` and
+  `○ starred`, added to whatever list is open), a *Triage* section (what `inbox_triage` left, by group, and
+  the todo view), the *Views* (saved views with a mailbox of their own), the *Senders* of the newest inbox
   mail (most mails first; Enter lists one sender's mail grouped by the kind of mail it is) and each account's
   mailboxes with their unread counts, a mailbox below another (Gmail's nested labels, `notifications/jira`)
   indented under it without the part they share, and `[Gmail]/` left out; `,e` shows and hides it. `o` puts a
@@ -111,7 +113,7 @@ Reading mail
    `u` takes the last of these back, ten deep: the flags as they were, a moved or deleted message back in its
    mailbox, and what triage or you kept about it; the message line after each says `u undoes`.
 4. `g/` searches the mailbox: `from:alice is:unread has:attachment date:2w "a phrase"`; an empty search lists
-   everything again.
+   everything again. The filters that are on in the sidebar stay on top of what you type.
 
 Writing mail
 ---
@@ -126,10 +128,25 @@ Going through a mailbox
 1. Open it and narrow it: `g/` `is:unread` (or `from:…`, `date:2w`); `ggVG` and `e` marks a whole sender's
    mail read, `d` deletes it. In a list that shows only unread mail, what `e` or `s` marks read leaves it. An
    empty `g/` lists everything again.
-2. The sidebar (`C-w h`) lists the Filters (your views: `unread`, `starred`, ...), the Triage and every
-   account's mailboxes with their unread counts; Enter or `l` on one opens it as the list on the right, `R`
-   reads the counts again, `za` folds a section. The names come at once, the counts a moment later (himalaya
-   asks the server one mailbox at a time). In a view that finds `is:unread`, the badge is its mailbox's count.
+2. The sidebar (`C-w h`) lists the Filters, the Triage, your Views, the Senders and every account's
+   mailboxes with their unread counts; Enter or `l` on a view, sender or mailbox opens it as the list on the
+   right, `R` reads the counts again, `za` folds a section. The names come at once, the counts a moment later
+   (himalaya asks the server one mailbox at a time). In a view that finds `is:unread`, the badge is its
+   mailbox's count.
+   The Filters are switches: `○ unread` is off, `● unread` on (bold). Enter on one switches it, and the list on
+   the right is asked again with the filter's search added to its own, staying where it is: on a sender's
+   mail, `unread` keeps the sender and lists only what is unread from them. The cursor stays in the sidebar,
+   so you can switch several in a row; they add up (`unread` and `last 2 weeks` is what is both). They stay on
+   when you open another sender, mailbox, view or the triage list, until you switch them off, and are off
+   again after a restart; each account has its own. The todo list (and any list searched with `is:flagged`)
+   ignores them, so a task can't hide behind `unread`; its bar says so. The badge of a filter that is off is
+   how many mails of the list on the right it would leave, of one that is on how many it leaves, counted over
+   the mails the list has loaded (`12+` when there are more pages); `unread` alone over a mailbox shows the
+   mailbox's unread count instead. A filter nvim can't check on a mail (`attachments`: himalaya's list doesn't
+   say which mails have one) has no badge while off. With filters on, the Senders list only who has mail they
+   leave, each with how many, and `most mail` orders by that (a dim line says `what the filters leave`); with
+   one nvim can't check on, they stay as without filters. Without any filter, the section says
+   `none: mailbox '*' in views` ([Saved views](#saved-views)).
    The Triage section (`Triage`, or `<account> triage` with several accounts) says when `inbox_triage` last ran
    (`sorted 14:02`, `inbox_triage never ran`), then one entry per group that has mail, *mark read*, *tasks*,
    *you decide*, *not sorted yet*, with how many; Enter opens the `triage` view with the cursor on that
@@ -154,14 +171,15 @@ Going through a mailbox
    and not only the 12 shown, with all matches listed; a mailbox's full name, matches flat. The line then reads
    `by most unread · /ji`, or `nothing matches /ji`. Lower case matches any case, a capital makes it exact.
    The narrowing stays through refreshes, opening a list and hiding the sidebar, until an empty `g/` clears
-   it; each account and each section has its own. The order is kept for the next nvim. Filters and Triage have
-   neither: `o` and `g/` only say so.
+   it; each account and each section has its own. The order is kept for the next nvim. Filters, Triage and
+   Views have neither: `o` and `g/` only say so.
 3. Enter on the first message, then one key per message: `e` done, `dd` not wanted, `r` / `a` and `:w` `s` to
    answer, `s` to do later, `U` to come back to, `M` to file it. `dd`, `U` and `M` open the next message (which
    marks nothing); after `e` or `s` the message stays in the reader, and `]]` goes on or skips one.
-4. What's starred is what's left to do: the `todo` view (`;@`, `inbox todo`; `starred` is the same) lists it,
+4. What's starred is what's left to do: the `todo` view (`;@`, `inbox todo`) lists it,
    in Gmail across every label. Go through it as through the inbox: Enter, answer, and `e` when the task is
-   finished, which there takes the star away too (in any list searched with `is:flagged`), as `e` completes
+   finished, which there takes the star away too (in any list whose own search has `is:flagged`; the `starred`
+   filter doesn't make a list one), as `e` completes
    one in Slack's Later ([slack](slack.md#reading-a-channel-and-searching)).
 
 Triage
@@ -210,18 +228,26 @@ watches the drafts folder, no `R` needed).
 
 Saved views
 ---
-A view is a mailbox with a search, saved under a name. Each Mac has its own set, in
-`~/.config/dotfiles/himalaya-views.lua`; a new Mac starts with `unread`, `triage`, `todo`, `starred` and
-`attachments`.
-1. `;@` lists the views first, as `★ gmail  unread`; Enter opens the mailbox with only what matches. In the
-   shell, `inbox unread` or `inbox posteo starred`; in nvim, `:Mail unread`.
-2. To save one: in a list, `g/` and the search, then `gS` and a name. It's added to this Mac's
-   `himalaya-views.lua` as a line.
+A view is a mailbox with a search, saved under a name; a filter is a search alone, switched on and off over
+whatever list is open. Both are lines of `~/.config/dotfiles/himalaya-views.lua`, each Mac its own:
+`{ name, account, mailbox, search[, kind] }`, and a line whose mailbox is `'*'` is a filter. A new Mac starts
+with the filters `unread`, `starred`, `attachments` and `last 2 weeks` and the views `triage` and `todo` for
+each account (and Posteo's `Services unread`).
+1. `;@` lists the views first, as `★ gmail  todo`, then the filters, as `○ gmail  unread`; Enter on a view
+   opens its mailbox with only what matches, on a filter the inbox with that filter alone on. In the shell,
+   `inbox unread` or `inbox posteo todo`; in nvim, `:Mail unread`.
+2. To save one: in a list, `g/` and the search (and any filters switched on), then `gS` and a name. What the
+   list shows, its mailbox and the whole search, is added to this Mac's `himalaya-views.lua` as a line.
 3. To change or drop one, edit that line: name, account, mailbox, search, and `'triage'` last for a list grouped
    by [Triage](#triage)'s suggestions, or `'todo'` last for the view tasks land in. The sidebar lists those two
-   under Triage and every other view under Filters; each still opens by name (`:Mail <name>`, `inbox <name>`,
+   under Triage and every other view under Views; each still opens by name (`:Mail <name>`, `inbox <name>`,
    `;@`). A new Mac gets the `todo` field on its `todo` views, but a Mac's own `himalaya-views.lua` is never
-   rewritten: add `, 'todo'` to the `todo` line by hand, or it stays under Filters.
+   rewritten: add `, 'todo'` to the `todo` line by hand, or it stays under Views.
+4. To make a filter, write `'*'` as the mailbox: `{ 'unread', 'gmail', '*', 'is:unread' }`. Any search works
+   (`'from:@example.com'`, `'tag:work'`); its name is what the sidebar and the bar show, unique in its account.
+   A Mac set up before filters has views instead: an old `unread` view (`'inbox', 'is:unread'`) becomes a
+   filter by changing `'inbox'` to `'*'`. A view that searches a mailbox of its own (`starred` in the archive,
+   `Services unread`) is worth keeping as a view; a `starred` filter next to it needs another name.
 
 Reading from a store
 ---
@@ -259,14 +285,14 @@ Everywhere in nvim:
 
 | Key | Does |
 |---|---|
-| `;@` | pick a saved view or a mailbox of any account and list it |
+| `;@` | pick a saved view, a filter (the inbox with it alone on) or a mailbox of any account and list it |
 | `,@` | write a new message (asks the account, outside a list) |
 
 In the sidebar (`C-w h`, `;?` lists them):
 
 | Key | Does |
 |---|---|
-| `Enter` / `l` | open the entry as the list on the right (a section: fold it) |
+| `Enter` / `l` | open the entry as the list on the right (a section: fold it; a filter: switch it on or off, the list on the right asked again where it is, the cursor staying in the sidebar) |
 | `o` | the section's next order, wrapping (Senders, mailboxes), kept for the next nvim |
 | `g/` | narrow the section by text, live; it stays until an empty `g/` (Senders, mailboxes) |
 | `R` | read the counts again |
@@ -285,8 +311,8 @@ In a list and in the reader (`;?` lists them):
 | `M` | move to a mailbox of the same account, picked from the list (Gmail: a label; the archive is All Mail); then the next message |
 | `s` | a task: star and mark read (all starred already: unstar); the reader keeps showing it and the cursor stays, as after `e` |
 | `U` | not done: mark unread; then the next message |
-| `g/` | search the mailbox |
-| `gS` | save the search as a view, for `;@`, `:Mail` and `inbox` |
+| `g/` | search the mailbox (the filters that are on stay on top of it) |
+| `gS` | save what the list shows (its search and the filters that are on) as a view, for `;@`, `:Mail` and `inbox` |
 | `u` | undo the last `e`, `s`, `U`, `M` or `dd` (ten deep, while nvim runs): the flags go back to what each message had, a moved or deleted one is found in the mailbox it went to by its Message-ID and moved back, and triage's suggestion and the task's title and note come back; not a message deleted from the trash |
 | `za` / `zR` / `zM` | open or fold the thread or run under the cursor / open every one / fold every one (list) |
 | `R` | reload the list |
@@ -308,8 +334,8 @@ Commands
 ---
 | Command | What it does |
 |---|---|
-| `inbox [<account>] [<view> \| <mailbox>]` | the default account's inbox, or another account, a saved view or a mailbox, in nvim |
-| `:Mail [<account>] [<view> \| <mailbox>]` | the same inside nvim |
+| `inbox [<account>] [<view> \| <filter> \| <mailbox>]` | the default account's inbox, or another account, a saved view, the inbox with a filter on, or a mailbox, in nvim |
+| `:Mail [<account>] [<view> \| <filter> \| <mailbox>]` | the same inside nvim |
 | `inbox_triage [mail\|slack] [--dry-run] [--max <n>] [--budget <usd>] [--model <m>] [--again]` | sort the new unread mail and Slack conversations: one Claude call, no tools, capped; prints what it sent and spent ([Triage](#triage)) |
 | `inbox_triage --log` | the past runs, their tokens and cost, and this month's totals |
 | `himalaya -a <account> …` | any command for that account; without `-a`, the default one |
@@ -334,11 +360,11 @@ Config
 | this Mac's triage rules | `~/.config/dotfiles/inbox-rules.md` (from `config/machine/inbox-rules.md`) | plain-word rules put before the batch |
 | triage in nvim | `config/nvim/lua/user/messages/triage.lua` | shared with Slack: reads the suggestions, orders a list into groups with a heading each, counts them for the sidebar's Triage section, `ip` / `ap` select a group, and on `e` / `s` removes the suggestion and logs a disagreement to `overrides.log` |
 | the tasks in nvim | `config/nvim/lua/user/messages/tasks.lua` | shared with Slack: what's kept about a task (triage's title and ask, your `,n` note) in `~/.local/state/inbox-tasks/tasks/`, the agent's drafts in `~/.local/state/inbox-tasks/agent/drafts/`, a row's label, and `p`'s prompt file for `agent_inbox`; its top comment describes the files |
-| nvim's mail | `config/nvim/lua/user/himalaya/` | `mail.lua` the lists, reader and writing; `senders.lua` who sent a mail and what kind it is, from the envelope alone (a row's sender name, a folded run's subject, the sidebar's Senders and a sender's list grouped by kind; nothing in it asks himalaya); `keymaps.lua` the keys; `config.lua` `:Mail` and the colours (`MailSubject` bold, `MailUnread`, `MailToMe` and `MailNew` in the mentions' colour, the rest links to the theme's groups) |
+| nvim's mail | `config/nvim/lua/user/himalaya/` | `mail.lua` the lists, reader and writing; `senders.lua` who sent a mail and what kind it is, from the envelope alone (a row's sender name, a folded run's subject, the sidebar's Senders and a sender's list grouped by kind; nothing in it asks himalaya); `filters.lua` the filters' part that asks nothing: a list's search with the filters added, which terms a mail matches for the counts (flags, `has:attachment` where the mail says, `date:`), the views file split into filters and views; `keymaps.lua` the keys; `config.lua` `:Mail` and the colours (`MailSubject` bold, `MailUnread`, `MailToMe` and `MailNew` in the mentions' colour, the rest links to the theme's groups) |
 | the sidebar's orders | `~/.local/state/nvim/messages/sidebar.json` | written by `user/messages/sidebar.lua` when `o` changes a section's order, shared with Slack: `{ "mail": { "<section key>": "<order>" } }`, the key naming the account; read at first use, a missing or broken file meaning every default and an order a section no longer has its default. The search text is kept in memory only |
-| what nvim keeps of mail | the messages cache, `~/.cache/nvim/messages/mail/<account>/` | written by `mail.lua` through `user/messages/cache.lua` (directories mode 700, files 600), one file per key: `list:<mailbox>:<search>` (the first page of each list's last answer: senders, subjects, flags, no bodies), `visit:list:…` (the newest mail the list had shown, for the new line), `boxes` (the sidebar's mailboxes and counts), `senders` (the Senders section: each sender's name, address, unread and total, not the mails), `me` (the account's own address); and `files/` with the attachments `gf` downloaded. A message's text is kept in memory only, for the 30 read last. `:Messages clear-cache mail` empties it |
+| what nvim keeps of mail | the messages cache, `~/.cache/nvim/messages/mail/<account>/` | written by `mail.lua` through `user/messages/cache.lua` (directories mode 700, files 600), one file per key: `list:<mailbox>:<search>` (the first page of each list's last answer: senders, subjects, flags, no bodies), `visit:list:…` (the newest mail the list had shown, for the new line), `boxes` (the sidebar's mailboxes and counts), `senders` (the Senders section: the sender, date and flags of the inbox's newest 200 mails, no subject or recipients, so the tally can follow the filters; an entry from before filters is dropped and asked again), `me` (the account's own address); and `files/` with the attachments `gf` downloaded. A message's text is kept in memory only, for the 30 read last. `:Messages clear-cache mail` empties it |
 | how messages look | `config/nvim/lua/user/messages/` | shared with Slack ([slack](slack.md#config)): `markdown.lua` a mail's Markdown (or plain text) as styled text for the reader, `wrap.lua` lays it out in lines of a width; `look.lua` the initials, day lines, current-message bar, status line and winbar focus; `sidebar.lua` and `keymaps.lua` the sidebar, its keys, and the orders and searches of its sections (mail's part is at the end of `mail.lua`: views, mailboxes, counts, what each order sorts by); `config.lua` their colours, made from the theme's |
-| this Mac's views | `~/.config/dotfiles/himalaya-views.lua` (from `config/machine/himalaya-views.lua`) | the saved views, one `{ name, account, mailbox, search[, 'triage' | 'todo'] }` per line, read by nvim's mail each time and added to by `gS`; a view of an account this Mac doesn't have is left out |
+| this Mac's views and filters | `~/.config/dotfiles/himalaya-views.lua` (from `config/machine/himalaya-views.lua`) | the saved views, one `{ name, account, mailbox, search[, 'triage' | 'todo'] }` per line, and the filters, `{ name, account, '*', search }`, read by nvim's mail each time and added to by `gS`; a line of an account this Mac doesn't have is left out. Which filters are on is kept in memory only, per account |
 
 To look out for
 ---
@@ -461,7 +487,7 @@ Decisions
   was. `g/` is the lists' search that narrows and stays, `o` has no family to join (no other list has orders).
   The provider sorts and narrows, not the sidebar, since only it has the whole tally and the counts; the order
   is remembered across restarts because it is a taste, the search is not because it is a question of the
-  moment. Filters and Triage have no orders: they are your own order and what `inbox_triage` made.
+  moment. Filters, Triage and Views have no orders: they are your own order and what `inbox_triage` made.
 - **A sidebar of views and mailboxes, `;@` for any**: the sidebar shows what to look at (views, what triage
   left, unread counts) and `;@` picks any mailbox by name, so neither does the other's job
   ([design](design.md#one-tool-per-job)). Triage and todo are sections of their own, not lines among the views:
@@ -471,6 +497,19 @@ Decisions
   The counts come from `mailbox list --counts`, asked after the names and not more than once a minute per
   account (one IMAP STATUS per mailbox is slow); the list itself isn't refreshed by a timer, so the counts
   aren't either.
+- **Filters are switches, not views**: a list is a place (a mailbox, a sender, the triage list, a view) and
+  the filters on top of it. As views, picking `unread` replaced the list and threw away the sender you were
+  on; as switches, it narrows what you are looking at and stays when you move on, the way a filter works
+  anywhere else. They add to the search himalaya is asked rather than hide rows in nvim, so a list of the
+  unread is all of them, not the unread of the 50 loaded. They are kept per account and not across a
+  restart: a filter left on from yesterday would hide mail without your noticing. The todo list ignores them
+  for the same reason, and what a key does (`e` finishing a task) still goes by the place, so switching on
+  `starred` doesn't make `e` take stars away. A filter is a views line with the mailbox `'*'`, as a Slack
+  view's workspace already is: one file for both, which you edit yourself, an old file keeps working (its
+  lines stay views), and any search can be a filter rather than a set built into nvim. The counts come from
+  what nvim already has (the list's loaded mails, the 200 the Senders tally) and are marked as a lower bound
+  where there are more pages: one more search per filter just for a badge would be one more IMAP round trip
+  each.
 - **Senders grouped by the subject's shape**: himalaya's envelopes give the sender, subject, date and flags,
   nothing of the headers or the body, and a mail's body for each of a sender's mails would be one read per
   mail. So a kind is read from the subject (`senders.types`): a tag in brackets at its start, the words before

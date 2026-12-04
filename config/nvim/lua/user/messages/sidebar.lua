@@ -10,11 +10,14 @@
 --                        shows, a table of functions the tool owns:
 --                          title()     the bar above it, asked again at each refresh
 --                          sections()  { { name, note, key, orders, entries = { { id, text, badge, mentions,
---                                      unread, current, open } } } }: note a dim line under the header
+--                                      unread, current, open, stay } } } }: note a dim line under the header
 --                                      (loading…), badge the count as text, mentions true to colour it as a
 --                                      mention, unread true to make the entry bold, current true for the list
 --                                      on the right, open() what Enter does (it opens the list in the right
---                                      window). key and orders make a section a list you can order and
+--                                      window); stay true for an entry that is a switch (mail's filters): open()
+--                                      changes the list on the right without opening another, and the focus
+--                                      stays in the sidebar, on the entry, so several can be flipped in a row
+--                                      (the provider draws the switch's state in its text). key and orders make a section a list you can order and
 --                                      search: key is a stable id of the section (it doesn't change with its
 --                                      name; give the account or workspace in it), orders the names of its
 --                                      orders, the first the default. The sidebar then writes a dim line under
@@ -349,7 +352,11 @@ function M.activate()
   local b, row = here()
   if not row then return end
   if row.header then return vim.cmd('normal! za') end
-  if row.entry and row.entry.open then row.entry.open() end
+  if row.entry and row.entry.open then
+    row.entry.open()
+    -- a switch keeps the focus here, whatever open() did with the windows
+    if row.entry.stay and b.win and vim.api.nvim_win_is_valid(b.win) then vim.api.nvim_set_current_win(b.win) end
+  end
 end
 
 -- redraw(b): the sidebar b drawn again with the cursor kept on its entry (else its section's header), and
