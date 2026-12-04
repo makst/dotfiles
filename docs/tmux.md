@@ -226,7 +226,7 @@ sends for you, see [ghostty](ghostty.md).
 | `C-a w` | `cmd+j` | [tree](#tree) of sessions and windows, with previews: the quickest way to switch to any of them; `d` kills, `r` renames, `a` lists the [saved arrangements](#saved-arrangements) to save every session |
 | `C-a a` | `cmd+shift+j` | the coding agents only (Claude Code, Codex), in a popup: most urgent first, each with its state and what it's working on, and a live preview of its screen. Opens in normal mode: `j`/`k` move, `/` filters ([picker keys](#picker-keys)) |
 | `C-a g` | `cmd+g` | your pull requests and GitHub notifications in a popup, most urgent first, with checks or the thread in the preview ([github](github.md#keys)) |
-| `C-a i` | `cmd+i` | what runs on the infrastructure in a popup: teams, their services with health, a service's pods; logs, a shell, Argo CD, metrics ([infra](infra.md#keys)). Replaces tmux's own `prefix i` (the window's info) |
+| `C-a i` | `cmd+i` | what runs on the infrastructure in a popup: teams, their services with health, a service's pods, one environment at a time (`[ ]`); logs, a shell, Argo CD, metrics ([infra](infra.md#keys)). Replaces tmux's own `prefix i` (the window's info) |
 | `C-a A` | `cmd+shift+space` | the next agent that needs you, in any session: waiting ones first, then done ones; again for the one after; `cmd+0` back, or `cmd+shift+0` from another session |
 | `C-a /` | `cmd+f` | search the scrollback upwards (`n` / `N` for more) |
 | `C-a ,` / `C-a $` | `cmd+r` / `cmd+shift+r` | rename the window / session. The prompt opens in the status bar with the current name; `C-u` clears it |

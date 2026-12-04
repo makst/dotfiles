@@ -282,6 +282,8 @@ A "–" cell means the layer has no such key. Where the reason isn't in the cell
 splitting and closing differ in letter from layer to layer (`,sv` / `cmd+d`, `,q` / `cmd+w`) because
 `cmd+d` and `cmd+w` are the Mac's own keys for them, which Ghostty hands to tmux.
 `C-Space` goes to tmux in every pane, nvim's too, so nvim's completion opens with `Tab` instead.
+A picker with tabs above its list joins the `[` / `]` and `1`…`9` rows without a modifier, in normal mode:
+the environments of `cmd+i` ([infra](infra.md#keys)).
 In zsh's completion list (fzf-tab), `[` / `]` go to the previous / next group of completions.
 `[[` / `]]` go to the previous / next item of a reader, as vim's go from section to section: a message in mail
 and Slack, a command's prompt in tmux's copy mode and in the history `C-a v` opens in nvim.

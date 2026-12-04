@@ -1,18 +1,20 @@
 #!/usr/bin/env zsh
 # Usage: infra [fzf options]
-# What runs on the infrastructure, in a picker (docs/infra.md): the teams, then a team's services in each
-# environment, then a service's pods and resources, from the catalog (config/infra/catalog) and, for the pods,
-# kubectl at the time. l or Enter goes into a line, h back out; on a pod Enter follows its logs, on another
+# What runs on the infrastructure, in a picker (docs/infra.md): the teams, then a team's services, then a
+# service's pods and resources, from the catalog (config/infra/catalog) and, for the pods, kubectl at the time;
+# all in one environment, picked by the tabs above the list: [ and ] switch to the previous / next, 1-9 by
+# number. l or Enter goes into a line, h back out; on a pod Enter follows its logs, on another
 # resource it opens its manifest in nvim. On a service or anything in it: t follows the logs of its pods (on
 # a pod that pod's, on a Deployment or other workload that one's), s opens a shell in one, o opens it in
 # Argo CD, m its metrics, c the repo's tmux session, f starts an agent that looks into it; R runs the catalog
 # again. The footer lists the keys that work at the level
-# shown: on the teams, only l and R. Each opens in a new tmux window of this session; o and
+# shown: on the teams, only l, [ ] and R. Each opens in a new tmux window of this session; o and
 # m in the browser, through the url templates in ~/.config/dotfiles/infra.json. Keys as in every picker
 # (config/tmux/picker.zsh): it opens in normal mode, j/k move, / filters. Bound to prefix i (cmd+i,
 # config/tmux/tmux.conf); arguments go to fzf. `infra --list [key]` prints the lines of a level, for fzf's
-# reload; --preview, --enter, --back, --landing, --refresh, --logs, --shell, --url, --code and --agent take a
-# line's key and are the keys' actions; --keys prints the footer's keys for the level shown.
+# reload; --preview, --enter, --back, --env, --landing, --refresh, --logs, --shell, --url, --code and --agent
+# take a line's key and are the keys' actions; --keys prints the footer's keys for the level shown. The
+# environment shown is in $INFRA_ENV, a file --env writes (empty: the first tab).
 #
 # A line's key is the path to it, "|"-separated, nothing a shell would read (fzf puts it into the keys'
 # commands): T|<team>, S|<team>|<app>, R|<team>|<app>|<kind>|<name>. <team> is - for services no team owns,
@@ -63,23 +65,65 @@ jq_lib='
   def grey: "\u001b[90m\(.)\u001b[0m";
   def owned($team): if $team == "-" then .teams == [] else .teams | index($team) end;'
 
-# list [key]: the lines of the level a key goes into: the teams without one, a team's services, a service's
-# pods and resources
+# envs: the environments, one per line, in the tabs' order: as infra.json's clusters name them, the ones
+# called prod… last, so the picker opens on another; then any only the catalog has
+envs() {
+  local order=$(jq -c '[.clusters[]?.env]' $config 2> /dev/null)
+  jq -r --argjson order "${order:-[]}" '[.services[].env] | unique
+    | sort_by(test("^prod"), (. as $e | $order | index($e)) // 99, .) | .[]' $catalog
+}
+
+# current_env: the environment shown, which --env writes to $INFRA_ENV; the first tab until then
+current_env() {
+  if [[ -s $INFRA_ENV ]]; then print -r -- "$(<$INFRA_ENV)"; else envs | head -1; fi
+}
+
+# tabs: the header above the list, a tab per environment with its number, the one shown filled: red when it
+# is a prod… one, as a shell or a restart there is real
+tabs() {
+  local now=$(current_env) e out=
+  local -i i=0
+  for e in ${(f)"$(envs)"}; do
+    i+=1
+    if [[ $e != $now ]]; then out+=$'\e[90m'" $i $e "$'\e[0m'
+    elif [[ $e == prod* ]]; then out+=$'\e[41;97;1m'" $i $e "$'\e[0m'
+    else out+=$'\e[44;30;1m'" $i $e "$'\e[0m'
+    fi
+    out+=' '
+  done
+  print -rn -- "$out "$'\e[90m''[ ] switch'$'\e[0m'
+}
+
+# moved <key>: the same team or service in the environment now shown, as a key; empty when it has none there
+moved() {
+  local -a f=("${(@ps:|:)1}")
+  case $f[1] in
+    (T) jq -e --arg team $f[2] --arg env "$(current_env)" "$jq_lib"'
+          any(.services[]; .env == $env and owned($team))' $catalog > /dev/null && print -r -- $1 ;;
+    (S) local app=$(jq -r --arg team $f[2] --arg app $f[3] --arg env "$(current_env)" "$jq_lib"'
+          (.services[] | select(.app == $app) | .name) as $name
+          | first(.services[] | select(.env == $env and .name == $name and owned($team)) | .app) // ""' $catalog)
+        [[ -n $app ]] && print -r -- "S|$f[2]|$app" ;;
+  esac
+}
+
+# list [key]: the lines of the level a key goes into, in the environment shown: the teams without one, a
+# team's services, a service's pods and resources
 list() {
   local -a f=("${(@ps:|:)1}")
   case $f[1] in
     ('')
-      jq -r "$jq_lib"'
-        [.services[] | (.teams | if . == [] then ["-"] else . end)[] as $t | {t: $t, h: .health, n: .name}]
+      jq -r --arg env "$(current_env)" "$jq_lib"'
+        [.services[] | select(.env == $env) | (.teams | if . == [] then ["-"] else . end)[] as $t | {t: $t, h: .health, n: .name}]
         | group_by(.t) | map({t: .[0].t, n: (map(.n) | unique | length), bad: map(select(.h != "Healthy")) | length})
         | sort_by(.t == "-", .t) | (map(.t | length) | max) as $w | .[]
         | "T|\(.t)\t\(if .t == "-" then "no team" else .t end | pad($w))  \("\(.n) services" | grey)"
           + (if .bad > 0 then "  \u001b[33m\(.bad) not healthy\u001b[0m" else "" end)' $catalog ;;
     (T)
-      jq -r --arg team $f[2] "$jq_lib"'
-        [.services[] | select(owned($team))] | sort_by(.name, .env)
-        | (map(.name | length) | max) as $w | (map(.env | length) | max) as $e | .[]
-        | "S|\($team)|\(.app)\t\(.name | pad($w))  \(.env | pad($e))  \u001b[\(.health | colour)m●\u001b[0m \(.health)"
+      jq -r --arg team $f[2] --arg env "$(current_env)" "$jq_lib"'
+        [.services[] | select(.env == $env and owned($team))] | sort_by(.name)
+        | (map(.name | length) | max) as $w | .[]
+        | "S|\($team)|\(.app)\t\(.name | pad($w))  \u001b[\(.health | colour)m●\u001b[0m \(.health)"
           + (if .sync != "Synced" then "  \u001b[33m\(.sync)\u001b[0m" else "" end)
           + "  \("\(.version)  \(.deployed | ago)" | grey)"' $catalog ;;
     (S)
@@ -158,10 +202,18 @@ workloads() {
 if [[ $1 == --keys ]]; then
   # the level shown is what --enter or --back last went to ($INFRA_SHOWN; empty: the teams, where only l and
   # R do anything)
-  if [[ -s $INFRA_SHOWN ]]; then
-    print -r -- 'l opens · h back · t logs · s shell · o Argo CD · m metrics · c code · f agent · R reload'
+  # in a team, how many of its services run only in other environments
+  local shown=$(<$INFRA_SHOWN) elsewhere=
+  if [[ $shown == T\|* ]]; then
+    elsewhere=$(jq -r --arg team ${shown#T|} --arg env "$(current_env)" "$jq_lib"'
+      [.services[] | select(owned($team))] | (map(select(.env == $env) | .name) | unique) as $here
+      | [.[] | .name | select(IN($here[]) | not)] | unique | length' $catalog)
+    (( elsewhere )) && elsewhere=" · +$elsewhere not in $(current_env)" || elsewhere=
+  fi
+  if [[ -n $shown ]]; then
+    print -r -- "l opens · h back · [ ] env · t logs · s shell · o Argo CD · m metrics · c code · f agent · R reload$elsewhere"
   else
-    print -r -- 'l opens · R reload'
+    print -r -- 'l opens · [ ] env · R reload'
   fi
   exit 0
 fi
@@ -205,7 +257,33 @@ case $1 in
         [[ ${line%%$'\t'*} == $want ]] && { at=$i; break }
       done
     fi
-    print -r -- "change-border-label( infra${shown:+ › ${${shown#*|}//|/ › }} )+pos($at)"
+    # the frame's label: the environment, in its tab's colour, and the path to the level
+    local now=$(current_env) colour=34
+    [[ $now == prod* ]] && colour=31
+    local label=" infra · "$'\e['"$colour;1m$now"$'\e[0m'"${shown:+ › ${${shown#*|}//|/ › }} "
+    print -r -- "change-header($(tabs))+change-border-label($label)+pos($at)"
+    exit 0 ;;
+  --env)
+    # to another environment ($3: next, prev or its number), on the same team or service where it runs there,
+    # else on the level above; the filter goes, as on --enter, as it would hide the new lines
+    local -a all=("${(@f)$(envs)}")
+    local now=$(current_env)
+    local -i i=${all[(ie)$now]}
+    case $3 in
+      (next) i=$(( i % $#all + 1 )) ;;
+      (prev) i=$(( (i - 2 + $#all) % $#all + 1 )) ;;
+      (*) i=$3 ;;
+    esac
+    (( i >= 1 && i <= $#all )) && [[ $all[i] != $now ]] || exit 0
+    print -rn -- $all[i] > $INFRA_ENV
+    local was=$(<$INFRA_SHOWN) shown want
+    shown=$(moved "$was")
+    [[ -z $shown && $was == S\|* ]] && shown=$(moved "$(parent $was)")
+    want=$(moved "$2")
+    [[ $(parent "$want") == $shown ]] || want=
+    print -rl -- "$shown" "$want" > $INFRA_LANDING
+    print -rn -- "$shown" > $INFRA_SHOWN
+    print -r -- "clear-query+reload-sync($self --list '$shown')"
     exit 0 ;;
   --refresh)
     ${0:A:h}/catalog > /dev/null || say "catalog: $(<${catalog:h}/error)"
@@ -300,10 +378,22 @@ fi
 export INFRA_LANDING=$(mktemp -t infra-landing) || exit 1
 # the key of the level shown, written by --enter and --back for --keys: empty on the teams
 export INFRA_SHOWN=$(mktemp -t infra-shown) || exit 1
+# the environment shown, written by --env; empty: the first tab
+export INFRA_ENV=$(mktemp -t infra-env) || exit 1
+# the first load sets the frame's label with the environment, as --enter's do
+print -l '' '' > $INFRA_LANDING
+# [ ] and 1-9 switch the environment, as they switch windows in tmux and workspaces in AeroSpace
+local -a by_number
+local -i n count=$(envs | wc -l)
+for (( n = 1; n <= count && n <= 9; n++ )); do
+  by_number+=("${n}:alt-${n}")
+  set -- --bind "alt-${n}:transform:$self --env {1} ${n}" "$@"
+done
 # t s o m c f R act on the line's service (h and l move between levels); in normal mode only, as picker's --keys
 choice=$(list | picker infra \
-  --keys l:alt-l,h:alt-h,t:alt-t,s:alt-s,o:alt-o,m:alt-m,c:alt-c,f:alt-f,R:alt-r \
-  --keys-of "$self --keys" \
+  --keys "l:alt-l,h:alt-h,t:alt-t,s:alt-s,o:alt-o,m:alt-m,c:alt-c,f:alt-f,R:alt-r,[:alt-p,]:alt-n,${(j:,:)by_number}" \
+  --keys-of "$self --keys" --header="$(tabs)" --header-first \
+  --bind "alt-n:transform:$self --env {1} next" --bind "alt-p:transform:$self --env {1} prev" \
   --preview "$self --preview {1}" --preview-window "$picker_preview,wrap" \
   --bind "enter:transform:$self --enter {1}" --bind "alt-l:transform:$self --enter {1}" \
   --bind "alt-h:transform:$self --back {1}" --bind "load:+transform:$self --landing" \
@@ -314,5 +404,5 @@ choice=$(list | picker infra \
   --bind "alt-c:transform:[[ {1} == [SR]* ]] && echo \"become($self --code {1})\"" \
   --bind "alt-f:transform:[[ {1} == [SR]* ]] && echo \"become($self --agent {1})\"" \
   --bind "alt-r:transform:$self --refresh {1}" "$@")
-rm -f $INFRA_LANDING $INFRA_SHOWN
+rm -f $INFRA_LANDING $INFRA_SHOWN $INFRA_ENV
 exit 0

@@ -1,9 +1,10 @@
 Infrastructure
 ===
 
-What runs on the infrastructure, by team: `cmd+i` opens a picker of the teams, then a team's services in each
-environment with their health, then a service's pods and resources, and from any of them its logs, a shell,
-Argo CD, its metrics, its repo or an agent that looks into it. Behind it, `catalog` lists every service
+What runs on the infrastructure, by team: `cmd+i` opens a picker of the teams, then a team's services with
+their health, then a service's pods and resources, and from any of them its logs, a shell, Argo CD, its
+metrics, its repo or an agent that looks into it. A row of tabs on top picks the environment the whole list
+shows (`stg`, `prod`, …), and `[` / `]` switch it. Behind it, `catalog` lists every service
 deployed through Argo CD with the GitHub team that owns it, in one file the picker reads at once.
 
 What it is
@@ -58,11 +59,24 @@ Once per Mac
 Keys
 ---
 In the picker (`cmd+i`, `C-a i`), in normal mode; as in every picker, `/` filters and `jj` stops typing. The
-footer lists the keys that work at the level shown: on the teams only `l` and `R`, the rest once you are in a
-team.
+footer lists the keys that work at the level shown: on the teams only `l`, `[ ]` and `R`, the rest once you
+are in a team. In a team it also counts the services that run only in other environments (`+3 not in stg`).
+
+```
+╭─ infra · prod › fleet ───────────────────────────────────╮
+│   1 stg   2 mgmt   3 prod   [ ] switch                   │
+│ ❮ / to filter  24/24                                     │
+│ ▌ vehicle-api      ● Healthy  2.13.4  2d                 │
+```
+
+The tabs are the environments of the catalog, in the order `infra.json`'s clusters name them, with those
+whose name starts with `prod` last; the picker opens on the first, so never on prod, where `s` runs a real
+shell. The tab shown is filled, in red for a `prod…` one, and the frame's label names it in the same colour.
 
 | Key | Action |
 |---|---|
+| `[` / `]` | the previous / next environment, on the same team or service where it runs there, else on the level above; the filter is cleared, as on `l` |
+| `1`…`9` | the environment by its tab's number |
 | `l` / `Enter` | into the team or service, clearing the filter that found it; on a pod, follow its logs; on another resource, its manifest in nvim |
 | `h` | back out to the team or the teams, on the line you came from |
 | `t` | follow the logs, each line marked with its pod: of every pod of the service's workloads (Deployments, Rollouts, StatefulSets, DaemonSets); on a workload's line, of its pods only; on a pod, of that pod |
@@ -128,8 +142,11 @@ Decisions
   owners in CODEOWNERS are the ones GitHub already asks for reviews.
 - **One picker with levels, not three**: `l` and `h` go in and out as in nvim's file tree and mail's sidebar,
   so the way back is a key, not reopening the popup.
-- **A line per service and environment**, not one per service with a switch: prod and staging sit next to
-  each other, and each line's keys act on the environment it shows.
+- **One environment at a time, with tabs on top**, not a line per service and environment: with every
+  service in stg, prod and mgmt, a team's list was three lines a service, prod and staging interleaved, and
+  easy to act on the wrong one. Tabs over a chip in the frame's label (only names the one shown) or the
+  prompt (missed outside typing). `[` / `]` and the numbers, as for tmux windows and AeroSpace workspaces.
+  fzf can't recolour its frame while open, so prod's red is on the tab and the label.
 - **kubectl logs, not stern**: `kubectl logs -l … --prefix` follows every pod of a workload already; a service
   with several gets a kubectl each, in one window.
 - **No database key**: what a service's database is and how to reach it differs from one setup to the next
