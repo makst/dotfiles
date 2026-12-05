@@ -4,7 +4,8 @@ Infrastructure
 What runs on the infrastructure, by team: `cmd+i` opens a picker of the teams, then a team's services with
 their health, then a service's pods and resources, and from any of them its logs, a shell, Argo CD, its
 metrics, its other web pages (Cloud Console, Firebase, Logs Explorer, Error Reporting), its repo or an agent
-that looks into it. A row of tabs on top picks the environment the whole list
+that looks into it; and, to learn a service, a card about it and a tutor. A row of tabs on top picks the
+environment the whole list
 shows (`stg`, `prod`, …), and `[` / `]` switch it. Behind it, `catalog` lists every service
 deployed through Argo CD, and what runs on Google Cloud outside Kubernetes (Cloud Functions, Cloud Run, App
 Engine, Cloud SQL, Memorystore), with the GitHub team that owns it, in one file the picker reads at once.
@@ -48,6 +49,13 @@ What it is
   service a 2nd-generation one runs on too), a Cloud Run or App Engine service's, a database's or cache's
   instance. `t` follows it in a tmux window, `T` opens it in the Logs Explorer, the preview counts its
   errors, and `f`'s agent is told it.
+- **A card per service, to learn it.** `K` has Claude (Sonnet) write a card about the service: what it does
+  in the company, what calls it and what it calls, its data, owner, docs and past incidents, then the
+  technology under it and the ideas that matter when running it, with links. It reads the catalog, a clone of
+  the repo (or its README) and whatever company knowledge tools `infra.json` gives it, and changes nothing.
+  The card is written once, in the background, and kept for every environment; the preview shows its first
+  part, `K` again opens it whole, which marks the service ✓ learned. The ✓s add up per team, so "go through
+  all of them" is a list you can finish. `A` opens a tutor, a read-only Claude that starts from the card.
 - **What's this Mac's stays out of the repo**: the kubectl contexts, environment names and the web pages'
   addresses are in `~/.config/dotfiles/infra.json`, made from `config/machine/infra.json` (empty) by
   `setup_machine`.
@@ -97,6 +105,19 @@ Once per Mac
    one); the teams' footer counts the projects the search found that aren't there, so a new one gets
    noticed. `gcloud organizations list` gives the organisation's id. Check the access with
    `gcloud asset search-all-resources --scope=<scope> --asset-types=run.googleapis.com/Service --limit 3`.
+   For the cards (`K`), optionally a `cards` block: the model (default `sonnet`), the most one card may cost
+   in dollars (default 1), the company knowledge tools the writer may use, read-only ones only (their
+   names: ask a `claude -p` to list its `mcp__` tools), and what to tell it about them, which the tutor is
+   told too:
+   ```json
+   "cards": {
+     "model": "sonnet",
+     "budget": 1,
+     "tools": ["mcp__<server>__<search tool>", "mcp__<server>__<read tool>"],
+     "prompt": "Start with <tool>: it searches …"
+   }
+   ```
+   Without it, a card comes from the catalog and the repo only.
 4. `setup_infra`: links `~/.config/infra` and starts the LaunchAgent, which builds the catalog right away.
 
 Keys
@@ -130,8 +151,15 @@ shell. The tab shown is filled, in red for a `prod…` one, and the frame's labe
 | `m` | the service's metrics: a k8s one's dashboard (`urls.metrics`), a Google Cloud one's page in the Cloud Console |
 | `c` | the tmux session of the repo with its values (its clone among zoxide's directories) |
 | `f` | an agent (`agent`, in that clone) that looks into the service, told where it runs and to change nothing |
+| `K` | the service's card: the first time, Claude starts writing it in the background (about a minute; the line shows `…`, tmux says when it's there); after that it opens whole in glow, `q` back, and the service counts as ✓ learned |
+| `r` | Claude writes the card again (the old one stays until the new one is there, then as `<id>.prev.md`) |
+| `A` | a tutor about the service: Claude, read-only, in a new tmux window, in a clone of the repo when there is one; it starts from the card |
 | `R` | run the catalog again, then reload the list |
-| `ctrl+/` | the preview: a team's services; a service's state, resources, pods and the last hour's errors (how many, the newest three); a pod's last log lines; a resource as YAML |
+| `ctrl+/` | the preview: a team's services; a service's state, resources, its card's first part, pods and the last hour's errors (how many, the newest three); a pod's last log lines; a resource as YAML |
+
+After a service's name, its card: a green `✓` learned (`K` opened it), a grey `✓` written but not opened yet,
+`…` being written. The teams count their learned services (`✓ 3 learned`), and in a team the footer starts
+with `✓ 3/27 learned`.
 
 A team's list has a column for each service's kind: `k8s` (an Argo CD application), `fn` (a Cloud Functions
 codebase), `run` (Cloud Run), `gae` (App Engine), `sql`, `redis`. A Google Cloud service shows what it is made
@@ -140,10 +168,10 @@ of instead of Argo CD's health (`49 functions, 2 failed`, `21 regions, 3 preview
 member. On the teams, the footer counts the Google Cloud projects with services that `gcp.projects` doesn't
 list.
 
-`t`, `s`, `c` and `f` act on the line's service anywhere below the teams; `t`, `s` and a resource's manifest
-open a new tmux window in the session the picker opened from, where `ctrl+c` stops the logs and leaves a
-shell. What a key can't do (no workload, no running pod, no url) is said in tmux's message line for 4 seconds
-after the popup closes.
+`t`, `s`, `c`, `f`, `K`, `r` and `A` act on the line's service anywhere below the teams; `t`, `s`, `A` and a
+resource's manifest open a new tmux window in the session the picker opened from, where `ctrl+c` stops the
+logs and leaves a shell. What a key can't do (no workload, no running pod, no url) is said in tmux's message
+line for 4 seconds after the popup closes.
 
 Commands
 ---
@@ -164,6 +192,7 @@ Config
 | `cmd+i` | `config/ghostty/config` → `C-a i` in `config/tmux/tmux.conf` | opens the picker in a popup, at its full height |
 | This Mac's clusters | `~/.config/dotfiles/infra.json`, from `config/machine/infra.json` | the Argo CD cluster's context; each deploy cluster's environment name, context and other names; the web pages' url templates |
 | The catalog | `~/.local/state/infra/catalog.json` | one entry per application or Google Cloud service: kind, service, env, team, health, sync, version, last deploy, repo and folder, resources (a Google Cloud service's members, with region, state and owners); the projects not listed |
+| The cards | `~/.local/state/infra/cards/` | a card per service and kind (`k8s-<name>.md`, `function-<codebase>.md`, …), what its writer was told and said, which ones `K` opened (`learned`), and a line per card written with its cost (`runs.log`); the layout is in `config/infra/infra`'s top comment |
 | The last failure | `~/.local/state/infra/error` | `<date> <time> <reason>`, there only while the last run failed; `check_mac` reports it |
 | The LaunchAgent's errors | `~/.local/state/infra/catalog.log` | what a run printed to stderr |
 
@@ -192,6 +221,13 @@ To look out for
   late; a lapsed gcloud login shows gcloud's error there and in the preview (`gcloud auth login`).
 - `e` filters Error Reporting by the service's name through the page's address; if Google stops reading
   it, the page shows the whole project's errors.
+- A card costs real money: about $0.25 and 45 seconds on Sonnet, $0.02 on Haiku (`cards.model`), capped at
+  `cards.budget`; `runs.log` keeps each one's cost. Nothing writes cards ahead, only `K` and `r`.
+- A card says what its writer found, and can be wrong or out of date: it ends with the day it was written and
+  where it looked; `r` writes it again. It says which parts it couldn't check (a denied tool, no clone).
+- A list that is open when a card is done keeps showing `…` until it is loaded again (`l`, `h`, a tab).
+- The first `A` in a folder asks whether Claude Code may trust it: the repo's clone, or the cards folder for
+  a service without one.
 - `t` and `s` name no container: kubectl takes each pod's first, or the one its
   `kubectl.kubernetes.io/default-container` annotation names. A service's workloads differ in their containers,
   so one name for all of them fails on the others.
@@ -225,6 +261,15 @@ Decisions
 - **`o` a menu, `m`, `T` and `e` straight to a page**: a service has up to seven pages, too many for a key
   each; the ones used most keep one. `o o` opens the first, Argo CD for a k8s service, where `o` used to go.
   `T` is the bigger form of `t`, as `N` of `n`; `e` for errors was free.
+- **Cards on the first `K`, not ahead**: a few hundred services × a Sonnet run, mostly for services never
+  opened. Written in the background under the tmux server, so the popup stays usable and can close.
+- **One card per service, not per environment**: what a service does is the same in staging and prod.
+- **The writer can read, not act**: `claude -p` with Read, Grep and Glob, the knowledge tools named in
+  `infra.json`, no Bash and no edits, so a card never costs more than reading. ToolSearch stays on: without
+  it every MCP server's tools load up front, 500k tokens before the first word.
+- **✓ when the card is opened, not when it is written**: learned is what you read, and a grey ✓ shows the
+  cards still waiting.
+- **`A` for the tutor, not `a`**: `a` lists saved arrangements in `cmd+k`, `cmd+j` and `alt+w`.
 - **kubectl logs, not stern**: `kubectl logs -l … --prefix` follows every pod of a workload already; a service
   with several gets a kubectl each, in one window.
 - **No database key**: what a service's database is and how to reach it differs from one setup to the next

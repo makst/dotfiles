@@ -9,15 +9,26 @@
 # Logging), T opens them in the Logs Explorer, e in Error Reporting, s opens a shell in a pod, o a menu of
 # the line's web pages (o again: the first, Argo CD or the Cloud Console), m its metrics (Grafana; the Cloud
 # Console for Google Cloud), c the repo's tmux session, f starts an agent that looks into it; R runs the
-# catalog again. The footer lists the keys that work at the level shown: on the teams, only l, [ ] and R. t,
-# s and a manifest open in a new tmux window of this session; the pages in the browser, Argo CD's and the
+# catalog again. To learn a service: K its card, what it does at the company and the technology under it,
+# written by Claude the first time (in the background; the line shows … until it's there) and opened in full
+# the next, which marks the service ✓ learned; r writes the card again; A a tutor (Claude, read-only) about
+# it. The footer lists the keys that work at the level shown: on the teams, only l, [ ] and R. t, s, A and a
+# manifest open in a new tmux window of this session; the pages in the browser, Argo CD's and the
 # metrics' through the url templates in ~/.config/dotfiles/infra.json. Keys as in every picker
 # (config/tmux/picker.zsh): it opens in normal mode, j/k move, / filters. Bound to prefix i (cmd+i,
 # config/tmux/tmux.conf); arguments go to fzf. `infra --list [key]` prints the lines of a level, for fzf's
 # reload; --preview, --enter, --back, --env, --landing, --refresh, --logs, --shell, --pages, --open <letter>,
-# --code and --agent take a line's key and are the keys' actions; --tail <project> <filter> follows Cloud
-# Logging; --keys prints the footer's keys for the level shown. The environment shown is in $INFRA_ENV, a
-# file --env writes (empty: the first tab).
+# --code, --agent, --card, --card-again and --tutor take a line's key and are the keys' actions;
+# --card-write <key> writes a card (what --card starts in the background); --tail <project> <filter> follows
+# Cloud Logging; --keys prints the footer's keys for the level shown. The environment shown is in
+# $INFRA_ENV, a file --env writes (empty: the first tab).
+#
+# The cards, in ${XDG_STATE_HOME:-~/.local/state}/infra/cards/, one per service and kind, the same for every
+# environment (<id> is <kind>-<name>: k8s-vehicle-api, function-operations): <id>.md the card, <id>.prev.md
+# the one r replaced, <id>.writing (the time it started) while Claude writes it, <id>.log what the last
+# writing said, learned the ids of the cards K has opened, a line each, and runs.log a line per card written:
+# time, id, model, cost (USD), seconds. infra.json's cards block gives the writer company knowledge tools and
+# instructions (docs/infra.md).
 #
 # A line's key is the path to it, "|"-separated, nothing a shell would read (fzf puts it into the keys'
 # commands): T|<team>, S|<team>|<app>, R|<team>|<app>|<kind>|<name>[|<location>]. <team> is - for services no
@@ -28,6 +39,7 @@
 # key but s acts on them. Cloud Logging needs gcloud, signed in; a k8s service's needs its cluster's project
 # and GKE name in infra.json's clusters.
 source ${0:A:h}/../tmux/picker.zsh
+zmodload zsh/datetime
 
 # kubectl logs in to GKE through gke-gcloud-auth-plugin, in gcloud's own bin (zsh/.exports adds it for the
 # shells). The popup runs with the tmux server's PATH, which is as old as the server: one started before
@@ -36,8 +48,10 @@ gcloud_bin=${HOMEBREW_PREFIX:-/opt/homebrew}/share/google-cloud-sdk/bin
 [[ -d $gcloud_bin && ${path[(I)$gcloud_bin]} -eq 0 ]] && path+=($gcloud_bin)
 
 catalog=${XDG_STATE_HOME:-$HOME/.local/state}/infra/catalog.json
+cards=${catalog:h}/cards
 config=${INFRA_CONFIG:-$HOME/.config/dotfiles/infra.json}
 self=${0:A}
+glow_style=${0:A:h}/../glow/ansi.json
 
 # key <key>: sets level, team, app, kind, name and loc from a line's key, and, for a service, the catalog's
 # fields: svc (its JSON), sname, skind (k8s, function, run, …), env, ctx, ns, repo and project
@@ -173,6 +187,55 @@ errors() {
   jq -r --argjson short true ".[:3] | $log_jq" <<< $json
 }
 
+# card_id: the line's service's card, as the cards folder names it (the top comment); jq_lib's card_id is the
+# same for the lists
+card_id() { print -r -- "$skind-${sname//[\/ ]/_}" }
+
+# card_states: every card's state as JSON, for the lists' marks: {"<id>": "learned" | "card" | "writing"}
+card_states() {
+  setopt local_options bare_glob_qual
+  local f
+  local -A s
+  for f in $cards/*.md(N); do [[ $f == *.prev.md ]] || s[${f:t:r}]=card; done
+  if [[ -r $cards/learned ]]; then
+    for f in ${(f)"$(<$cards/learned)"}; do [[ ${s[$f]-} == card ]] && s[$f]=learned; done
+  fi
+  for f in $cards/*.writing(N); do s[${f:t:r}]=writing; done
+  for f in ${(k)s}; do print -r -- "$f"$'\t'"$s[$f]"; done |
+    jq -Rn '[inputs | split("\t") | {(.[0]): .[1]}] | add // {}'
+}
+
+# card_part: the preview's part about the card: its "In this company" part (K opens the rest), or that it is being
+# written, or that K writes one
+card_part() {
+  local id=$(card_id)
+  if [[ -e $cards/$id.writing ]]; then
+    print -r -- $'\e[90m'"Claude is writing its card, $(( EPOCHSECONDS - $(<$cards/$id.writing) )) s so far"$'\e[0m'
+  elif [[ -r $cards/$id.md ]]; then
+    local part=$(awk '/^## In general/ { exit } { print }' $cards/$id.md)
+    if (( $+commands[glow] )); then
+      glow -s $glow_style -w ${FZF_PREVIEW_COLUMNS:-80} - <<< $part
+    else
+      print -r -- $part
+    fi
+    print -r -- $'\e[90m'"K: the whole card"$'\e[0m'
+  else
+    print -r -- $'\e[90m'"K: Claude writes a card about it (about a minute)"$'\e[0m'
+  fi
+}
+
+# card_start <key>: starts writing the line's service's card in the background, under the tmux server so it
+# outlives the popup; the list then marks it … until it's there. The server has its own environment: the
+# folders this picker was given go along
+card_start() {
+  local id=$(card_id)
+  [[ -e $cards/$id.writing ]] && return
+  mkdir -p $cards
+  print -r -- $EPOCHSECONDS > $cards/$id.writing
+  tmux run-shell -b "XDG_STATE_HOME=${(q)catalog:h:h} INFRA_CONFIG=${(q)config} ${(q)self} --card-write ${(q)1} \
+> /dev/null 2>&1"
+}
+
 # kind_name <kind>: the catalog's kind, as a person says it
 kind_name() {
   case $1 in
@@ -207,6 +270,11 @@ jq_lib='
       else "\($s / 86400 | floor)d" end end;
   def grey: "\u001b[90m\(.)\u001b[0m";
   def owned($team): if $team == "-" then .teams == [] else .teams | index($team) end;
+  # the card of the service, as card_id names it; its mark: ✓ learned (K opened it), a grey ✓ written but not
+  # opened, … being written ($cards: card_states); one column wide, a space without a card
+  def card_id: "\(.kind // "k8s")-\(.name | gsub("[/ ]"; "_"))";
+  def card_mark($cards): {learned: "\u001b[32m✓\u001b[0m", card: "\u001b[90m✓\u001b[0m",
+    writing: "\u001b[90m…\u001b[0m"}[$cards[card_id] // "-"] // " ";
   # a service needing a look: Unknown is what Cloud Run and App Engine always are (Asset Inventory gives
   # them no state), so it counts as fine
   def bad: .health | IN("Healthy", "Unknown") | not;
@@ -274,18 +342,20 @@ list() {
   local -a f=("${(@ps:|:)1}")
   case $f[1] in
     ('')
-      jq -r --arg env "$(current_env)" "$jq_lib"'
+      jq -r --arg env "$(current_env)" --argjson cards "$(card_states)" "$jq_lib"'
         [.services[] | select(.env == $env) | (.teams | if . == [] then ["-"] else . end)[] as $t
-          | {t: $t, bad: bad, n: .app}]
-        | group_by(.t) | map({t: .[0].t, n: (map(.n) | unique | length), bad: map(select(.bad)) | length})
+          | {t: $t, bad: bad, n: .app, learned: ($cards[card_id] == "learned")}]
+        | group_by(.t) | map({t: .[0].t, n: (map(.n) | unique | length), bad: map(select(.bad)) | length,
+            learned: map(select(.learned) | .n) | unique | length})
         | sort_by(.t == "-", .t) | (map(.t | length) | max) as $w | .[]
         | "T|\(.t)\t\(if .t == "-" then "no team" else .t end | pad($w))  \("\(.n) service\(if .n == 1 then "" else "s" end)" | grey)"
+          + (if .learned > 0 then "  \u001b[32m✓\u001b[0m \("\(.learned) learned" | grey)" else "" end)
           + (if .bad > 0 then "  \u001b[33m\(.bad) not healthy\u001b[0m" else "" end)' $catalog ;;
     (T)
-      jq -r --arg team $f[2] --arg env "$(current_env)" "$jq_lib"'
+      jq -r --arg team $f[2] --arg env "$(current_env)" --argjson cards "$(card_states)" "$jq_lib"'
         [.services[] | select(.env == $env and owned($team))] | sort_by(.name, .kind)
         | (map(.name | length) | max) as $w | .[]
-        | "S|\($team)|\(.app)\t\(.name | pad($w))  \(kind_mark) \u001b[\(.health | colour)m●\u001b[0m "
+        | "S|\($team)|\(.app)\t\(.name | pad($w)) \(card_mark($cards)) \(kind_mark) \u001b[\(.health | colour)m●\u001b[0m "
           + (if (.kind // "k8s") == "k8s" then .health
                + (if .sync != "Synced" then "  \u001b[33m\(.sync)\u001b[0m" else "" end)
              else members end)
@@ -386,13 +456,20 @@ if [[ $1 == --keys ]]; then
     elsewhere=$(jq -r --arg team ${shown#T|} --arg env "$(current_env)" "$jq_lib"'
       [.services[] | select(owned($team))] | (map(select(.env == $env) | .name) | unique) as $here
       | [.[] | .name | select(IN($here[]) | not)] | unique | length' $catalog)
-    (( elsewhere )) && elsewhere=" · +$elsewhere not in $(current_env)" || elsewhere=
+    (( elsewhere )) && elsewhere="+$elsewhere not in $(current_env) · " || elsewhere=
+    # and how many of its services here you have learned (K opened their card); both first, as the keys
+    # after them run past a narrow popup's edge
+    local learned=$(jq -r --arg team ${shown#T|} --arg env "$(current_env)" --argjson cards "$(card_states)" \
+      "$jq_lib"'[.services[] | select(.env == $env and owned($team))]
+      | "\(map(select($cards[card_id] == "learned")) | length)/\(length)"' $catalog)
+    elsewhere="✓ $learned learned · $elsewhere"
   fi
+  local learn="K card · r new card · A tutor"
   if [[ $shown == S\|* ]] && jq -e --arg app ${shown##*|} \
       'any(.services[]; .app == $app and (.kind // "k8s") != "k8s")' $catalog > /dev/null; then
-    print -r -- "h back · [ ] env · t logs · T explorer · e errors · o pages · m console · c code · f agent · R reload"
+    print -r -- "h back · [ ] env · t logs · T explorer · e errors · o pages · m console · c code · f agent · $learn · R reload"
   elif [[ -n $shown ]]; then
-    print -r -- "l opens · h back · [ ] env · t logs · T explorer · e errors · s shell · o pages · m metrics · c code · f agent · R reload$elsewhere"
+    print -r -- "${elsewhere}l opens · h back · [ ] env · t logs · T explorer · e errors · s shell · o pages · m metrics · c code · f agent · $learn · R reload"
   else
     # the projects gcp.projects doesn't list, so a new one gets noticed
     local unmapped=$(jq -r '.unmapped // [] | length' $catalog)
@@ -505,6 +582,7 @@ case $1 in
               "teams \((.teams // []) | join(", "))"
           end' <<< $svc
         print
+        [[ $level == S ]] && { card_part; print }
         errors
         exit 0
     fi
@@ -515,6 +593,8 @@ case $1 in
           "\(.health), \(.sync), version \(.version), deployed \(.deployed)",
           "repo \(.repo)  \(.path)", "teams \(.teams | join(", "))", "",
           (.resources | group_by(.kind) | map("\(length) \(.[0].kind)") | join(", "))' <<< $svc
+        print
+        card_part
         print
         k get pods 2>&1
         print
@@ -619,6 +699,128 @@ sh -c 'command -v bash > /dev/null && exec bash || exec sh'"
     elif [[ $3 == [le] ]]; then log_scope && say "$sname has no Error Reporting" || say $lerror
     fi
     exit 0 ;;
+  --card)
+    # K, through fzf's transform: a written card opens in full (glow, in the picker's place; q comes back) and
+    # the service counts as learned; else Claude starts writing it. The preview and the list again after,
+    # for the marks: refresh-preview first, as fzf drops what is chained after reload-sync
+    local id=$(card_id) again="refresh-preview+reload-sync($self --list '$(parent $2)')"
+    if [[ -r $cards/$id.md ]]; then
+      grep -qxF -- $id $cards/learned 2> /dev/null || print -r -- $id >> $cards/learned
+      local show="less -R '$cards/$id.md'"
+      (( $+commands[glow] )) && show="glow -p -s '$glow_style' '$cards/$id.md'"
+      print -r -- "execute($show)+$again"
+    else
+      card_start $2
+      print -r -- $again
+    fi
+    exit 0 ;;
+  --card-again)
+    # r: Claude writes the card again; the old one stays until the new one is there, then as <id>.prev.md
+    card_start $2
+    print -r -- "refresh-preview+reload-sync($self --list '$(parent $2)')"
+    exit 0 ;;
+  --card-write)
+    # the writing itself, one `claude -p` with read-only tools: Read, Grep and Glob in a clone of the repo,
+    # and the company knowledge tools infra.json's cards.tools names; no Bash, no edits, capped at
+    # cards.budget dollars. What it was told stays in <id>.prompt, what it said in <id>.log
+    local id=$(card_id)
+    local mark=$cards/$id.writing log=$cards/$id.log prompt_file=$cards/$id.prompt
+    mkdir -p $cards
+    [[ -e $mark ]] || print -r -- $EPOCHSECONDS > $mark
+    local -i started=$(<$mark)
+    trap "rm -f ${(q)mark}" EXIT
+    local model=$(jq -r '.cards.model // "sonnet"' $config 2> /dev/null)
+    local budget=$(jq -r '.cards.budget // 1' $config 2> /dev/null)
+    local -a tools=(Read Grep Glob ${(f)"$(jq -r '.cards.tools[]?' $config 2> /dev/null)"})
+    tools=(${tools:#})
+    local dir= readme= from="the catalog"
+    [[ -n $repo ]] && dir=$(clone_of -q $repo) && from+=", a clone of $repo"
+    if [[ -n $repo && -z $dir ]]; then
+      readme=$(gh api "repos/$repo/readme" -H 'Accept: application/vnd.github.raw' 2> /dev/null | head -300)
+      [[ -n $readme ]] && from+=", $repo's README"
+    fi
+    (( $#tools > 3 )) && from+=", company knowledge"
+    local where=$(jq -r --arg n $sname --arg k $skind '[.services[] | select(.name == $n and (.kind // "k8s") == $k)
+      | .env] | unique | join(", ")' $catalog)
+    local folder=$(jq -r '.path // ""' <<< $svc)
+    {
+      print -r -- "Write a card that teaches the service $sname: what it does in this company, and the technology under it."
+      print
+      print -r -- "It is $(kind_name $skind), running in: $where. What the service catalog says about it in $env (JSON):"
+      jq -c '{name, kind, env, project, cluster, namespace, repo, path, teams, health, version, deployed,
+        resources: (.resources | .[:80] | map({kind, name, location, state} | with_entries(select(.value != null))))}
+        | with_entries(select(.value != null and .value != ""))' <<< $svc
+      print
+      if [[ -n $dir ]]; then
+        print -r -- "You are in a clone of its repo, $repo${folder:+ (its deployment values are in $folder)}: read the README, AGENTS.md or CLAUDE.md, docs/, and the service's own code: its folder, entry point and configuration."
+      elif [[ -n $readme ]]; then
+        print -r -- "Its repo, $repo, isn't cloned here. Its README:"
+        print -r -- $readme
+      fi
+      print -r -- "Search the company's knowledge with the tools you have, if any, for its docs, runbooks, design docs, incidents and Slack channels."
+      print
+      print -r -- "The card, in Markdown, about 40 to 60 lines, these parts only:
+# $sname
+One sentence: what it is for.
+## In this company
+- what it does, and for whom (users, internal teams, partners, other services)
+- in: what calls or triggers it (HTTP callers, Pub/Sub topics, schedules, events); out: what it calls, writes or publishes
+- its data: databases, tables, collections, buckets
+- who owns it and where it runs
+- docs: runbooks, design docs, dashboards, Slack channels, as links
+- past: notable incidents or changes, with dates
+## In general
+The technology under it, for an engineer who knows backend work but not this stack: what the platform and framework are, the 3 to 5 ideas that matter when running it (for example cold starts, at-least-once delivery, idempotency, rollouts), a sentence or two each, and links to the official docs.
+
+Write only what you found or what the catalog shows; mark a guess as one, and leave a line out rather than fill it. Plain, direct English. Answer with the card only, no code fence around it."
+      jq -r '.cards.prompt // empty' $config 2> /dev/null
+    } > $prompt_file
+    local answer
+    # ToolSearch keeps the MCP tools deferred: without it every server's tools are loaded up front (500k
+    # tokens, $2 on Sonnet before the first answer)
+    answer=$(cd ${dir:-$cards} && zsh -i -c "claude -p --model ${(q)model} --tools Read,Grep,Glob,ToolSearch \
+--allowedTools ${(q)${(j:,:)tools}} --disallowedTools Bash,Edit,Write,NotebookEdit --permission-mode default \
+--max-budget-usd ${(q)budget} --output-format json --no-session-persistence < ${(q)prompt_file}" 2> $log)
+    # the wrapper may print before Claude's JSON, which can run over several lines
+    answer=$(awk '/^[{[]/ { on = 1 } on' <<< $answer)
+    print -r -- $answer >> $log
+    local result=$(jq -r 'select(.is_error != true) | .result // empty' <<< $answer 2> /dev/null)
+    # from its title on, should it have said something first
+    result=$(awk '/^# / { on = 1 } on' <<< $result)
+    if [[ -z $result ]]; then
+      say "the card for $sname failed: ${log/#$HOME/~}"
+      exit 1
+    fi
+    local cost=$(jq -r '.total_cost_usd // 0' <<< $answer)
+    [[ -r $cards/$id.md ]] && mv $cards/$id.md $cards/$id.prev.md
+    {
+      print -r -- $result
+      print
+      print -r -- "---"
+      printf '_Written %s by Claude (%s) from %s, $%.2f._\n' "$(strftime %F $EPOCHSECONDS)" $model $from $cost
+    } > $cards/$id.md
+    printf '%s %s %s %.2f %d\n' "$(strftime '%F %T' $EPOCHSECONDS)" $id $model $cost $(( EPOCHSECONDS - started )) \
+      >> $cards/runs.log
+    say "the card for $sname is written: K in cmd+i opens it"
+    exit 0 ;;
+  --tutor)
+    # A: a tutor about the service, Claude read-only (the claude wrapper's --read-only) in a tmux window, in a
+    # clone of its repo when there is one; it starts from the card when there is one
+    local dir=
+    [[ -n $repo ]] && dir=$(clone_of -q $repo)
+    mkdir -p $cards
+    local card=$cards/$(card_id).md model=$(jq -r '.cards.model // "sonnet"' $config 2> /dev/null)
+    local prompt="Be my tutor for $sname, $(kind_name $skind) in $env${repo:+, from the repo $repo}. "
+    [[ -r $card ]] && prompt+="Its card, what I have read about it, is $card: read it first. "
+    prompt+="Teach me to understand, run and change it: first ask what I already know, then go one idea at a \
+time, from what it does here to how it works inside and the technology under it; end each with a short question \
+to check I got it, and name the file, doc or page to read. ${dir:+Read the code here, and }search the company's \
+knowledge with the tools you have. Change nothing: no edits, nothing in the cluster or the cloud."
+    local extra=$(jq -r '.cards.prompt // empty' $config 2> /dev/null)
+    [[ -n $extra ]] && prompt+=" $extra"
+    local run="claude --read-only --model ${(q)model} -- ${(q)prompt}"
+    window "tutor:$sname" "cd ${(q)${dir:-$cards}} && zsh -i -c ${(q)run}"
+    exit 0 ;;
   --code)
     # the repo's session, named as the sessionizer (cmd+k) names it
     local dir
@@ -662,9 +864,10 @@ for (( n = 1; n <= count && n <= 9; n++ )); do
   by_number+=("${n}:alt-${n}")
   set -- --bind "alt-${n}:transform:$self --env {1} ${n}" "$@"
 done
-# t s o m c f R act on the line's service (h and l move between levels); in normal mode only, as picker's --keys
+# t s o m c f K r A R act on the line's service (h and l move between levels); in normal mode only, as picker's
+# --keys
 choice=$(list | picker infra \
-  --keys "l:alt-l,h:alt-h,t:alt-t,T:alt-g,e:alt-e,s:alt-s,o:alt-o,m:alt-m,c:alt-c,f:alt-f,R:alt-r,[:alt-p,]:alt-n,${(j:,:)by_number}" \
+  --keys "l:alt-l,h:alt-h,t:alt-t,T:alt-g,e:alt-e,s:alt-s,o:alt-o,m:alt-m,c:alt-c,f:alt-f,K:alt-u,r:alt-w,A:alt-y,R:alt-r,[:alt-p,]:alt-n,${(j:,:)by_number}" \
   --keys-of "$self --keys" --header="$(tabs)" --header-first \
   --bind "alt-n:transform:$self --env {1} next" --bind "alt-p:transform:$self --env {1} prev" \
   --preview "$self --preview {1}" --preview-window "$picker_preview,wrap" \
@@ -678,6 +881,9 @@ choice=$(list | picker infra \
   --bind "alt-m:transform:[[ {1} == [SR]* ]] && echo \"execute-silent($self --open {1} m)\"" \
   --bind "alt-c:transform:[[ {1} == [SR]* ]] && echo \"become($self --code {1})\"" \
   --bind "alt-f:transform:[[ {1} == [SR]* ]] && echo \"become($self --agent {1})\"" \
+  --bind "alt-u:transform:[[ {1} == [SR]* ]] && $self --card {1}" \
+  --bind "alt-w:transform:[[ {1} == [SR]* ]] && $self --card-again {1}" \
+  --bind "alt-y:transform:[[ {1} == [SR]* ]] && echo \"become($self --tutor {1})\"" \
   --bind "alt-r:transform:$self --refresh {1}" "$@")
 rm -f $INFRA_LANDING $INFRA_SHOWN $INFRA_ENV
 exit 0

@@ -284,6 +284,8 @@ splitting and closing differ in letter from layer to layer (`,sv` / `cmd+d`, `,q
 `C-Space` goes to tmux in every pane, nvim's too, so nvim's completion opens with `Tab` instead.
 A picker with tabs above its list joins the `[` / `]` and `1`…`9` rows without a modifier, in normal mode:
 the environments of `cmd+i` ([infra](infra.md#keys)).
+`K` shows what the thing under the cursor is, as vim's `K` its documentation: a service's card in `cmd+i`.
+Its tutor there is `A`, not `a`, which lists saved arrangements in the other pickers.
 In zsh's completion list (fzf-tab), `[` / `]` go to the previous / next group of completions.
 `[[` / `]]` go to the previous / next item of a reader, as vim's go from section to section: a row of the
 list in mail and Slack, a command's prompt in tmux's copy mode and in the history `C-a v` opens in nvim.
