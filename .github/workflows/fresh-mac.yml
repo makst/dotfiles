@@ -15,7 +15,11 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 150
     steps:
+      # the whole history, as a Mac's clone has: fresh_mac clones this checkout to test checks/snapshot's commit,
+      # and a clone of a shallow repo gets only what a branch reaches, which that commit isn't
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       # the runner comes with some apps the Brewfile installs as casks (Google Chrome); brew refuses to install
       # over an app it didn't install, and a new Mac doesn't have them. Only Homebrew's own casks: the runner's
       # apps come from those, and brew info refuses a cask from a tap that isn't added yet (setup_brew adds and
