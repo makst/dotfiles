@@ -36,7 +36,8 @@ function load_launch_agent() {
 # fix_completion_dirs, since an install can leave a completion directory zsh calls insecure. First it trusts
 # each tap the Brewfile (and this Mac's) lists: Homebrew refuses to load a formula from a tap not trusted, so
 # on a new Mac neverest and slackcli wouldn't install. Listing a tap in the Brewfile is the decision to trust
-# it. An older brew without `brew trust` skips that step.
+# it. An older brew without `brew trust` skips that step. Last it rehashes, so the steps after it in the same
+# shell see the commands it installed (setup_gcloud looks for gcloud in $commands, which zsh fills at start).
 function setup_brew() {
   local brewfile="$real_script_dir/Brewfile" tap
   if brew trust --help > /dev/null 2>&1; then
@@ -47,6 +48,7 @@ function setup_brew() {
   print "=> Installing brew packages from the Brewfile"
   brew bundle --file="$brewfile"
   local bundle=$?
+  rehash
   # also after a failed bundle: the packages it did install may have changed permissions
   fix_completion_dirs
   return $bundle
