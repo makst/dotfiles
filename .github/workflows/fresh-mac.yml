@@ -17,11 +17,13 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       # the runner comes with some apps the Brewfile installs as casks (Google Chrome); brew refuses to install
-      # over an app it didn't install, and a new Mac doesn't have them
+      # over an app it didn't install, and a new Mac doesn't have them. Only Homebrew's own casks: the runner's
+      # apps come from those, and brew info refuses a cask from a tap that isn't added yet (setup_brew adds and
+      # trusts the Brewfile's taps later, as on a new Mac)
       - name: Move away the runner's own copies of the Brewfile's apps
         run: |
           mkdir -p "$RUNNER_TEMP/preinstalled"
-          brew info --json=v2 --cask $(sed -nE 's/^[[:space:]]*cask "([^"]+)".*/\1/p' Brewfile) |
+          brew info --json=v2 --cask $(sed -nE 's/^[[:space:]]*cask "([^"/]+)".*/\1/p' Brewfile) |
             jq -r '.casks[].artifacts[] | objects | .app // empty | .[] | strings' |
             while read -r app; do
               if [ -e "/Applications/$app" ]; then sudo mv "/Applications/$app" "$RUNNER_TEMP/preinstalled/"; echo "moved $app"; fi

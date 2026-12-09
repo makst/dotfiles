@@ -265,7 +265,8 @@ plugins, node and python install for real into the HOME, so it needs the network
 (`.github/workflows/fresh-mac.yml`, every Monday and by hand under Actions → fresh-mac → Run workflow)
 nothing is stood in for: each kind gets a fresh macOS runner and `brew bundle` installs every package.
 Its runners can't run a VM, so there `setup_podman` only makes the link. The runner's own copies of apps the
-Brewfile installs (Google Chrome) are moved away first, since a new Mac doesn't have them.
+Brewfile installs (Google Chrome) are moved away first, since a new Mac doesn't have them; only casks from
+Homebrew's own list are looked at, since `brew info` refuses one from a tap `setup_brew` hasn't added yet.
 
 Run it after changing a setup step or the order of `setup_dotfiles`.
 
