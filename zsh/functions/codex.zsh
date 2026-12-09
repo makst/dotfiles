@@ -55,6 +55,10 @@ function _agent_codex_start() { reply=(codex "$@") }
 # its first line
 function _agent_codex_resume() { reply=(codex resume "$(head -1 $1 | jq -r '.payload.id // empty')") }
 
+# _agent_codex_model <model>: the flags that start Codex on <model>: a config override, not --model, because
+# `codex review` takes only -c
+function _agent_codex_model() { reply=(-c "model=\"$1\"") }
+
 # _agent_codex_review <name> <branch> <default> [args…]: `codex review` of the branch's changes against
 # <default>. It runs non-interactively: prints the review in the pane and exits, and doesn't edit. <name> and
 # <branch> aren't needed: it runs in the agent's worktree, on its branch.

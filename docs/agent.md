@@ -22,17 +22,21 @@ What it is
   worktree itself on exit; both are found). `agent_resume` lists every tool's, `agent_resume --search`
   searches them by what was said, and `agent_resume --runs` lists every session with its model, time, checks
   and commits ([Looking back at runs](#looking-back-at-runs)).
+- **Tasks with a goal and a model**: each agent keeps a record of what it was asked, its state from start to
+  landing and the command that says it's done, and a role (read, code, judge) picks its model from one table
+  for every tool ([Tasks and roles](#tasks-and-roles)).
 
 ### One layer, any tool
 
 `zsh/functions/agent.zsh` owns the agent job and runs whichever tool `git config agent.tool` names (`--tool
 <name>` on one command), `claude` when none is set. A tool is a set of functions in `zsh/functions/<tool>.zsh`;
-the layer finds the tools as the functions `_agent_<tool>_start`. Each defines all eight:
+the layer finds the tools as the functions `_agent_<tool>_start`. Each defines all nine:
 
 | Function | Does |
 |---|---|
 | `_agent_<t>_start [args…]` | sets `reply` to the command line that starts the tool interactively in the current directory; args are a prompt and/or the tool's own flags |
 | `_agent_<t>_resume <transcript>` | sets `reply` to the command line that resumes that conversation |
+| `_agent_<t>_model <model>` | sets `reply` to the flags that start the tool on `<model>`, put before the arguments of `_start` and `_review` (a role's model, [Tasks and roles](#tasks-and-roles)) |
 | `_agent_<t>_review <name> <branch> <default> [args…]` | sets `reply` to a command line that reviews the branch's commits against the default branch without editing |
 | `_agent_<t>_sessions <main>` | prints the tool's conversations that ran in the repo's agent worktrees, newest first: `transcript<TAB>name<TAB>YYYY-MM-DD HH:MM<TAB>title`; reviews left out |
 | `_agent_<t>_search <text>` | prints the tool's conversations, of any project, in which the user or the tool said `<text>`, not in tool output, case-insensitive: one row per conversation for its first such message, `transcript<TAB>cwd<TAB>YYYY-MM-DD HH:MM<TAB>text around the match`; `agent_resume --search` sorts the tools' rows together ([Finding a conversation by what was said](#finding-a-conversation-by-what-was-said)) |
@@ -94,9 +98,10 @@ so nothing flickers. For every window, agents or not, use `cmd+j` (`C-a w`).
 ### The check gate
 
 An agent's turn that changed the repo doesn't end while the repo's checks fail. When a turn ends, the hook
-`gate.sh` runs the checks set in `git config agent.check` ([Once per project](#once-per-project)), the same ones
-`agent_land` runs, and on a failure tells the tool to carry on, with the checks' last 60 lines as the next
-prompt. Claude Code and Codex both take that the same way, so one script serves every tool.
+`gate.sh` runs the task's own check (`agent --check`, [Tasks and roles](#tasks-and-roles)), else the checks
+set in `git config agent.check` ([Once per project](#once-per-project)), the same ones `agent_land` runs, and
+on a failure tells the tool to carry on, with the checks' last 60 lines as the next prompt. Claude Code and
+Codex both take that the same way, so one script serves every tool.
 
 | The turn ends after | What happens |
 |---|---|
@@ -106,10 +111,10 @@ prompt. Claude Code and Codex both take that the same way, so one script serves 
 | a change the checks fail | the agent keeps going with the failure in front of it |
 | a 4th failing change in a row | it ends, with a warning that the checks still fail after 3 tries |
 
-An agent told about a failure that isn't its own can say so and end its turn without changing more; that
-ends with the warning, so you see it. In a repo without `agent.check` nothing runs; `git config agent.gate
-false` turns the gate off for one clone with checks set. A child of `agent_ask` isn't gated: its answer has
-already gone back when its turn ends.
+An agent told about a failure that isn't its own can say so and end its turn without changing more; that ends
+with the warning, so you see it. In a repo without `agent.check` or a task's check nothing runs; `git config
+agent.gate false` turns the gate off for one clone with checks set. A child of `agent_ask` isn't gated: its
+answer has already gone back when its turn ends.
 
 ### Lessons from a session
 
@@ -193,7 +198,8 @@ git config agent.check 'npm test'                # e.g. a Node project
 
 It goes in the clone's `.git/config`, not into the project, so set it again in a new clone and on each Mac.
 Pick what's fast and local, the checks you'd run before a commit: the gate runs them at the end of every turn
-that changed something (this repo's take about 12 s).
+that changed something (this repo's take about 12 s). One agent can have a check of its own instead,
+`agent --check <command>` ([Tasks and roles](#tasks-and-roles)).
 
 Using another tool
 ---
@@ -214,15 +220,18 @@ Starting an agent
 ```sh
 agent fix-login
 agent fix-login "the login form rejects valid emails"
+agent --role code --check 'npm test -- login' fix-login "the login form rejects valid emails"
 ```
 
-`agent [--tool <name>] <name> [prompt]` makes a **git worktree** `.claude/worktrees/<name>` on a branch
-`worktree-<name>`, from the repo's default branch (not from the checkout you're in), and starts the tool in
-it. Inside tmux it opens in a **new window named `<name>`**; outside tmux it runs right there. A name that
-already has a worktree reuses it, and one whose branch is still there checks that branch out; any other name
-starts fresh from the default branch. Arguments after the name are passed on to the tool. The worktree is made
-by `agent` itself, not by `claude -w`, so every tool runs in it the same way; agents started with `claude -w`
-earlier still work.
+`agent [--tool <name>] [--role <role>] [--check <command>] <name> [prompt]` makes a **git worktree**
+`.claude/worktrees/<name>` on a branch `worktree-<name>`, from the repo's default branch (not from the
+checkout you're in), and starts the tool in it. Inside tmux it opens in a **new window named `<name>`**;
+outside tmux it runs right there. A name that already has a worktree reuses it, and one whose branch is still
+there checks that branch out; any other name starts fresh from the default branch. Arguments after the name
+are passed on to the tool. The worktree is made by `agent` itself, not by `claude -w`, so every tool runs in
+it the same way; agents started with `claude -w` earlier still work. It runs on the tool's default model, or
+on the model of `--role`; `--check` sets the command that says this task is done. Both go into the task's
+record ([Tasks and roles](#tasks-and-roles)).
 
 When the tool exits, the window stays open as a shell in the worktree. The worktrees live in
 `.claude/worktrees/` for every tool (see [Decisions](#decisions)), which the global gitignore hides from
@@ -233,17 +242,18 @@ Reviewing an agent
 ---
 ```sh
 agent_review fix-login                  # a reviewer beside fix-login, running /code-review on its branch
-agent_review fix-login --model sonnet   # the same on a cheaper model; arguments go to the tool
+agent_review --role judge fix-login     # the same on the model for a review that mustn't miss anything
 ```
 
-`agent_review [--tool <name>] <name>` starts a second agent in the agent's worktree, in a pane beside the
-agent's own (in a new window when the agent has none open), and goes there. It reviews the agent's branch
-(Claude Code: `/code-review`), so it reviews what's committed: ask the agent to commit first. With uncommitted
-changes in the worktree, `agent_review` says so. It can't edit (Claude Code: the Edit and Write tools are
-taken away), so it reports and doesn't change code; tell the agent what's worth fixing, while it still has the
-change in its context. Its conversation isn't one of the agent's: `agent_resume` doesn't list it. It runs on
-the tool's default model and effort; pass the tool's own flags after the name (Claude Code: `--model` or
-`--effort`).
+`agent_review [--tool <name>] [--role <role>] <name>` starts a second agent in the agent's worktree, in a pane
+beside the agent's own (in a new window when the agent has none open), and goes there. It reviews the agent's
+branch (Claude Code: `/code-review`), so it reviews what's committed: ask the agent to commit first. With
+uncommitted changes in the worktree, `agent_review` says so. It can't edit (Claude Code: the Edit and Write
+tools are taken away), so it reports and doesn't change code; tell the agent what's worth fixing, while it
+still has the change in its context. Its conversation isn't one of the agent's: `agent_resume` doesn't list
+it. It runs on the role `code`'s model (Sonnet, `gpt-5.6-terra` in Codex), or `--role`'s ([Tasks and
+roles](#tasks-and-roles)), and marks the task *review*; the tool's own flags go after the name (Claude Code:
+`--effort`, or a `--model` that wins over the role).
 
 
 Fixing a pull request's CI
@@ -292,6 +302,7 @@ Asking another agent
 ```sh
 agent_ask --tool codex "why does the login test fail on CI but not here?"
 agent_ask --tool claude --model haiku "list the places that read FOO_URL"
+agent_ask --tool codex --role code "is this retry loop right?"   # the role's model, not the read default
 agent_ask --to codex-101530 "and where is it set?"      # a follow-up to the same child
 agent_ask_edit --tool codex --name fix-x "make the retry in client.ts exponential, commit it"
 agent_ask --list                                          # the open children
@@ -347,6 +358,9 @@ The rules it keeps:
   arguments. `--edit` is refused. A follow-up to an edit child is `agent_ask_edit --to <id>`, so it asks too.
 - **Read-only means the project's files.** The child can't change them, but MCP tools and the network aren't
   cut off: it is not a sandbox against everything.
+- **The model comes from a role.** Without `--model`, the child runs on the model of `--role`, else of the role
+  `read` (`agent_ask`) or `code` (`agent_ask_edit`), from the roles table ([Tasks and roles](#tasks-and-roles)).
+  An edit child gets a task record, like an agent's.
 - **No flags of the tool pass through.** `--tool` must be a tool of the layer, `--model` a plain model name,
   and how the tool starts read-only is the adapter's `_agent_<t>_ask`: the caller can't ask for a looser
   sandbox or approvals.
@@ -501,6 +515,57 @@ the data for comparing runs later, by model or tool.
 | Commits | made on the session's checkout since its first prompt |
 | Not logged | the lesson reviewer's own sessions; a session without a prompt |
 
+Tasks and roles
+---
+```sh
+agent_resume --tasks          # this repo's tasks: state, tool, model, sessions, checks, goal
+agent_resume --tasks --all    # every project's
+agent --role judge --check 'npm test -- auth' fix-auth "…"
+```
+
+Each agent is a **task**: one record of what it was asked to do and how it went, across its sessions, its
+review and its landing, kept after the worktree is gone. The commands that start and finish agents write it, so
+nothing is filled in by hand:
+
+| Command | Writes |
+|---|---|
+| `agent`, `agent_ci`, `agent_ask_edit` | a new task, *open*: the goal (the prompt it was started with), the tool, the role and its model, and the done-check (`agent --check`) |
+| `agent_review` | *review*, with who reviewed it on which model |
+| `agent_land` | *landed*, with the commits and the check that let them through |
+| `agent_done` | *landed* when the branch is merged, else (`--force`) *dropped*, with where the work is kept |
+| `agent_resume <name>` | *open* again, when it brings back an ended task's worktree |
+
+The **done-check** is the command that says this task is finished: the [check gate](#the-check-gate) and
+`agent_land` run it instead of `git config agent.check`, so one agent can be held to a narrower or stricter
+check than the repo's. Without one they run `agent.check`.
+
+`agent_resume --tasks` lists the tasks, newest first: when each last changed, its state, tool and model, its
+sessions in the [run log](#looking-back-at-runs) and their time in turns, the check gate's last result, the
+agent and the goal. The preview is the record with its history; `Enter` resumes its last session.
+
+A **role** names a kind of work, and `config/agent/models.json` gives each role its model in every tool, so
+"Haiku reads, Sonnet codes, Opus judges" is a table the commands apply rather than a rule an agent has to
+remember:
+
+| Role | For | Claude Code | Codex |
+|---|---|---|---|
+| `read` | searching, reading and checking | `haiku` | `gpt-6-luna` |
+| `code` | writing code and an ordinary review | `sonnet` | `gpt-5.6-terra` |
+| `judge` | design, tricky code, a review that mustn't miss things | `opus` | none: stays on Claude |
+
+`--role <role>` on `agent`, `agent_ci`, `agent_review` and `agent_ask` picks one. Without it, each command uses
+its default role from the same file: none for `agent` (the tool's own default, Opus here), `code` for
+`agent_ci`, `agent_review` and `agent_ask_edit`, `read` for `agent_ask`. A `--model` of the tool's own wins over
+the role. A role whose model for the tool is `null` stops the command and says to use another tool; a check
+fails when a role misses a tool.
+
+| | |
+|---|---|
+| Record | one JSON file per task in `~/.local/state/agent/tasks/`, named for the worktree's path, so the check gate finds it from the directory alone; rewritten whole, never removed |
+| A name used again | after its task ended, starts a new record; the old one is kept beside it, with its start time in the name |
+| Sessions | not copied in: the run log's sessions that ran in the task's worktree are its sessions |
+| Not a task | a read-only `agent_ask` child (it changes nothing; the run log has it), the inbox agent, a session you start by hand |
+
 The inbox agent
 ---
 `agent_inbox` runs the tool (`git config --global agent.tool`, else Claude Code) in a tmux window named `inbox`,
@@ -529,7 +594,7 @@ Adding a skill
 
 Adding a tool
 ---
-1. Write `zsh/functions/<tool>.zsh` with the eight functions of [One layer, any tool](#one-layer-any-tool),
+1. Write `zsh/functions/<tool>.zsh` with the nine functions of [One layer, any tool](#one-layer-any-tool),
    each with a usage comment, and a wrapper for the tool's settings and a `setup_<tool>` if it has config
    (`codex.zsh` is the shortest model; `setup_<tool>` goes into `setup_dotfiles` and [setup](setup.md)).
 2. Wire its hooks in a file in `config/<tool>/` that runs the scripts of `config/agent/hooks`, as
@@ -566,16 +631,17 @@ Commands
 ---
 | Command | Does |
 |---|---|
-| `agent [--tool <t>] <name> [prompt]` | the tool in a worktree and window of its own ([Starting an agent](#starting-an-agent)) |
-| `agent_review [--tool <t>] <name> [args]` | a read-only reviewer beside the agent, running `/code-review` on its branch ([Reviewing an agent](#reviewing-an-agent)) |
+| `agent [--tool <t>] [--role <r>] [--check <cmd>] <name> [prompt]` | the tool in a worktree and window of its own ([Starting an agent](#starting-an-agent)) |
+| `agent_review [--tool <t>] [--role <r>] <name> [args]` | a read-only reviewer beside the agent, running `/code-review` on its branch ([Reviewing an agent](#reviewing-an-agent)) |
 | `agent_land [--no-check] <name>` | rebase, check, merge into the default branch and finish the agent ([Finishing an agent](#finishing-an-agent)) |
-| `agent_ci [--tool <t>] <number>` | an agent that fixes pull request `<number>`'s failing checks ([Fixing a pull request's CI](#fixing-a-pull-requests-ci)) |
-| `agent_ask[_edit] --tool <t> [--model <m>] <prompt>` | another tool answers a question, or with `agent_ask_edit` does a task in its own worktree; also `--to <id>`, `--wait <id>`, `--list`, `--close <id>` ([Asking another agent](#asking-another-agent)) |
+| `agent_ci [--tool <t>] [--role <r>] <number>` | an agent that fixes pull request `<number>`'s failing checks ([Fixing a pull request's CI](#fixing-a-pull-requests-ci)) |
+| `agent_ask[_edit] --tool <t> [--role <r> \| --model <m>] <prompt>` | another tool answers a question, or with `agent_ask_edit` does a task in its own worktree; also `--to <id>`, `--wait <id>`, `--list`, `--close <id>` ([Asking another agent](#asking-another-agent)) |
 | `agent_inbox [--tool <t>] [file \| --say <text>]` | the inbox agent, handed a prompt file from nvim's `p`, or a follow-up from `P` ([The inbox agent](#the-inbox-agent)) |
 | `agent_done [--force] [name]` | list the agents, or finish one ([Finishing an agent](#finishing-an-agent)) |
 | `agent_resume [name \| id]` | pick or resume an agent's conversation ([Going back to an agent](#going-back-to-an-agent)) |
 | `agent_resume --search [text]` | find a conversation by what was said in it ([Finding a conversation by what was said](#finding-a-conversation-by-what-was-said)) |
 | `agent_resume --runs [--all]` | the run log: each session with its model, time, checks and commits ([Looking back at runs](#looking-back-at-runs)) |
+| `agent_resume --tasks [--all]` | the tasks: each agent's state, model, sessions and goal ([Tasks and roles](#tasks-and-roles)) |
 | `agent_lessons` | the lessons proposed at the end of earlier sessions, in nvim's `:Lessons`, to add, reword or drop ([Lessons from a session](#lessons-from-a-session)) |
 | `agent_lessons backfill [n]` | reviews the project's n (default 10) newest sessions that were never reviewed, then shows their lessons ([Lessons from a session](#lessons-from-a-session)) |
 | `agent_policy [check]` | writes each tool's settings from `config/agent/policy.json`; `check` lists the files that differ ([Policy](#policy)) |
@@ -592,6 +658,9 @@ Config
   `next-agent` read them.
 - **`git config agent.tool`** (default `claude`) and **`git config agent.check`**: per clone, per Mac or
   global, never in a project.
+- **`config/agent/models.json`**: the roles and each one's model per tool, and each command's default role
+  ([Tasks and roles](#tasks-and-roles)). The task records are in `~/.local/state/agent/tasks/`, described in
+  `agent.zsh` above `_agent_task_file`.
 - **The worktrees** are `.claude/worktrees/<name>` in the main checkout, which the global gitignore hides.
 - **`config/agent/hooks/`**: the hook scripts every tool shares; `~/.claude/hooks` and `~/.codex/hooks` link
   here. The scripts need zsh and jq; a formatter, tmux or terminal-notifier that isn't there is skipped.
@@ -603,7 +672,7 @@ Config
   | `bell.sh` | the agent needs input or has finished: rings the bell in its tmux pane, so the window turns yellow and Ghostty bounces in the Dock; does nothing outside tmux |
   | `notify.sh [tool name]` | the agent asks for permission or a question: a macOS notification titled with the tool's name (default Claude Code) unless you're looking at the agent's tmux window; clicking it jumps there ([Noticing an agent that waits](#noticing-an-agent-that-waits)); does nothing outside tmux or off macOS. `notify.sh --say <title> <message>` sends the same notification with a title and message of your own and reads no hook input: the shell's notice that a long command ended uses it ([zsh](zsh.md#long-commands)) |
   | `answer.sh` | on Stop: for a child started by `agent_ask` (it has `AGENT_ASK_DIR`), writes the turn's last message, the hook's `last_assistant_message`, to the child's state directory for `agent_ask` to print (each file written whole and moved into place); does nothing in any other session or for a state directory that is a symlink or outside `~/.local/state/agent-ask`. `bell.sh` and `tmux-state.sh` are quiet at Stop for such a child, so a child that has only answered doesn't ring the bell or turn green: nobody is waiting for it but the agent that asked |
-  | `gate.sh start\|stop` | the [check gate](#the-check-gate): `start` when a prompt comes in notes the tree's fingerprint; `stop` at Stop runs `agent.check` if the turn changed the tree and that state isn't checked yet, and blocks the turn's end on a failure (`{"decision":"block"}`, at most 3 times in a row). State per session in `~/.local/state/agent-gate/<session>` |
+  | `gate.sh start\|stop` | the [check gate](#the-check-gate): `start` when a prompt comes in notes the tree's fingerprint; `stop` at Stop runs the task's check, else `agent.check`, if the turn changed the tree and that state isn't checked yet, and blocks the turn's end on a failure (`{"decision":"block"}`, at most 3 times in a row). State per session in `~/.local/state/agent-gate/<session>` |
   | `review.sh` | at SessionEnd and PreCompact: the [lesson review](#lessons-from-a-session), detached; `review.sh notice` at SessionStart says how many lessons wait; `json`, `take`, `drop`, `undo` serve nvim's `:Lessons` (`config/nvim/lua/user/lessons/`), `list` serves `agent_lessons \| cat`, `backfill` serves `agent_lessons backfill`. State in `~/.local/state/agent/lessons`: `pending/` (waiting), `done.jsonl` (every take, drop and undo, kept), `reviewed/<session>` (lines reviewed), `log` |
   | `runs.sh start\|stop\|end [tool]` | the [run log](#looking-back-at-runs): `start` when a prompt comes in (the first one also notes the task, directory and HEAD), `stop` at Stop (and Codex's Interrupt) adds the turn's time, the model and the commits, `end` at SessionEnd marks it ended. One JSON record per session in `~/.local/state/agent/runs/<session>.json`, rewritten whole, never removed; `agent_resume --runs` reads them with `agent-gate/<session>/checked` |
   | `tmux-state.sh <state>` | records the agent's state (working, waiting, done) in its tmux pane for the marks in [Noticing an agent that waits](#noticing-an-agent-that-waits); for Claude Code it also watches the screen to see whether you approved a permission prompt (other tools stay waiting until their next hook), and at its SessionStart records the session id as `@agent-session` for `reload_claude` ([claude](claude.md#after-a-pull)) |

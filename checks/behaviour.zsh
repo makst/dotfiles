@@ -500,7 +500,7 @@ early_result() {
 agent_helpers() {
   cat > $tmp/agent-helpers.zsh <<'EOF'
 unsetopt bg_nice  # a sandbox (Claude Code's) can't lower the priority of background jobs
-export HOME=$T/home
+export HOME=$T/home XDG_STATE_HOME=$T/state
 unset TMUX
 mkdir -p $HOME/.Trash
 print -r -- $'[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false' > $HOME/.gitconfig
@@ -1416,6 +1416,82 @@ thing'; runs stop s1
   [[ $got == *claude*test-1*✓*+1*'fix the thing' ]] || print "agent_resume --runs: the run reads '$got'"
 }
 
+# the task record and the roles (zsh/functions/agent.zsh, docs/agent.md, "Tasks and roles"), with a stand-in
+# Claude Code: a role's model reaches the tool and the record; no role, no model; an unknown role starts
+# nothing; review, land (with the task's own check, no agent.check) and their history; a dropped task, brought
+# back, is open again; a reused name keeps the ended task aside; the check gate runs the task's check over
+# agent.check; agent_resume --tasks lists it
+run_agent_tasks() {
+  local t=$tmp/agent-tasks
+  mkdir -p $t
+  cat > $t/run.zsh <<'EOF'
+source $H
+_agent_claude_start() { reply=(print -r -- started "$@") }
+_agent_claude_review() { reply=(print -r -- reviewing "$@") }
+models=$real_script_dir/config/agent/models.json
+task() { jq -r "$2" $(_agent_task_file $(wt $1)) 2> /dev/null }
+case_start() {
+  local want=$(jq -r .roles.read.claude $models)
+  out=$(agent --role read --check 'echo ok' x 'fix  the
+login' 2>&1) || bad "agent --role read returns $?"
+  [[ $out == *"started --model $want fix"* ]] || bad "the role's model $want didn't reach the tool: $out"
+  [[ $(task x '[.goal, .check, .role, .model, .state, .kind] | join("|")') == "fix the login|echo ok|read|$want|open|agent" ]] ||
+    bad "the record reads $(task x '[.goal, .check, .role, .model, .state, .kind] | join("|")')"
+}
+case_default() {
+  out=$(agent y go 2>&1)
+  [[ $out == *"started go"* && $out != *--model* ]] || bad "without a role the tool got a model: $out"
+  [[ $(task y '.role + .model') == '' ]] || bad "without a role the record has $(task y '.role + .model')"
+  agent --role nope z > /dev/null 2>&1 && bad "an unknown role started the tool"
+  [[ -d $(wt z) ]] && bad "an unknown role made a worktree"
+  return 0
+}
+case_land() {
+  agent --check true x 'add a' > /dev/null 2>&1
+  save $(wt x) a.txt
+  out=$(agent_review x 2>&1)
+  [[ $out == *"--model $(jq -r .roles.code.claude $models)"* ]] || bad "agent_review isn't on the role code's model: $out"
+  [[ $(task x .state) == review ]] || bad "after agent_review the task is $(task x .state)"
+  agent_land x > /dev/null 2>&1 || bad "agent_land with the task's check and no agent.check returns $?"
+  [[ $(task x .state) == landed && $(task x .result) == *'landed 1 commit on main'*'checked with true' ]] ||
+    bad "after agent_land: $(task x '.state + ": " + .result')"
+  [[ $(task x '.history | length') == 3 ]] || bad "the history has $(task x '.history | map(.note) | join(", ")')"
+}
+case_drop() {
+  agent x > /dev/null 2>&1; save $(wt x) a.txt
+  agent_done --force x > /dev/null 2>&1
+  [[ $(task x .state) == dropped && $(task x .result) == *refs/agents/x* ]] || bad "--force left $(task x '.state + ": " + .result')"
+  _agent_worktree $r x > /dev/null
+  [[ $(task x .state) == open && $(task x .result) == '' ]] || bad "brought back, the task is $(task x .state)"
+}
+case_reuse() {
+  agent x first > /dev/null 2>&1; agent_done x > /dev/null 2>&1
+  [[ $(task x .state) == landed ]] || bad "agent_done of a merged agent left the task $(task x .state)"
+  agent x second > /dev/null 2>&1
+  local -a kept=($XDG_STATE_HOME/agent/tasks/*.<->.json(N))
+  [[ $(task x .goal) == second && $(task x .state) == open && $#kept == 1 ]] ||
+    bad "a reused name: goal $(task x .goal), $(task x .state), $#kept kept aside"
+  [[ $(jq -r .goal $kept[1] 2> /dev/null) == first ]] || bad "the ended task set aside has goal $(jq -r .goal $kept[1])"
+}
+case_gate() {
+  git config agent.check true
+  agent --check false x > /dev/null 2>&1
+  local json=$(jq -nc --arg c $(wt x) '{session_id: "g1", cwd: $c}')
+  print -r -- $json | $real_script_dir/config/agent/hooks/gate.sh start
+  print change > $(wt x)/b.txt
+  [[ $(print -r -- $json | $real_script_dir/config/agent/hooks/gate.sh stop) == *'"block"'* ]] ||
+    bad "the gate didn't run the task's failing check over agent.check"
+}
+case_list() {
+  agent x 'list me' > /dev/null 2>&1
+  out=$(agent_resume --tasks 2>&1)
+  [[ $out == *open*claude*"repo/x"*'list me' ]] || bad "agent_resume --tasks reads: $out"
+}
+runcases start default land drop reuse gate list
+EOF
+  H=$tmp/agent-helpers.zsh T=$t real_script_dir=$repo zsh -f $t/run.zsh
+}
+
 # config/agent/hooks/review.sh with a stand-in claude that always proposes one lesson: a session of 2 prompts
 # isn't reviewed; one of 6 is, once, its lesson waits and SessionStart's notice counts it; the same session
 # again reviews nothing new; take adds the text to its target and refuses a target in a missing directory; drop
@@ -1515,6 +1591,7 @@ check_agent_review_hook() { early_result agent_review_hook "11 cases"; }
 check_agent_runs_hook() { early_result agent_runs_hook "6 cases"; }
 check_zsh_reload() { early_result zsh_reload "idle, typed line"; }
 check_reload_nvim() { early_result reload_nvim "clean, unsaved"; }
+check_agent_tasks() { early_result agent_tasks "7 cases"; }
 
 agent_helpers
 early agent_done run_agent_done
@@ -1533,6 +1610,7 @@ early agent_review_hook run_agent_review
 early agent_runs_hook run_agent_runs
 early zsh_reload run_zsh_reload
 early reload_nvim run_reload_nvim
+early agent_tasks run_agent_tasks
 
 group "Behaviour: the scripts that run on their own do what they should"
 check "zsh starts without errors" check_zsh_start
@@ -1568,3 +1646,4 @@ check "answer.sh writes a child's answers only into agent_ask's state" check_age
 check "gate.sh blocks a turn's end while its change fails the checks, 3 times at most" check_agent_gate_hook
 check "review.sh proposes lessons once per session and takes or drops them on request" check_agent_review_hook
 check "runs.sh logs each session once, with its turns, commits and model, and agent_resume --runs lists it" check_agent_runs_hook
+check "a task's record follows it from start to land, its role picks the model, and its check is the gate's" check_agent_tasks

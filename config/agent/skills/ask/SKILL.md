@@ -14,16 +14,18 @@ prints its answer, the way a subagent works but across tools. Its usage is the t
 - Work the user asked to send there.
 - Not for ordinary splitting-up: use your own tool's subagents. Keep Opus-class judgment on Claude Opus.
 
-## Models, and why
-Say which model each child gets and why, as for subagents.
-- Codex: `gpt-6-luna` is the fast, cheap one (Haiku-class: searching, reading, checking); `gpt-5.6-terra` is
-  the mid one for agentic coding (Sonnet-class: code, a review). Leave `gpt-5.6-luna` alone, it is older.
-- Claude Code: `haiku`, `sonnet`, `opus`, by the same split.
+## Roles, and why
+Give each child the role of its work, not a model; the dotfiles' roles table (`config/agent/models.json`) picks
+the tool's model for it. Say which role each child gets and why, as for subagents.
+- `read` (the default for `agent_ask`): searching, reading, checking. Codex `gpt-6-luna`, Claude `haiku`.
+- `code` (the default for `agent_ask_edit`): code, a review. Codex `gpt-5.6-terra`, Claude `sonnet`.
+- `judge`: design, a review that mustn't miss things. Claude `opus` only; Codex has no model for it.
+`--model <name>` still works, for a model the table doesn't name.
 
 ## Calling it
 ```
-agent_ask --tool codex --model gpt-6-luna "Read src/ and list every place that parses the config file."
-agent_ask --tool claude --model opus "Review the diff on this branch for bugs. Findings only, no edits."
+agent_ask --tool codex "Read src/ and list every place that parses the config file."
+agent_ask --tool claude --role judge "Review the diff on this branch for bugs. Findings only, no edits."
 agent_ask --to <id> "Which of these is the riskiest, and why?"
 agent_ask --wait <id>
 agent_ask --list

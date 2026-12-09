@@ -196,8 +196,8 @@ check_messages_cache() {
 }
 
 # agent tools: each zsh/functions/*.zsh that defines _agent_<t>_start defines the whole interface of the agent
-# layer (zsh/functions/agent.zsh, docs/agent.md): start, ask, resume, review, sessions, search, preview and
-# hooks, and the file _agent_<t>_hooks prints is in the repo. This one fails: a tool missing a function breaks
+# layer (zsh/functions/agent.zsh, docs/agent.md): start, model, ask, resume, review, sessions, search, preview
+# and hooks, and the file _agent_<t>_hooks prints is in the repo. This one fails: a tool missing a function breaks
 # `agent`, agent_resume or agent_review for it when it is chosen, and a hooks file that isn't there leaves the
 # layer without its marks and its policy hook ("Fits in one head": a part is used from its edge).
 check_agent_tools() {
@@ -207,7 +207,7 @@ check_agent_tools() {
     for tool in ${${(M)${(f)"$(grep -hoE '^function _agent_[a-z0-9]+_start\(' $file)"}:#*_start\(}}; do
       tool=${${tool#function _agent_}%_start\(}
       tools+=$tool
-      for fn in start ask resume review sessions search preview hooks; do
+      for fn in start model ask resume review sessions search preview hooks; do
         grep -qE "^function _agent_${tool}_$fn\(" $file || print -r -- "$file: _agent_${tool}_$fn isn't defined"
       done
       hooks=$(zsh -fc "source $file 2> /dev/null; _agent_${tool}_hooks" 2> /dev/null)
@@ -216,6 +216,25 @@ check_agent_tools() {
   done
   (( $#tools )) || print "no agent tool found"
   note=$(count $#tools tool)
+}
+
+# the roles table, config/agent/models.json (docs/agent.md, "Tasks and roles"): each role names a model, or
+# null, for every agent tool, and each command's default role is one of the roles (or null). This one fails: a
+# role that misses a tool starts that tool on its default model without a word, and a default that names no
+# role stops the command ("unknown role")
+check_agent_models() {
+  local models=config/agent/models.json tool
+  local -a tools
+  for tool in ${(f)"$(agent_hook_files)"}; do tools+=${tool%% *}; done
+  jq -e '.roles | type == "object" and length > 0' $models > /dev/null 2>&1 || { print "$models has no roles"; return }
+  # the file on stdin: after --args every word is an argument, not a file
+  jq -r '.roles as $r | ($r | to_entries[] | .key as $k | .value as $v | $ARGS.positional[]
+      | . as $t | select($v | has($t) | not) | "\($k) has no model for \($t), not even null")
+    , (.defaults | to_entries[] | .value as $d | select($d != null and ($r | has($d) | not))
+      | "the default role of \(.key), \($d), is no role")
+    , ($r[] | to_entries[] | select(.key != "for" and .value != null and (.value | type) != "string")
+      | "a model must be a name or null: \(.value)")' --args $tools < $models | sed "s|^|$models: |"
+  note="$(jq '.roles | length' $models) roles, $(count $#tools tool)"
 }
 
 # agent_hook_files: "<tool> <hooks file>" for each agent tool, the file its _agent_<t>_hooks prints
@@ -594,6 +613,7 @@ check "mail's and Slack's keys act at once (nowait)" check_nowait
 check "the messages cache keeps its directories private (700) and its files 600" check_messages_cache
 check -w "every TUI in the Brewfile has its vim keys in docs/vim-keys.md" check_tui_keys
 check "every agent tool has the whole interface" check_agent_tools
+check "every role in config/agent/models.json has a model for every agent tool" check_agent_models
 check "every agent tool's hooks run the policy hook" check_agent_policy_hook
 check "every agent tool's settings are what config/agent/policy.json gives" check_agent_policy
 check "every agent tool's hooks hand back agent_ask's answer" check_agent_answer

@@ -2,13 +2,14 @@
 # Usage: gate.sh start   (UserPromptSubmit)    gate.sh stop   (Stop; the hook's JSON on stdin for both)
 # The check gate: a turn that changed the repo can't end while the repo's checks fail. At the start of a turn
 # it notes a fingerprint of the working tree (HEAD, the diff against it, the untracked files). At the end, if
-# the tree is no longer what it was and not what was last checked, it runs the command in `git config
-# agent.check` (the one agent_land runs, docs/agent.md, "Once per project") in the repo's top directory. When
+# the tree is no longer what it was and not what was last checked, it runs the task's check (agent --check, in
+# the worktree's task record, docs/agent.md, "Tasks and roles"), else the command in `git config agent.check`
+# (the one agent_land runs, "Once per project"), in the repo's top directory. When
 # that fails it tells the tool to carry on, with the check's last lines as the reason: {"decision":"block"},
 # which Claude Code and Codex both read as "keep going with this as the next prompt". The agent can then fix it,
 # or end the turn without changing anything more, which is let through with a warning: the failure may not be
 # its own. After 3 blocks in a row it lets the turn end with a warning, so a check that can't pass never loops.
-# Does nothing outside a git repo, without agent.check, with `git config agent.gate false`, and for a child of
+# Does nothing outside a git repo, without a check, with `git config agent.gate false`, and for a child of
 # agent_ask (AGENT_ASK_DIR): answer.sh has already handed that turn's answer back when Stop runs.
 # State, per session: ${XDG_STATE_HOME:-~/.local/state}/agent-gate/<session id>/ holds start (the fingerprint
 # at the turn's start), checked ("<fingerprint> pass|fail" of the last check) and blocks (blocks in a row).
@@ -20,7 +21,12 @@ session=$(print -r -- $input | jq -r '.session_id // empty' 2> /dev/null)
 cwd=$(print -r -- $input | jq -r '.cwd // empty' 2> /dev/null)
 [[ -n $session && $session != *[^A-Za-z0-9_-]* && -d ${cwd:-$PWD} ]] || exit 0
 top=$(git -C ${cwd:-$PWD} rev-parse --show-toplevel 2> /dev/null) || exit 0
-cmd=$(git -C $top config agent.check) || exit 0
+# the task's own check, in the record agent wrote for this worktree (zsh/functions/agent.zsh, _agent_task_file),
+# else the repo's
+task=${XDG_STATE_HOME:-$HOME/.local/state}/agent/tasks/${${top:A}//\//-}.json
+cmd=
+[[ -r $task ]] && cmd=$(jq -r '.check // empty' $task 2> /dev/null)
+[[ -n $cmd ]] || cmd=$(git -C $top config agent.check)
 [[ -n $cmd && $(git -C $top config --type=bool agent.gate 2> /dev/null) != false ]] || exit 0
 
 dir=${XDG_STATE_HOME:-$HOME/.local/state}/agent-gate/$session

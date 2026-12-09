@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Usage: agent_ask --tool <t> [--model <m>] [--name <id>] [--timeout <s>] <prompt… | ->
+# Usage: agent_ask --tool <t> [--role <r> | --model <m>] [--name <id>] [--timeout <s>] <prompt… | ->
 #        agent_ask_edit --tool <t> …          the same, but the child may change files (in a worktree of its own)
 #        agent_ask --to <id> [--timeout <s>] <prompt… | ->    a follow-up (agent_ask_edit --to for an edit child)
 #        agent_ask --wait <id> [--timeout <s>]                 the answer to the last prompt, once it's there
@@ -16,12 +16,15 @@
 # Read-only as agent_ask: the child works in the caller's directory, started by its adapter so it can't change
 # files. As agent_ask_edit (the same script, linked under a second name) it works in its own worktree ask-<id>
 # on a branch worktree-ask-<id> (as `agent` makes them), commits and doesn't push; agent_review, agent_land and
-# agent_done take it from there. Two names, not a flag: the tools' permission rules match a command's name
+# agent_done take it from there, and it gets a task record as an agent does (zsh/functions/agent.zsh,
+# _agent_task_new). Two names, not a flag: the tools' permission rules match a command's name
 # reliably (a quoted '--edit' could slip past a rule on the arguments), so asking runs without a prompt and
 # editing, a follow-up to an edit child included, asks first.
 #
-# The tool's own flags never come from the caller: --tool must be a tool of the layer, --model a plain name,
-# and how the tool is started is its adapter's (_agent_<t>_ask). A follow-up is pasted with the control
+# The model is --model's, else --role's in config/agent/models.json, else the default role's there (read for
+# agent_ask, code for agent_ask_edit; _agent_model). The tool's own flags never come from the caller: --tool
+# must be a tool of the layer, --model a plain name, and how the tool is started is its adapter's
+# (_agent_<t>_ask). A follow-up is pasted with the control
 # characters taken out and a lead line first, so it can't type keys or start one of the tool's own commands
 # (/…, !…). A child can't ask further (AGENT_ASK_DEPTH; soft: an environment variable), and a tmux session
 # holds at most $max_open of them (counted by window name, so two callers at once can go one over).
@@ -175,12 +178,13 @@ case ${1:-} in
 esac
 
 # --- a new child
-tool= model= id=
+tool= model= role= id=
 while [[ ${1:-} == --* && $1 != -- ]]; do
   (( $# >= 2 )) || die "$1 needs a value"
   case $1 in
     --tool) tool=$2 ;;
     --model) model=$2 ;;
+    --role) role=$2 ;;
     --name) id=$2 ;;
     --timeout) timeout=$2 ;;
     --edit) die "a child that changes files is agent_ask_edit, not --edit" ;;
@@ -195,6 +199,15 @@ done
 [[ -n $tool ]] || die "--tool <tool> is missing; known: ${(j:, :)${(f)"$(_agent_tools)"}}"
 (( $+functions[_agent_${tool}_ask] )) || die "unknown agent tool $tool; known: ${(j:, :)${(f)"$(_agent_tools)"}}"
 [[ -z $model || $model == [A-Za-z0-9][A-Za-z0-9._:-]# ]] || die "bad model name '$model'"
+# without --model, the role's model (config/agent/models.json; the command's default role without --role)
+if [[ -z $model ]]; then
+  typeset -a reply
+  REPLY=
+  _agent_model $tool agent_ask${${mode:#read}:+_edit} "$role" || exit 1
+  [[ -n $REPLY ]] && { role=${REPLY% *} model=${REPLY#* } }
+elif [[ -n $role ]]; then
+  die "--role and --model both pick the model: give one"
+fi
 [[ -z $id || $id == [a-z0-9][a-z0-9-](#c0,30) ]] || die "--name: lowercase letters, digits and -, at most 31"
 [[ $timeout == <1-> ]] || die "--timeout takes seconds"
 text=$(read_prompt "$@") || exit 1
@@ -230,6 +243,9 @@ not a pointer to earlier messages."
 fi
 print -r -- "$intro"$'\n\n'"$text" > $dir/prompt
 print -r -- $text > $dir/task
+# an edit child is a task like an agent's (agent_review, agent_land and agent_done take it on); a read child
+# changes nothing, the run log has it
+[[ $mode == edit ]] && _agent_task_new $main ask-$id ask $tool "$role" "$model" "$text" ""
 
 typeset -a reply
 _agent_${tool}_ask $mode ${model:-}

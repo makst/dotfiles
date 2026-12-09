@@ -1,0 +1,35 @@
+{
+  "about": [
+    "Which model each kind of work gets, in every agent tool (docs/agent.md, 'Tasks and roles'). A role names a",
+    "kind of work; each role has the model for every tool, null where that tool has none good enough (the",
+    "command then says to use another tool). defaults is the role each command uses without --role; null means",
+    "the tool's own default model. agent, agent_ci, agent_review and agent_ask read this file when they start a",
+    "tool (_agent_model in zsh/functions/agent.zsh); a check fails when a role misses a tool."
+  ],
+
+  "roles": {
+    "read": {
+      "for": "searching, reading and checking",
+      "claude": "haiku",
+      "codex": "gpt-6-luna"
+    },
+    "code": {
+      "for": "writing code and an ordinary review",
+      "claude": "sonnet",
+      "codex": "gpt-5.6-terra"
+    },
+    "judge": {
+      "for": "design, tricky code, a review that mustn't miss things; stays on Claude",
+      "claude": "opus",
+      "codex": null
+    }
+  },
+
+  "defaults": {
+    "agent": null,
+    "agent_ci": "code",
+    "agent_review": "code",
+    "agent_ask": "read",
+    "agent_ask_edit": "code"
+  }
+}

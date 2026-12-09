@@ -8,7 +8,7 @@ is Codex's own parts: how it plugs in, its hooks and its settings.
 What it is
 ---
 - **A tool of the agent layer**: `zsh/functions/codex.zsh` has its adapter (`_agent_codex_start`, `_resume`,
-  `_review`, `_sessions`, `_search`, `_preview`, `_hooks`, `_ask`), so `agent`, `agent_review` and
+  `_model`, `_review`, `_sessions`, `_search`, `_preview`, `_hooks`, `_ask`), so `agent`, `agent_review` and
   `agent_resume` run and read Codex without the layer knowing more about it. `git config agent.tool codex`
   makes it the default ([agent](agent.md#using-another-tool)).
 - **Shared with Claude Code**, from `config/agent`: the hook scripts (state marks, bell, notifications and the

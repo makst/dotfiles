@@ -244,6 +244,9 @@ function _agent_claude_start() { reply=(claude "$@") }
 # _agent_claude_resume <transcript>: resumes the conversation whose transcript file is <transcript>
 function _agent_claude_resume() { reply=(claude -r ${1:t:r}) }
 
+# _agent_claude_model <model>: the flags that start Claude Code on <model> (an alias like sonnet, or a full id)
+function _agent_claude_model() { reply=(--model $1) }
+
 # _agent_claude_review <name> <branch> <default> [args…]: /code-review of <branch> in a conversation named
 # "review <name>", with the edit tools taken away. The prompt goes first: --disallowedTools takes every word
 # after it. <default> isn't needed: /code-review finds the base itself.

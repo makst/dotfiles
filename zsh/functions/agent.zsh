@@ -6,11 +6,13 @@
 # (agent_inbox, config/nvim/lua/user/messages/tasks.lua) and the tmux marks through each tool's hooks.
 #
 # The tool is `--tool <t>`, else `git config agent.tool`, else claude. A tool <t> is a set of functions in
-# zsh/functions/<t>.zsh; the layer finds the tools as the functions _agent_*_start. All eight are required (the
+# zsh/functions/<t>.zsh; the layer finds the tools as the functions _agent_*_start. All nine are required (the
 # consistency check "every agent tool has the whole interface"):
 #   _agent_<t>_start [args…]             sets `reply` to the command line that starts the tool interactively in
 #                                        the current directory; args are a prompt and/or the tool's own flags
 #   _agent_<t>_resume <transcript>       sets `reply` to the command line that resumes that conversation
+#   _agent_<t>_model <model>             sets `reply` to the flags that pick <model>, put before the args of
+#                                        _agent_<t>_start and _agent_<t>_review (a role's model, _agent_model)
 #   _agent_<t>_review <name> <branch> <default> [args…]
 #                                        sets `reply` to a command line that reviews <branch>'s commits against
 #                                        <default> without editing
@@ -53,24 +55,45 @@ function _agent_tool() {
   print -r -- $tool
 }
 
-# agent [--tool <t>] <name> [args…]: the tool (_agent_tool) in its own git worktree, $_agent_worktrees/<name> on
-# a branch worktree-<name> made from the default branch (not from the current checkout's HEAD), and, inside
-# tmux, in a new window named after the task. A name that has a worktree reuses it; the window stays a shell
-# once the tool exits. The worktree is made here (_agent_worktree --new), so any tool runs in it the same way;
-# args are passed to the tool's start.
+# agent [--tool <t>] [--role <r>] [--check <command>] <name> [args…]: the tool (_agent_tool) in its own git
+# worktree, $_agent_worktrees/<name> on a branch worktree-<name> made from the default branch (not from the
+# current checkout's HEAD), and, inside tmux, in a new window named after the task. A name that has a worktree
+# reuses it; the window stays a shell once the tool exits. The worktree is made here (_agent_worktree --new), so
+# any tool runs in it the same way; args are passed to the tool's start. --role runs it on that role's model
+# (_agent_model; without it the tool's default, and none when args name a --model). It writes the task's record
+# (_agent_task_new): the goal is the first arg when it isn't a flag; --check is the command that says the task
+# is done, which the check gate and agent_land then run instead of `git config agent.check`.
 #   agent fix-login
 #   agent fix-login "the login form rejects valid emails"
-#   agent --tool codex fix-login
+#   agent --tool codex --role code fix-login "…"
+#   agent --check 'npm test -- login' fix-login "…"
 function agent() {
-  local opt tool main
-  [[ $1 == --tool ]] && { opt=${2:?usage: agent [--tool <tool>] <name> [args...]}; shift 2 }
-  local name=${1:?usage: agent [--tool <tool>] <name> [args...]}
+  local opt tool main role= check=
+  local usage='usage: agent [--tool <tool>] [--role <role>] [--check <command>] <name> [args...]'
+  while [[ $1 == --(tool|role|check) ]]; do
+    [[ -n $2 ]] || { print -ru2 -- $usage; return 1 }
+    case $1 in
+      --tool) opt=$2 ;;
+      --role) role=$2 ;;
+      --check) check=$2 ;;
+    esac
+    shift 2
+  done
+  local name=${1:?$usage}
   shift
   tool=$(_agent_tool $opt) || return
+  local -a reply flags
+  local REPLY=
+  if (( ! ${@[(I)--model]} )); then
+    _agent_model $tool agent "$role" || return
+    flags=($reply)
+  fi
+  local chosen=$REPLY goal=
   main=$(_agent_main) || return
   _agent_worktree --new $main $name || return
-  local -a reply
-  _agent_${tool}_start "$@"
+  [[ $1 != -* ]] && goal=$1
+  _agent_task_new $main $name agent $tool "${chosen% *}" "${chosen#* }" "$goal" "$check"
+  _agent_${tool}_start $flags "$@"
   _agent_window $name $main/$_agent_worktrees/$name $reply
 }
 
@@ -110,7 +133,8 @@ function agent_inbox() {
   _agent_window inbox $dir $reply
 }
 
-# agent_ci [--tool <t>] <number>: an agent that fixes the failing checks of pull request <number> of this repo,
+# agent_ci [--tool <t>] [--role <r>] <number>: an agent that fixes the failing checks of pull request <number>
+# of this repo, on the model of the role code unless --role names another (_agent_model),
 # from the GitHub picker's f (cmd+g, config/github/inbox) or by hand in a clone of the repo. It makes the worktree
 # ci-<number> on a branch worktree-ci-<number> at the pull request's head (not on the pull request's own
 # branch, which is often checked out in the clone already, and git checks a branch out in one place only), then
@@ -120,10 +144,20 @@ function agent_inbox() {
 # are refused: their branch isn't on origin.
 #   agent_ci 15607
 function agent_ci() {
-  local opt tool
-  [[ $1 == --tool ]] && { opt=${2:?usage: agent_ci [--tool <tool>] <pull request number>}; shift 2 }
-  local number=${1:?usage: agent_ci [--tool <tool>] <pull request number>}
+  local opt tool role=
+  local usage='usage: agent_ci [--tool <tool>] [--role <role>] <pull request number>'
+  while [[ $1 == --(tool|role) ]]; do
+    [[ -n $2 ]] || { print -ru2 -- $usage; return 1 }
+    [[ $1 == --tool ]] && opt=$2 || role=$2
+    shift 2
+  done
+  local number=${1:?$usage}
   tool=$(_agent_tool $opt) || return
+  local -a reply flags
+  local REPLY=
+  _agent_model $tool agent_ci "$role" || return
+  flags=($reply)
+  local chosen=$REPLY
   local main
   main=$(_agent_main) || return
   local name=ci-$number wt=$main/$_agent_worktrees/ci-$number
@@ -156,8 +190,8 @@ same check locally if the repo lets you. Commit the fix but don't push: I review
 me to push it with git push origin HEAD:$branch. If the failure looks flaky or has nothing to do with this \
 pull request, say so instead of changing code."
   print "=> $name: when its fix is in, push it with: git -C $wt push origin HEAD:$branch"
-  local -a reply
-  _agent_${tool}_start $prompt
+  _agent_task_new $main $name ci $tool "${chosen% *}" "${chosen#* }" "fix the failing checks of #$number ($title)" ""
+  _agent_${tool}_start $flags $prompt
   _agent_window $name $wt $reply
 }
 
@@ -215,15 +249,18 @@ function _agent_worktree() {
   local main=$1 name=$2 wt=$1/$_agent_worktrees/$2 branch=worktree-$2 saved=refs/agents/$2
   [[ -d $wt ]] && return
   if git -C $main rev-parse -q --verify refs/heads/$branch > /dev/null; then
-    git -C $main worktree add -q $wt $branch
-    return
+    git -C $main worktree add -q $wt $branch || return
+  else
+    local base=$(_agent_default $main)
+    if (( ! fresh )) && git -C $main rev-parse -q --verify $saved > /dev/null &&
+      ! git -C $main merge-base --is-ancestor $saved $base; then
+      base=$saved
+    fi
+    git -C $main worktree add -q -b $branch $wt $base || return
+    print "made $name's worktree on $branch from ${base#refs/}"
   fi
-  local base=$(_agent_default $main)
-  if (( ! fresh )) && git -C $main rev-parse -q --verify $saved > /dev/null &&
-    ! git -C $main merge-base --is-ancestor $saved $base; then
-    base=$saved
-  fi
-  git -C $main worktree add -q -b $branch $wt $base && print "made $name's worktree on $branch from ${base#refs/}"
+  # an ended task brought back is open again (a new task, --new, gets its record from its caller)
+  (( fresh )) || _agent_task_state $wt open "brought back"
 }
 
 # _agent_default <main>: the default branch: origin's, else main or master when there is one, else the one
@@ -236,6 +273,99 @@ function _agent_default() {
     done
   fi
   print -r -- ${default:-"$(git -C $1 rev-parse --abbrev-ref HEAD)"}
+}
+
+# _agent_model <tool> <command> [role]: the model a command starts the tool on: the role's, else the command's
+# default role's, from config/agent/models.json (docs/agent.md, "Tasks and roles"). Sets `reply` to the tool's
+# flags for it (_agent_<t>_model) and REPLY to "<role> <model>", both empty when there is no role or the table
+# doesn't list the tool (the tool's own default model then). Fails, saying why, for an unknown role and for one
+# whose model for the tool is null.
+function _agent_model() {
+  local tool=$1 cmd=$2 role=$3 models=$real_script_dir/config/agent/models.json model
+  reply=() REPLY=
+  [[ -n $role ]] || role=$(jq -r --arg c "$cmd" '.defaults[$c] // empty' $models 2> /dev/null)
+  [[ -n $role ]] || return 0
+  if ! jq -e --arg r "$role" '.roles | has($r)' $models > /dev/null 2>&1; then
+    print -u2 "unknown role $role; known: $(jq -r '.roles | keys | join(", ")' $models 2> /dev/null) ($models)"
+    return 1
+  fi
+  model=$(jq -r --arg r "$role" --arg t "$tool" \
+    '.roles[$r] | if has($t) then .[$t] // "null" else "" end' $models)
+  [[ -n $model ]] || return 0
+  [[ $model != null ]] || { print -u2 "$tool has no model for the role $role ($models): use another tool"; return 1 }
+  _agent_${tool}_model $model
+  REPLY="$role $model"
+}
+
+# The task record (docs/agent.md, "Tasks and roles"): what an agent was asked to do and how it went, across its
+# sessions, its review and its landing. One per agent, keyed by its worktree's path, so the check gate
+# (config/agent/hooks/gate.sh) finds it from the directory alone. Written by agent, agent_ci, agent_review,
+# agent_land, agent_done, _agent_worktree and agent_ask_edit; read by gate.sh and agent_resume --tasks.
+# State: ${XDG_STATE_HOME:-~/.local/state}/agent/tasks/<the worktree's path with / as ->.json, one JSON object,
+# rewritten whole:
+#   name, repo (the main checkout), worktree, kind (agent|ci|ask), goal (the prompt it was started with, at
+#   most 300 characters; empty without one), check (the command that says it's done; empty: git config
+#   agent.check), tool, role and model (as last started; empty: the tool's default), state
+#   (open|review|landed|dropped), result (how it ended), created and updated (epoch seconds), history (one
+#   {at, state, note} per change). The sessions aren't copied in: the run log's records that ran in the
+#   worktree are its sessions.
+# A name used again after its task ended starts a new record; the old one stays as <key>.<created>.json.
+
+# _agent_task_file <worktree>: the path of that worktree's task record
+function _agent_task_file() {
+  print -r -- ${XDG_STATE_HOME:-$HOME/.local/state}/agent/tasks/${${1:A}//\//-}.json
+}
+
+# _agent_task <worktree> <jq filter> [jq options…]: applies the filter to the worktree's record ({} when there's
+# none, $now is the time) and writes the result back whole, with updated set
+function _agent_task() {
+  local f=$(_agent_task_file $1) filter=$2 old='{}'
+  shift 2
+  mkdir -p ${f:h} || return
+  [[ -r $f ]] && old=$(<$f)
+  if print -r -- $old | jq --argjson now $(date +%s) "$@" "$filter | .updated = \$now" > $f.$$ 2> /dev/null; then
+    mv $f.$$ $f
+  else
+    rm -f $f.$$
+    return 1
+  fi
+}
+
+# _agent_task_new <main> <name> <kind> <tool> <role> <model> <goal> <check>: the record of a task started on
+# the agent <name>: a new one, or the open one with this start's tool, role and model (its goal and check kept
+# unless given anew). One whose task ended is set aside as <key>.<created>.json first.
+function _agent_task_new() {
+  local wt=$1/$_agent_worktrees/$2 f
+  f=$(_agent_task_file $wt)
+  [[ -r $f && $(jq -r .state $f 2> /dev/null) == (landed|dropped) ]] &&
+    mv $f ${f%.json}.$(jq -r .created $f).json
+  _agent_task $wt '
+    (if .name then . else {name: $name, repo: $repo, worktree: $wt, kind: $kind, goal: "", check: "",
+      state: "open", result: "", created: $now, history: [{at: $now, state: "open", note: "started"}]} end)
+    | .tool = $tool | .role = $role | .model = $model
+    | if $goal != "" then .goal = ($goal | gsub("\\s+"; " ") | ltrimstr(" ") | .[0:300]) else . end
+    | if $check != "" then .check = $check else . end' \
+    --arg name "$2" --arg repo "$1" --arg wt "${wt:A}" --arg kind "$3" --arg tool "$4" --arg role "$5" \
+    --arg model "$6" --arg goal "$7" --arg check "$8"
+}
+
+# _agent_task_state <worktree> <state> <note>: moves the worktree's task to <state> (open, review, landed or
+# dropped), with <note> in its history and, when it ends, as its result. Nothing without a record (an agent from
+# before the records); nothing when it's in that state already, unless it's review (each review is noted).
+function _agent_task_state() {
+  local f=$(_agent_task_file $1)
+  [[ -r $f ]] || return 0
+  [[ $2 != review && $(jq -r .state $f 2> /dev/null) == $2 ]] && return 0
+  _agent_task $1 '.state = $s | .history += [{at: $now, state: $s, note: $n}]
+    | .result = (if $s == "landed" or $s == "dropped" then $n else "" end)' --arg s "$2" --arg n "$3"
+}
+
+# _agent_task_check <worktree> <main>: the command that says the worktree's task is done: the record's check,
+# else `git config agent.check` of the repo; empty when neither is set
+function _agent_task_check() {
+  local f=$(_agent_task_file $1) cmd=
+  [[ -r $f ]] && cmd=$(jq -r '.check // empty' $f 2> /dev/null)
+  print -r -- ${cmd:-"$(git -C $2 config agent.check)"}
 }
 
 # _agent_preview_cmd: the fzf preview command for a list of conversations whose first field is the transcript:
@@ -259,9 +389,11 @@ function _agent_preview_cmd() {
 # prints the list instead.
 # --search [text] finds a conversation by what was said in it instead (_agent_resume_search).
 # --runs [--all] lists the run log instead: each session with its model, time, checks and commits
-# (_agent_resume_runs).
+# (_agent_resume_runs). --tasks [--all] lists the tasks: each agent's goal, state and sessions
+# (_agent_resume_tasks).
 function agent_resume() {
   [[ $1 == --search ]] && { _agent_resume_search "${(@)argv[2,-1]}"; return }
+  [[ $1 == --tasks ]] && { _agent_resume_tasks "${(@)argv[2,-1]}"; return }
   [[ $1 == --runs ]] && { _agent_resume_runs "${(@)argv[2,-1]}"; return }
   local main
   main=$(_agent_main) || return
@@ -412,6 +544,53 @@ function _agent_resume_runs() {
   _agent_resume_at $cols[1] $cols[3] $cols[4]
 }
 
+# _agent_resume_tasks [--all]: agent_resume --tasks, the task records (_agent_task_new, docs/agent.md, "Tasks
+# and roles") of this repo's agents, newest first (--all: of every project), one line each: when it last
+# changed, its state, the tool, the model (the record's, else the one its last session ran on), its sessions in
+# the run log and their time in turns, the check gate's last result in its last session (✓ ✗ ·), project/name
+# and the goal ([ci] or [ask] in front for those kinds; the first session's prompt when it had none). A picker
+# with the record in the preview; Enter resumes its last session (_agent_resume_at). Piped, it prints the lines.
+# Reads the records, runs.sh's and gate.sh's state; changes nothing.
+function _agent_resume_tasks() {
+  setopt local_options bare_glob_qual
+  local state=${XDG_STATE_HOME:-$HOME/.local/state} repo= row g
+  [[ $1 == --all ]] || { repo=$(_agent_main) || return }
+  local -a tasks=($state/agent/tasks/*.json(N)) runs=($state/agent/runs/*.json(N))
+  (( $#tasks )) || { print -u2 "no tasks recorded yet (agent, agent_ci and agent_ask_edit record them)"; return 1 }
+  local gates=$(for g in $state/agent-gate/*/checked(N); do print -r -- "${g:h:t} ${"$(<$g)"##* }"; done |
+    jq -Rn '[inputs | split(" ") | {(.[0]): .[1]}] | add // {}')
+  local rows=$(cat /dev/null $runs | jq -rn --arg repo "$repo" --argjson gates $gates --slurpfile tasks <(
+    for g in $tasks; do jq -c --arg f $g '. + {file: $f}' $g; done) '
+    def pad($n): tostring | if length >= $n then .[0:$n] else . + " " * ($n - length) end;
+    def took: if . >= 3600 then "\(. / 3600 | floor)h\(. % 3600 / 60 | floor)m"
+      elif . >= 60 then "\(. / 60 | floor)m" else "\(.)s" end;
+    [inputs] as $runs
+    | $tasks | map(select($repo == "" or .repo == $repo)) | sort_by(-.updated) | .[]
+    | .worktree as $w
+    | ([$runs[] | select(.cwd == $w or (.cwd | startswith($w + "/")))] | sort_by(.started)) as $rs
+    | ($rs | last) as $last
+    | [.file,
+       "\(.updated | strflocaltime("%Y-%m-%d %H:%M")) \(.state | pad(7)) \(.tool | pad(6)) \(if .model != "" then .model else ($last.model // "" | ltrimstr("claude-")) end | pad(12)) \($rs | length | pad(3)) \([$rs[].active] | add // 0 | took | pad(6)) \({pass: "✓", fail: "✗"}[$gates[$last.session // ""] // ""] // "·") \("\(.repo | split("/")[-1])/\(.name)" | pad(24)) \(if .kind != "agent" then "[\(.kind)] " else "" end)\(if .goal != "" then .goal else ($rs[0].task // "") end)",
+       ($last.transcript // ""), $w, ($last.tool // .tool)] | @tsv')
+  [[ -n $rows ]] || { print -u2 "no tasks recorded for $repo yet (agent_resume --tasks --all lists every project's)"; return 1 }
+  if [[ ! -t 1 ]]; then
+    print -r -- $rows | cut -f2
+    return
+  fi
+  local preview='jq -r '\''"\(.name): \(.state)\(if .result != "" then " — \(.result)" else "" end)",
+    "goal:  \(if .goal != "" then .goal else "(none given)" end)",
+    "check: \(if .check != "" then .check else "git config agent.check" end)",
+    "tool:  \(.tool)\(if .model != "" then " on \(.model) (role \(.role))" else ", its default model" end)",
+    "", (.history[] | "\(.at | strflocaltime("%Y-%m-%d %H:%M"))  \(.state)  \(.note)")'\'' {1}'
+  source $_fzf_picker
+  row=$(print -r -- $rows | picker tasks \
+    --header 'changed · state · tool · model · sessions · time in turns · checks · project/name · goal — Enter resumes · / filters · q quits' \
+    --preview $preview --preview-window "$picker_preview,wrap") || return 0
+  local -a cols=("${(@ps:\t:)row}")
+  [[ -n $cols[3] ]] || { print -u2 "$(jq -r .name $cols[1]): no session logged for it yet"; return 1 }
+  _agent_resume_at $cols[3] $cols[4] $cols[5]
+}
+
 # agent_lessons: the lessons the lesson review proposed at the end of earlier sessions (review.sh in
 # config/agent/hooks, docs/agent.md, "Lessons from a session") in nvim's lessons reader (:Lessons,
 # config/nvim/lua/user/lessons): the list on the left, the lesson under the cursor on the right; a adds it to
@@ -481,6 +660,12 @@ function agent_done() {
     print -u2 "${branch:-$name} isn't merged into $default; merge it, or agent_done --force $name to drop it:"
     git -C $main log --oneline $default..$tip >&2
     return 1
+  fi
+  # the task ends here, unless agent_land already said how
+  if _agent_merged $tip; then
+    _agent_task_state $wt landed "merged into $default"
+  else
+    _agent_task_state $wt dropped "dropped unmerged at ${tip[1,8]}, kept in refs/agents/$name"
   fi
 
   # the window `agent` opened, unless it's the one running this. It goes first: closing it ends the tool,
@@ -563,9 +748,11 @@ function _agent_rebase_check() {
 #    origin's, since you push it afterwards
 # 2. the agent's branch is rebased onto the default branch, in its worktree; a conflict undoes the rebase and
 #    leaves it to the agent, who knows the change
-# 3. the repo's checks run in the worktree on the rebased branch: the command in `git config agent.check`, set
-#    once per clone so nothing lands in the project; without one it stops, --no-check lands unchecked
-# 4. the default branch is fast-forwarded to the branch, then agent_done removes the worktree, branch and window
+# 3. the checks run in the worktree on the rebased branch: the task's own check (agent --check), else the
+#    command in `git config agent.check`, set once per clone so nothing lands in the project; without either it
+#    stops, --no-check lands unchecked
+# 4. the default branch is fast-forwarded to the branch, the task is marked landed with what landed, then
+#    agent_done removes the worktree, branch and window
 # It never pushes: that stays yours.
 function agent_land() {
   local check=1
@@ -584,9 +771,9 @@ function agent_land() {
   fi
   _agent_not_behind $main $default || return
   if (( check )); then
-    cmd=$(git -C $main config agent.check)
+    cmd=$(_agent_task_check $wt $main)
     [[ -n $cmd ]] || {
-      print -u2 "no checks set for this repo: git config agent.check '<command>', or agent_land --no-check $name"
+      print -u2 "no checks set for this repo or task: git config agent.check '<command>', or agent_land --no-check $name"
       return 1
     }
   fi
@@ -611,19 +798,35 @@ function agent_land() {
     git -C $main fetch -q . $branch:$default || return
   fi
   print "landed $count commit${${count:#1}:+s} from $branch on $default; push it when you're ready"
+  local how="landed $count commit${${count:#1}:+s} on $default at $(git -C $main rev-parse --short $default)"
+  (( check )) && how+=", checked with $cmd" || how+=", unchecked"
+  _agent_task_state $wt landed $how
   agent_done $name
 }
 
-# agent_review [--tool <t>] <name> [args…]: a second agent that reviews an agent's committed branch while the
-# agent is still there to fix what it finds, in the agent's worktree, in a pane beside the agent's own (a new
-# window when it has none). How it reviews and keeps from editing is the tool's (_agent_<t>_review); args go to
-# the tool, e.g. --model sonnet for a cheaper review.
+# agent_review [--tool <t>] [--role <r>] <name> [args…]: a second agent that reviews an agent's committed branch
+# while the agent is still there to fix what it finds, in the agent's worktree, in a pane beside the agent's own
+# (a new window when it has none). How it reviews and keeps from editing is the tool's (_agent_<t>_review). It
+# runs on the model of the role code, or of --role (judge for a review that mustn't miss anything,
+# _agent_model); args go to the tool, and a --model there wins over the role. The task is marked in review.
 function agent_review() {
-  local opt tool
-  [[ $1 == --tool ]] && { opt=${2:?usage: agent_review [--tool <tool>] <name> [args...]}; shift 2 }
-  local name=${1:?usage: agent_review [--tool <tool>] <name> [args...]}
+  local opt tool role=
+  local usage='usage: agent_review [--tool <tool>] [--role <role>] <name> [args...]'
+  while [[ $1 == --(tool|role) ]]; do
+    [[ -n $2 ]] || { print -ru2 -- $usage; return 1 }
+    [[ $1 == --tool ]] && opt=$2 || role=$2
+    shift 2
+  done
+  local name=${1:?$usage}
   shift
   tool=$(_agent_tool $opt) || return
+  local -a reply flags
+  local REPLY=
+  if (( ! ${@[(I)--model]} )); then
+    _agent_model $tool agent_review "$role" || return
+    flags=($reply)
+  fi
+  local chosen=$REPLY
   local main
   main=$(_agent_main) || return
   local wt=$main/$_agent_worktrees/$name
@@ -632,8 +835,8 @@ function agent_review() {
   [[ -n $branch ]] || { print -u2 "$name's worktree isn't on a branch"; return 1 }
   [[ -n $(git -C $wt status --porcelain) ]] &&
     print -u2 "$name has uncommitted changes; only its commits are reviewed (ask it to commit first)"
-  local -a reply
-  _agent_${tool}_review $name $branch $(_agent_default $main) "$@"
+  _agent_task_state $wt review "reviewed by $tool${chosen:+ (${chosen#* })}"
+  _agent_${tool}_review $name $branch $(_agent_default $main) $flags "$@"
   _agent_window --pane $name $wt $reply
 }
 
@@ -662,6 +865,9 @@ function _agent_done() {
   case $service in
     agent_done) flag=('--force[drop an unmerged branch]') ;;
     agent_land) flag=('--no-check[land without the checks]') ;;
+    agent_review)
+      local roles=$(jq -r '.roles | keys | join(" ")' $real_script_dir/config/agent/models.json 2> /dev/null)
+      flag=("--tool[the reviewing tool]:tool:(${(f)$(_agent_tools)})" "--role[the role whose model reviews]:role:($roles)") ;;
   esac
   _arguments $flag "1:agent:($main/$_agent_worktrees/*(N/:t))"
 }
